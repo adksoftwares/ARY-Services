@@ -320,15 +320,15 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
     return (
       <nav className="mobile-bottom-nav provider-mobile-bottom-nav" aria-label="Provider Bottom Navigation">
         <Link to="/provider" className="mob-nav-item active">
-          <BriefcaseBusiness size={20} />
+          <span className="mob-nav-icon-box"><BriefcaseBusiness size={20} /></span>
           <span>Partner</span>
         </Link>
         <Link to="/" className="mob-nav-item">
-          <Home size={20} />
+          <span className="mob-nav-icon-box"><Home size={20} /></span>
           <span>Customer</span>
         </Link>
         <Link to="/driver" className="mob-nav-item">
-          <Bike size={20} />
+          <span className="mob-nav-icon-box"><Bike size={20} /></span>
           <span>Driver</span>
         </Link>
         <button
@@ -339,17 +339,17 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
             else if (onOpenAlerts) onOpenAlerts();
           }}
         >
-          <Bell size={20} />
+          <span className="mob-nav-icon-box"><Bell size={20} /></span>
           <span>Alerts</span>
         </button>
         {currentUser ? (
           <button type="button" className="mob-nav-item" onClick={onOpenProfile}>
-            <UserRound size={20} />
+            <span className="mob-nav-icon-box"><UserRound size={20} /></span>
             <span>Profile</span>
           </button>
         ) : (
           <button type="button" className="mob-nav-item" onClick={() => openAuthModal('login')}>
-            <LogIn size={20} />
+            <span className="mob-nav-icon-box"><LogIn size={20} /></span>
             <span>Sign In</span>
           </button>
         )}
@@ -361,15 +361,15 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
     return (
       <nav className="mobile-bottom-nav driver-mobile-bottom-nav" aria-label="Driver Bottom Navigation">
         <Link to="/driver" className="mob-nav-item active">
-          <Navigation size={20} />
+          <span className="mob-nav-icon-box"><Navigation size={20} /></span>
           <span>Driver</span>
         </Link>
         <Link to="/" className="mob-nav-item">
-          <Home size={20} />
+          <span className="mob-nav-icon-box"><Home size={20} /></span>
           <span>Customer</span>
         </Link>
         <Link to="/provider" className="mob-nav-item">
-          <BriefcaseBusiness size={20} />
+          <span className="mob-nav-icon-box"><BriefcaseBusiness size={20} /></span>
           <span>Partner</span>
         </Link>
         <button
@@ -380,17 +380,17 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
             else if (onOpenAlerts) onOpenAlerts();
           }}
         >
-          <Bell size={20} />
+          <span className="mob-nav-icon-box"><Bell size={20} /></span>
           <span>Alerts</span>
         </button>
         {currentUser ? (
           <button type="button" className="mob-nav-item" onClick={onOpenProfile}>
-            <UserRound size={20} />
+            <span className="mob-nav-icon-box"><UserRound size={20} /></span>
             <span>Profile</span>
           </button>
         ) : (
           <button type="button" className="mob-nav-item" onClick={() => openAuthModal('login')}>
-            <LogIn size={20} />
+            <span className="mob-nav-icon-box"><LogIn size={20} /></span>
             <span>Sign In</span>
           </button>
         )}
@@ -402,29 +402,29 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
     return (
       <nav className="mobile-bottom-nav admin-mobile-bottom-nav" aria-label="Admin Bottom Navigation">
         <Link to="/admin" className="mob-nav-item active">
-          <ShieldCheck size={20} />
+          <span className="mob-nav-icon-box"><ShieldCheck size={20} /></span>
           <span>Admin</span>
         </Link>
         <Link to="/" className="mob-nav-item">
-          <Home size={20} />
+          <span className="mob-nav-icon-box"><Home size={20} /></span>
           <span>Customer</span>
         </Link>
         <Link to="/provider" className="mob-nav-item">
-          <BriefcaseBusiness size={20} />
+          <span className="mob-nav-icon-box"><BriefcaseBusiness size={20} /></span>
           <span>Partner</span>
         </Link>
         <Link to="/driver" className="mob-nav-item">
-          <Bike size={20} />
+          <span className="mob-nav-icon-box"><Bike size={20} /></span>
           <span>Driver</span>
         </Link>
         {currentUser ? (
           <button type="button" className="mob-nav-item" onClick={onOpenProfile}>
-            <UserRound size={20} />
+            <span className="mob-nav-icon-box"><UserRound size={20} /></span>
             <span>Account</span>
           </button>
         ) : (
           <button type="button" className="mob-nav-item" onClick={() => openAuthModal('admin')}>
-            <LogIn size={20} />
+            <span className="mob-nav-icon-box"><LogIn size={20} /></span>
             <span>Sign In</span>
           </button>
         )}
@@ -436,7 +436,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
     <nav className="mobile-bottom-nav customer-mobile-bottom-nav" aria-label="Mobile Bottom Navigation">
       {/* 1. Home */}
       <Link to="/" className={`mob-nav-item ${isHome ? 'active' : ''}`}>
-        <Home size={20} />
+        <span className="mob-nav-icon-box"><Home size={20} /></span>
         <span>Explore</span>
       </Link>
 
@@ -451,10 +451,10 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
           }
         }}
       >
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <span className="mob-nav-icon-box">
           <ClipboardList size={20} />
           {bookingsCount > 0 && <span className="mob-nav-badge">{bookingsCount}</span>}
-        </div>
+        </span>
         <span>Bookings</span>
       </Link>
 
@@ -464,7 +464,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
         className="mob-nav-item"
         onClick={() => scrollToSection('grocery-section')}
       >
-        <ShoppingBag size={20} />
+        <span className="mob-nav-icon-box"><ShoppingBag size={20} /></span>
         <span>Orders</span>
       </button>
 
@@ -480,7 +480,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
           }
         }}
       >
-        <Bell size={20} />
+        <span className="mob-nav-icon-box"><Bell size={20} /></span>
         <span>Alerts</span>
       </button>
 
@@ -491,7 +491,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
           className="mob-nav-item"
           onClick={onOpenProfile}
         >
-          <UserRound size={20} />
+          <span className="mob-nav-icon-box"><UserRound size={20} /></span>
           <span>{currentUser.fullName ? currentUser.fullName.split(' ')[0] : 'Profile'}</span>
         </button>
       ) : (
@@ -500,7 +500,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
           className="mob-nav-item"
           onClick={() => openAuthModal('login')}
         >
-          <LogIn size={20} />
+          <span className="mob-nav-icon-box"><LogIn size={20} /></span>
           <span>Sign In</span>
         </button>
       )}

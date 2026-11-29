@@ -1194,10 +1194,13 @@
 /* Grocery Persistent Cart Bar */
 .persistent-cart-bar {
   position: fixed;
-  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(calc(100% - 32px), 720px);
+  bottom: calc(105px + env(safe-area-inset-bottom, 38px));
+  left: 12px;
+  right: 12px;
+  margin: 0 auto;
+  max-width: 600px;
+  width: auto;
+  transform: none;
   background: var(--surface-primary);
   border: 1px solid var(--border-brand);
   border-radius: var(--radius-2xl);
@@ -1893,12 +1896,13 @@
 /* Floating Persistent Cart Bar */
 .persistent-cart-bar {
   position: fixed;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-  left: 50%;
-  transform: translateX(-50%);
-  width: calc(100% - 24px);
+  bottom: calc(105px + env(safe-area-inset-bottom, 38px));
+  left: 12px;
+  right: 12px;
+  margin: 0 auto;
   max-width: 560px;
-  margin: 0;
+  width: auto;
+  transform: none;
   z-index: var(--z-dropdown, 200);
   background: var(--brand-primary);
   color: #ffffff;

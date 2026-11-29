@@ -130,6 +130,14 @@ button, input, select, textarea, .btn, .nav-link-btn {
   max-width: 1080px !important;
   margin: 0 auto !important;
   width: 100% !important;
+  box-sizing: border-box !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+.ary-ecosystem-switcher::-webkit-scrollbar {
+  display: none !important;
 }
 
 [data-theme="dark"] .ary-ecosystem-switcher {
@@ -138,12 +146,12 @@ button, input, select, textarea, .btn, .nav-link-btn {
 
 .ary-eco-tab {
   flex: 1 1 0 !important;
-  min-width: 0 !important;
+  min-width: fit-content !important;
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   gap: 6px !important;
-  padding: 8px 6px !important;
+  padding: 8px 10px !important;
   border-radius: 9px !important;
   font-size: 12px !important;
   font-weight: 700 !important;
@@ -194,8 +202,10 @@ button, input, select, textarea, .btn, .nav-link-btn {
 .customer-mobility-experience,
 .provider-portal-container,
 .driver-workspace-container,
-.admin-content {
-  padding-bottom: calc(115px + env(safe-area-inset-bottom, 20px)) !important;
+.admin-content,
+.my-bookings-container,
+.bookings-feed {
+  padding-bottom: calc(135px + env(safe-area-inset-bottom, 32px)) !important;
 }
 
 /* ==========================================================================
@@ -779,12 +789,44 @@ button, input, select, textarea, .btn, .nav-link-btn {
   color: #34d399 !important;
 }
 
+/* Modals and Bottom Sheets must overlay bottom nav and everything else */
+.ds-modal-backdrop,
+.modal-backdrop,
+.modal-overlay,
+.dialog-backdrop {
+  z-index: 10000 !important;
+}
+
+.ds-modal-dialog,
+.modal-dialog,
+.modal-content,
+.dialog-content {
+  z-index: 10001 !important;
+}
+
+@media (max-width: 640px) {
+  .ds-bottom-sheet.ds-modal-backdrop {
+    padding: 0 !important;
+    align-items: flex-end !important;
+  }
+  .ds-bottom-sheet .ds-modal-dialog {
+    max-height: 90vh !important;
+    border-bottom-left-radius: 0 !important;
+    border-bottom-right-radius: 0 !important;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 20px) !important;
+  }
+  .ds-modal-footer {
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px) !important;
+  }
+}
+
 /* Floating Persistent Cart Bar (Always safely above bottom nav) */
 .persistent-cart-bar {
   position: fixed !important;
   left: 14px !important;
   right: 14px !important;
-  bottom: calc(72px + env(safe-area-inset-bottom, 16px)) !important;
+  bottom: calc(76px + max(env(safe-area-inset-bottom, 0px), 38px)) !important;
+  transform: none !important;
   z-index: 950 !important;
   margin: 0 auto !important;
   max-width: 600px !important;
@@ -1059,47 +1101,101 @@ button, input, select, textarea, .btn, .nav-link-btn {
 /* ==========================================================================
    7. Customer Mobile Bottom Navigation (Persistent & High-Contrast)
    ========================================================================== */
-.customer-mobile-bottom-nav {
+.customer-mobile-bottom-nav,
+.mobile-bottom-nav,
+.provider-mobile-bottom-nav,
+.driver-mobile-bottom-nav,
+.admin-mobile-bottom-nav {
   position: fixed !important;
   bottom: 0 !important;
   left: 0 !important;
   right: 0 !important;
-  z-index: 999 !important;
-  background: rgba(255, 255, 255, 0.97) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
-  border-top: 1px solid #e2e8f0 !important;
-  display: flex !important;
+  z-index: 9999 !important;
+  background: rgba(255, 255, 255, 0.98) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border-top: 1px solid rgba(0, 0, 0, 0.08) !important;
+  display: grid !important;
+  grid-auto-flow: column !important;
+  grid-auto-columns: minmax(0, 1fr) !important;
   align-items: center !important;
-  justify-content: space-around !important;
-  height: 64px !important;
-  padding-bottom: env(safe-area-inset-bottom, 0px) !important;
-  box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.06) !important;
+  height: calc(56px + max(env(safe-area-inset-bottom, 0px), 38px)) !important;
+  padding: 4px 6px max(env(safe-area-inset-bottom, 0px), 38px) !important;
+  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.06) !important;
+  box-sizing: border-box !important;
 }
 
-[data-theme="dark"] .customer-mobile-bottom-nav {
-  background: rgba(15, 23, 42, 0.97) !important;
+[data-theme="dark"] .customer-mobile-bottom-nav,
+[data-theme="dark"] .mobile-bottom-nav,
+[data-theme="dark"] .provider-mobile-bottom-nav,
+[data-theme="dark"] .driver-mobile-bottom-nav,
+[data-theme="dark"] .admin-mobile-bottom-nav {
+  background: rgba(15, 23, 42, 0.98) !important;
   border-top-color: #334155 !important;
 }
 
 .mob-nav-item {
-  flex: 1 1 0 !important;
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 4px !important;
-  color: #64748b !important;
-  text-decoration: none !important;
-  font-size: 11px !important;
-  font-weight: 700 !important;
-  padding: 6px 0 !important;
+  height: 52px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  padding: 2px 0 !important;
+  gap: 2px !important;
   background: transparent !important;
   border: none !important;
+  border-radius: 12px !important;
+  color: #64748b !important;
+  text-decoration: none !important;
   cursor: pointer !important;
+  -webkit-tap-highlight-color: transparent !important;
+  transition: all 0.15s ease !important;
+}
+
+.mob-nav-icon-box {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 46px !important;
+  height: 28px !important;
+  border-radius: 14px !important;
+  color: inherit !important;
+  transition: background-color 0.2s ease, color 0.2s ease !important;
+}
+
+.mob-nav-item.active .mob-nav-icon-box {
+  background: rgba(22, 101, 52, 0.12) !important;
+  color: #15803d !important;
+}
+
+[data-theme="dark"] .mob-nav-item.active .mob-nav-icon-box {
+  background: rgba(52, 211, 153, 0.16) !important;
+  color: #34d399 !important;
+}
+
+.mob-nav-item span:not(.mob-nav-badge):not(.mob-nav-icon-box) {
+  display: block !important;
+  font-size: 10.5px !important;
+  font-weight: 600 !important;
+  line-height: 1.15 !important;
+  letter-spacing: -0.1px !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+  color: inherit !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 .mob-nav-item.active {
+  color: #15803d !important;
+}
+
+.mob-nav-item.active span:not(.mob-nav-badge):not(.mob-nav-icon-box) {
+  font-weight: 800 !important;
   color: #15803d !important;
 }
 
@@ -1107,17 +1203,101 @@ button, input, select, textarea, .btn, .nav-link-btn {
   color: #34d399 !important;
 }
 
+[data-theme="dark"] .mob-nav-item.active span:not(.mob-nav-badge):not(.mob-nav-icon-box) {
+  color: #34d399 !important;
+}
+
 .mob-nav-badge {
   position: absolute !important;
-  top: -4px !important;
-  right: -8px !important;
+  top: -3px !important;
+  right: -4px !important;
   background: #ef4444 !important;
   color: #ffffff !important;
   font-size: 10px !important;
   font-weight: 800 !important;
   border-radius: 9999px !important;
-  padding: 1px 5px !important;
+  padding: 0 4px !important;
   min-width: 16px !important;
-  text-align: center !important;
-  line-height: 14px !important;
+  height: 16px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  line-height: 1 !important;
+  border: 2px solid #ffffff !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2) !important;
+}
+
+[data-theme="dark"] .mob-nav-badge {
+  border-color: #0f172a !important;
+}
+
+/* Ensure all scroll views clear the elevated bottom nav */
+.ary-customer-root,
+.customer-provider-catalog,
+.services-section,
+.grocery-marketplace-section,
+.customer-mobility-experience,
+.provider-portal-container,
+.driver-workspace-container,
+.admin-content,
+.my-bookings-container,
+.bookings-feed,
+.account-view-container {
+  padding-bottom: calc(115px + max(env(safe-area-inset-bottom, 0px), 38px)) !important;
+}
+
+/* ==========================================================================
+   8. Bookings Tabs Bar (Clean Pill Scroll, Never Truncates)
+   ========================================================================== */
+.bookings-tabs-bar {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 5px !important;
+  margin: 0 0 16px !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 12px !important;
+  background: #f1f5f9 !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.bookings-tabs-bar::-webkit-scrollbar {
+  display: none !important;
+}
+
+.bookings-tabs-bar .ds-tab-btn {
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 7px 11px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  border-radius: 9px !important;
+  border: none !important;
+  background: transparent !important;
+  color: #64748b !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease !important;
+}
+
+.bookings-tabs-bar .ds-tab-btn.active {
+  background: #ffffff !important;
+  color: #15803d !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
+}
+
+[data-theme="dark"] .bookings-tabs-bar {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+[data-theme="dark"] .bookings-tabs-bar .ds-tab-btn.active {
+  background: #0f172a !important;
+  color: #34d399 !important;
 }

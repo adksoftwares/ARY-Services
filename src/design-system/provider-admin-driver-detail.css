@@ -595,29 +595,33 @@
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
 .toast {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  background: #0f172a;
-  color: #f8fafc;
-  padding: 12px 20px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  font-size: 13px;
-  font-weight: 500;
-  box-shadow: 0 10px 35px rgba(0, 0, 0, 0.25);
-  border: 1px solid #334155;
-  z-index: 9999;
-  max-width: 90vw;
-  animation: toastSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  position: fixed !important;
+  top: calc(16px + env(safe-area-inset-top, 12px)) !important;
+  bottom: auto !important;
+  left: 16px !important;
+  right: 16px !important;
+  margin: 0 auto !important;
+  transform: none !important;
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  padding: 12px 20px !important;
+  border-radius: 12px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 16px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.28) !important;
+  border: 1px solid #334155 !important;
+  z-index: 10000 !important;
+  max-width: 480px !important;
+  animation: toastSlideDown 0.22s cubic-bezier(0.16, 1, 0.3, 1) !important;
 }
 
 .toast button {

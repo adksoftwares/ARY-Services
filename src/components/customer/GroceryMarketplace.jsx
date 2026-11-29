@@ -513,8 +513,8 @@ export default function GroceryMarketplace() {
         </div>
       )}
 
-      {/* Persistent Floating Cart Bar (Shown when items > 0) */}
-      {cartLines.length > 0 && (
+      {/* Persistent Floating Cart Bar (Shown when items > 0 and checkout not open) */}
+      {cartLines.length > 0 && !isCheckoutModalOpen && (
         <div className="persistent-cart-bar customer-grocery-cart-bar" role="region" aria-label="Persistent Shopping Cart">
           <div className="persistent-cart-left">
             <div className="cart-count-badge">
