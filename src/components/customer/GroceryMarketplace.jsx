@@ -477,26 +477,28 @@ export default function GroceryMarketplace() {
                   </div>
 
                   {/* Quantity Stepper */}
-                  <div className="qty-stepper-box">
-                    <button
-                      type="button"
-                      className="ds-icon-btn sm"
-                      onClick={() => changeQty(p, -1)}
-                      disabled={qty <= 0}
-                      aria-label={`Decrease ${p.name} quantity`}
-                    >
-                      <Minus size={14} />
-                    </button>
-                    <span className="qty-counter" aria-label={`Current quantity ${qty}`}>{qty}</span>
-                    <button
-                      type="button"
-                      className="ds-icon-btn sm"
-                      onClick={() => changeQty(p, 1)}
-                      disabled={qty >= stock || isOutOfStock}
-                      aria-label={`Increase ${p.name} quantity`}
-                    >
-                      <Plus size={14} />
-                    </button>
+                  <div className="qty-stepper-container">
+                    <div className="qty-stepper-box">
+                      <button
+                        type="button"
+                        className="ds-icon-btn sm"
+                        onClick={() => changeQty(p, -1)}
+                        disabled={qty <= 0}
+                        aria-label={`Decrease ${p.name} quantity`}
+                      >
+                        <Minus size={14} />
+                      </button>
+                      <span className="qty-counter" aria-label={`Current quantity ${qty}`}>{qty}</span>
+                      <button
+                        type="button"
+                        className="ds-icon-btn sm"
+                        onClick={() => changeQty(p, 1)}
+                        disabled={qty >= stock || isOutOfStock}
+                        aria-label={`Increase ${p.name} quantity`}
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
 
                     {qty > 0 && (
                       <span className="subtotal-label">

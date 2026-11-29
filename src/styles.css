@@ -871,7 +871,7 @@ table { min-width: 620px; }
     max-height: min(90dvh, 820px) !important; overflow-y: auto;
     border-radius: 18px 18px 12px 12px !important;
   }
-  .toast { left: 12px !important; right: 12px !important; bottom: 12px !important; width: auto !important; }
+  .toast { left: 16px !important; right: 16px !important; top: 16px !important; bottom: auto !important; width: auto !important; transform: none !important; }
   .site-footer { align-items: flex-start; text-align: left; }
   .footer-left { align-items: flex-start; }
 }

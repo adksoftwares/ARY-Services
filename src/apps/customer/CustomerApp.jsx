@@ -655,6 +655,15 @@ function CustomerWorkspace() {
   const providerRequestRef = React.useRef(0);
   const bookingRequestRef = React.useRef(0);
 
+  // Auto-dismiss notice toast after 4 seconds to keep viewport completely clear
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => {
+      setNotice('');
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   // Hardware Back Button Handling for Capacitor WebView & Native Android
   useEffect(() => {
     const handleBackButtonLogic = () => {
