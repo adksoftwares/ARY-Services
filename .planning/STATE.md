@@ -4,7 +4,7 @@
 
 ### Active Git Branch
 - Branch: `upgrade/10-phase-platform-hardening`
-- Synced With: `origin/main` (commit `5b5c817`) and `origin/upgrade/10-phase-platform-hardening`
+- Synced With: `origin/main` (commit `45fc943`) and `origin/upgrade/10-phase-platform-hardening`
 
 ### Completed Milestones
 1. **Network Error Resilience**: Resolved Capacitor `Failed to fetch` by ensuring all client endpoints use `${API_BASE}`, eliminating bare `/api` and double `/api/api` calls.

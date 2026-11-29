@@ -938,21 +938,21 @@ function CustomerWorkspace() {
             className={`ary-eco-tab ary-eco-provider ${location.pathname === '/provider' ? 'active' : ''}`}
           >
             <BriefcaseBusiness size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Partner Pro</span>
+            <span className="ary-eco-label">Partner</span>
           </Link>
           <Link
             to="/driver"
             className={`ary-eco-tab ary-eco-driver ${location.pathname === '/driver' ? 'active' : ''}`}
           >
             <Bike size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Driver & Courier</span>
+            <span className="ary-eco-label">Driver</span>
           </Link>
           <Link
             to="/admin"
             className={`ary-eco-tab ary-eco-admin ${location.pathname === '/admin' ? 'active' : ''}`}
           >
             <ShieldCheck size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Super Admin</span>
+            <span className="ary-eco-label">Admin</span>
           </Link>
         </div>
       </nav>

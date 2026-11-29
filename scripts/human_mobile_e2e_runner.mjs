@@ -44,7 +44,7 @@ async function run() {
 
   // 1. Authenticate Accounts
   console.log('[1/7] Authenticating accounts via live API...');
-  const customerAuth = await getAuthToken('0771234567', 'TestCustomer@123');
+  const customerAuth = await getAuthToken('0771234567', 'Customer@123');
   const providerAuth = await getAuthToken('kumar.electric@example.local', 'KumarPass@123');
   console.log(`  ✓ Customer: ${customerAuth.user.fullName} (${customerAuth.user.phone})`);
   console.log(`  ✓ Provider: ${providerAuth.user.fullName}`);

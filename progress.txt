@@ -88,3 +88,14 @@
 - Polished hero text contrast for `DriverPortalView.jsx` and `ProviderPortalView.jsx` with high-contrast text against dark backgrounds.
 - Upgraded mobile ergonomics in `customer.css` for `.ary-ecosystem-switcher` and `.ary-eco-tab` ensuring clean touch interaction on small screens.
 - Passed all quality gates: 35/35 Vitest unit tests passed, security regression passed, smoke test flows passed, root Vite build passed with 0 warnings, all 4 individual app builds passed, and backend storage/dispatch suites passed.
+
+
+## 2026-11-29 — Synced GitHub Account-Scoped APIs & Mobile Ergonomics Verification
+- Fetched and verified synchronization with origin/main and origin/upgrade/10-phase-platform-hardening at commit 45fc943.
+- Reconciled account-scoped dedicated APIs and verified multi-session frontend isolation.
+- Polished mobile ecosystem switcher tab touch targets and navigation safe-area bottom insets (master-rebuild.css).
+- Executed automated mobile E2E simulation (scripts/human_mobile_e2e_runner.mjs) on Samsung Galaxy S24 Ultra profile:
+  - 5-step booking flow executed and confirmed with zero API errors across 62 live requests.
+  - 19.15:1 WCAG AA text contrast ratio confirmed.
+  - All 15 mobile viewport screenshot artifacts captured cleanly.
+- Quality gates verified: 35/35 Vitest unit tests passed, security regression check passed, smoke test flows passed with bundle budget compliance, and root Vite production build succeeded.

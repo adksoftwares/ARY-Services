@@ -113,7 +113,7 @@ export default function HeroSection({
     {
       id: 'grocery',
       label: 'Grocery Mart',
-      subtitle: 'Fresh Essentials',
+      subtitle: 'Fresh Mart',
       icon: ShoppingBag,
       slug: 'grocery-products',
       theme: 'coral',
@@ -122,7 +122,7 @@ export default function HeroSection({
     {
       id: 'food',
       label: 'Food Delivery',
-      subtitle: 'Meals & Bakery',
+      subtitle: 'Hot Meals',
       icon: Utensils,
       slug: 'food',
       theme: 'orange',
@@ -131,7 +131,7 @@ export default function HeroSection({
     {
       id: 'courier',
       label: 'Express Courier',
-      subtitle: 'Parcel Pickup',
+      subtitle: 'Express',
       icon: Package,
       slug: 'parcel',
       theme: 'indigo',
@@ -170,7 +170,7 @@ export default function HeroSection({
           >
             <div className="ary-pulse-dot" />
             <MapPin size={15} className="ary-loc-icon" />
-            <span className="ary-loc-text">{address || 'Select Service Location in Sri Lanka'}</span>
+            <span className="ary-loc-text">{address || 'Select Service Location'}</span>
             <ChevronRight size={14} className="ary-loc-chevron" />
           </button>
           <button

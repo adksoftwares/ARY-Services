@@ -122,10 +122,11 @@ button, input, select, textarea, .btn, .nav-link-btn {
 .ary-ecosystem-switcher {
   display: flex !important;
   align-items: center !important;
+  justify-content: space-between !important;
   background: #f1f5f9 !important;
   border-radius: 12px !important;
-  padding: 3px !important;
-  gap: 3px !important;
+  padding: 4px !important;
+  gap: 4px !important;
   max-width: 1080px !important;
   margin: 0 auto !important;
   width: 100% !important;
@@ -141,8 +142,8 @@ button, input, select, textarea, .btn, .nav-link-btn {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 5px !important;
-  padding: 8px 4px !important;
+  gap: 6px !important;
+  padding: 8px 6px !important;
   border-radius: 9px !important;
   font-size: 12px !important;
   font-weight: 700 !important;
@@ -179,10 +180,22 @@ button, input, select, textarea, .btn, .nav-link-btn {
 
 @media (max-width: 480px) {
   .ary-eco-tab {
-    padding: 7px 2px !important;
-    font-size: 11px !important;
-    gap: 3px !important;
+    padding: 8px 4px !important;
+    font-size: 11.5px !important;
+    gap: 4px !important;
   }
+}
+
+/* Global Bottom Navigation Safety Spacing */
+.ary-customer-root,
+.customer-provider-catalog,
+.services-section,
+.grocery-marketplace-section,
+.customer-mobility-experience,
+.provider-portal-container,
+.driver-workspace-container,
+.admin-content {
+  padding-bottom: calc(115px + env(safe-area-inset-bottom, 20px)) !important;
 }
 
 /* ==========================================================================
