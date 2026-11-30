@@ -12,8 +12,9 @@ export function registerDedicatedAccountRoutes(app, {
   getLedgerEntries = async () => [],
   recordAdminAudit = async () => {}
 }) {
-  const driverDataFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'driver-services.json');
-  const groceryOrdersFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'grocery-orders.json');
+  const baseDataDir = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
+  const driverDataFile = path.join(baseDataDir, 'driver-services.json');
+  const groceryOrdersFile = path.join(baseDataDir, 'grocery-orders.json');
   const emptyDriverState = { applications: [], jobs: [], presence: {} };
 
   async function getDriverState() {

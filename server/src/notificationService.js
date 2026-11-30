@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mutatePersistentState, readPersistentState } from './storage.js';
 
-const dataDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
+const dataDir = process.env.DATA_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const notificationsFile = path.join(dataDir, 'notifications.json');
 const EMPTY = [];
 

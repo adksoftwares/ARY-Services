@@ -6,12 +6,13 @@ import { mutatePersistentState, mutatePersistentStates, readPersistentState } fr
 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dataFile = path.join(__dirname, '..', 'data', 'grocery-products.json');
+const baseDataDir = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const dataFile = path.join(baseDataDir, 'grocery-products.json');
 const COLLECTION = 'grocery_products';
 const EMPTY_PRODUCTS = [];
-const ordersFile = path.join(__dirname, '..', 'data', 'grocery-orders.json');
+const ordersFile = path.join(baseDataDir, 'grocery-orders.json');
 const EMPTY_ORDERS = [];
-const driverServicesFile = path.join(__dirname, '..', 'data', 'driver-services.json');
+const driverServicesFile = path.join(baseDataDir, 'driver-services.json');
 const EMPTY_DRIVER_STATE = { applications: [], jobs: [], presence: {} };
 
 function cleanProduct(body = {}) {

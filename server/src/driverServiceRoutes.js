@@ -6,7 +6,8 @@ import { cleanSriLankaCoordinates, isDriverPresenceFresh, rankJobsForDriver, bui
 import { MOBILITY_PIN_TTL_MS, isMobilityPinExpired } from './mobilityPinSecurity.js';
 import { calculateDistanceKm, estimateEtaMinutes, getRoadRoute } from './geoService.js';
 
-const dataFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'driver-services.json');
+const baseDataDir = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
+const dataFile = path.join(baseDataDir, 'driver-services.json');
 const emptyDriverState = { applications: [], jobs: [], presence: {} };
 async function mutateJobs(mutator) {
   return mutatePersistentState('driver-services', dataFile, emptyDriverState, state => {
@@ -23,7 +24,7 @@ async function readJobs() {
   return { applications: state.applications || [], jobs: state.jobs || [], presence: state.presence || {} };
 }
 
-const groceryOrdersFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'grocery-orders.json');
+const groceryOrdersFile = path.join(baseDataDir, 'grocery-orders.json');
 async function isGroceryOrderReadyForDriver(orderReference) {
   if (!String(orderReference || '').startsWith('gord-')) return true;
   const orders = await readPersistentState('grocery_orders', groceryOrdersFile, []);
@@ -44,7 +45,7 @@ const pinMatches = (pin, digest) => {
 
 async function updateGroceryDeliveryStatus(job, deliveryStatus, broadcastEvent) {
   if (job.serviceType !== 'food_delivery' || !String(job.orderReference || '').startsWith('gord-')) return;
-  const ordersFile = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'grocery-orders.json');
+  const ordersFile = groceryOrdersFile;
   const order = await mutatePersistentState('grocery_orders', ordersFile, [], stored => {
     const current = stored.find(item => item.id === job.orderReference);
     if (!current) return null;

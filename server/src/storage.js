@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const baseDataDir = path.join(__dirname, '..', 'data');
-const dataDir = process.env.VERCEL ? path.join('/tmp', 'ary_data') : baseDataDir;
+const dataDir = process.env.DATA_DIR || (process.env.VERCEL ? path.join('/tmp', 'ary_data') : baseDataDir);
 const usersFile = path.join(dataDir, 'users.json');
 const bookingsFile = path.join(dataDir, 'bookings.json');
 const reviewsFile = path.join(dataDir, 'reviews.json');
@@ -170,8 +170,8 @@ export const defaultSeedDriver = process.env.NODE_ENV === 'production' ? null : 
 
 export const defaultUsers = [
   ...(defaultAdminUser ? [defaultAdminUser] : []),
-  ...defaultSeedProviders,
-  ...(defaultSeedDriver ? [defaultSeedDriver] : [])
+  ...(process.env.ENABLE_DEMO_SEED === 'true' ? defaultSeedProviders : []),
+  ...(process.env.ENABLE_DEMO_SEED === 'true' && defaultSeedDriver ? [defaultSeedDriver] : [])
 ];
 
 class AsyncLock {
@@ -318,14 +318,16 @@ export async function getUsers() {
             parsed.unshift(defaultAdminUser);
           }
         }
-        // Ensure demo catalog providers exist so local preview categories are populated
-        for (const seedProv of defaultSeedProviders) {
-          if (!parsed.some(u => u.id === seedProv.id)) {
-            parsed.push(seedProv);
+        // Ensure demo catalog providers exist only when demo seeding is explicitly enabled
+        if (process.env.ENABLE_DEMO_SEED === 'true') {
+          for (const seedProv of defaultSeedProviders) {
+            if (!parsed.some(u => u.id === seedProv.id)) {
+              parsed.push(seedProv);
+            }
           }
-        }
-        if (defaultSeedDriver && !parsed.some(u => u.id === defaultSeedDriver.id)) {
-          parsed.push(defaultSeedDriver);
+          if (defaultSeedDriver && !parsed.some(u => u.id === defaultSeedDriver.id)) {
+            parsed.push(defaultSeedDriver);
+          }
         }
         cachedUsers = parsed;
         await atomicWriteJson(usersFile, cachedUsers);
