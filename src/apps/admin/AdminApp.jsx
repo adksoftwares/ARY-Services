@@ -1,15 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, useNavigate } from 'react-router-dom';
-import { LogIn, ShieldCheck } from 'lucide-react';
+import { LogIn, ShieldCheck, ShieldAlert, UserCheck, Radio, Scale, ArrowLeftRight, LogOut, UserRound } from 'lucide-react';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import AdminWorkspace from '../../components/admin/AdminWorkspace';
 import AuthModal from '../../components/common/AuthModal';
-import Footer from '../../components/common/Footer';
 import OfflineBanner from '../../components/common/OfflineBanner';
 import { subscribeToAppEvents } from '../../utils/events';
 import { ThemeToggle, Button, LanguageSwitcher } from '../../design-system';
 import { LanguageProvider } from '../../utils/i18n';
+import { App } from '@capacitor/app';
 
 const initialServices = [
   { id: 1, name: 'Food Shops', slug: 'food-shops', description: 'Explore local shops and place an order', color: 'peach' },
@@ -20,13 +20,44 @@ const initialServices = [
 ];
 
 function AdminPortal() {
-  const { currentUser, openAuthModal } = useAuth();
+  const { currentUser, openAuthModal, logout, switchRole } = useAuth();
+  const navigate = useNavigate();
   const [adminUsers, setAdminUsers] = useState([]);
   const [services, setServices] = useState(initialServices);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   const [notice, setNotice] = useState('');
   const usersRequestRef = useRef(0);
+  const lastBackPressRef = useRef(0);
   const isAdmin = currentUser?.accountType === 'admin';
+
+  // Hardware Back Button for Capacitor on Android
+  useEffect(() => {
+    const handleBackButton = () => {
+      const openBackdrop = document.querySelector('.modal-backdrop, .modal-overlay, [role="dialog"]');
+      if (openBackdrop) {
+        const closeBtn = openBackdrop.querySelector('button[aria-label="Close"], button[aria-label="Dismiss"], .modal-close');
+        if (closeBtn) {
+          closeBtn.click();
+          return;
+        }
+      }
+      if (window.history.length > 1 && window.location.pathname !== '/' && window.location.pathname !== '/admin') {
+        window.history.back();
+        return;
+      }
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        App.exitApp();
+      } else {
+        lastBackPressRef.current = now;
+        setNotice('Press back again to exit ARY Admin');
+      }
+    };
+    const listenerPromise = App.addListener('backButton', handleBackButton);
+    return () => {
+      listenerPromise.then(h => h?.remove?.());
+    };
+  }, []);
 
   const fetchAdminUsers = useCallback(async () => {
     const requestId = ++usersRequestRef.current;
@@ -69,7 +100,7 @@ function AdminPortal() {
   }, [isAdmin, fetchAdminUsers, currentUser?.token]);
 
   return (
-    <div className="app-shell ary-app-root ary-admin-root" style={{ background: 'var(--surface-canvas, #07080a)' }}>
+    <div className="admin-app-shell ary-app-root ary-admin-root">
       <OfflineBanner />
       {isAdmin ? (
         <AdminWorkspace
@@ -84,63 +115,85 @@ function AdminPortal() {
       ) : (
         <>
           <header className="topbar admin-main-header">
-            <Link to="/" className="brand" aria-label="ARY Services Admin home">
-              <span className="brand-mark">A</span><span>ARY <b>Admin</b></span>
-            </Link>
+            <div className="admin-header-brand-group">
+              <Link to="/admin" className="brand" aria-label="ARY Services Admin home">
+                <span className="brand-mark" style={{ background: '#e11d48' }}>A</span>
+                <span>ARY <b>Admin</b></span>
+              </Link>
+              <span className="admin-brand-tag">
+                <ShieldAlert size={12} /> Super Admin
+              </span>
+            </div>
+
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <LanguageSwitcher />
               <ThemeToggle />
               <button className="sign-in" onClick={() => openAuthModal('login')}>
-                <LogIn size={14}/> Admin sign in
+                <LogIn size={14} /> Admin sign in
               </button>
             </div>
           </header>
 
-          <main style={{ maxWidth: 840, margin: '56px auto', padding: '0 20px', minHeight: '52vh' }}>
-            <section style={{
-              background: 'var(--surface-primary, #0f1115)',
-              border: '1px solid var(--border-subtle, rgba(255,255,255,0.08))',
-              borderRadius: 'var(--radius-xl, 20px)',
-              padding: '40px 32px',
-              textAlign: 'center',
-              boxShadow: 'var(--shadow-md, 0 12px 36px rgba(0,0,0,0.5))'
-            }}>
-              <div style={{
-                width: 58,
-                height: 58,
-                borderRadius: 'var(--radius-lg, 16px)',
-                background: 'var(--surface-secondary, #161920)',
-                color: 'var(--brand-primary, #22c55e)',
-                display: 'grid',
-                placeItems: 'center',
-                margin: '0 auto 18px',
-                border: '1px solid var(--border-default, #222631)'
-              }}>
-                <ShieldCheck size={30}/>
+          <main className="admin-workspace-container" style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <section className="admin-guest-hero">
+              <div className="admin-guest-icon-wrap">
+                <ShieldCheck size={32} />
               </div>
-              <p className="eyebrow" style={{ color: 'var(--brand-primary, #22c55e)', fontWeight: 700, letterSpacing: '0.05em' }}>
-                ARY PLATFORM CONTROL
-              </p>
-              <h1 style={{ color: 'var(--text-primary, #f8fafc)', margin: '8px 0 12px', fontSize: '1.9rem' }}>
-                Super Admin workspace.
+              <div className="admin-guest-eyebrow">
+                <ShieldAlert size={13} /> ARY ENTERPRISE CONTROL CONSOLE
+              </div>
+              <h1 className="admin-guest-title">
+                Super Administrator Workspace
               </h1>
-              <p style={{ color: 'var(--text-secondary, #94a3b8)', maxWidth: 540, margin: '0 auto 24px', lineHeight: 1.7, fontSize: '0.95rem' }}>
-                Sign in with your authorized Super Admin account to review registered accounts and applications, manage service requests, review customer disputes, inspect dispatch information, and prepare manual payout records. Bank transfers are handled separately.
+              <p className="admin-guest-subtitle">
+                Authorized master access for platform security, KYC identity approvals, customer disputes, live GPS dispatches, and financial settlements.
               </p>
-              <Button
-                variant="primary"
-                size="lg"
+
+              <div className="admin-guest-features">
+                <div className="admin-guest-feature-card">
+                  <div className="admin-guest-feature-icon red">
+                    <UserCheck size={18} />
+                  </div>
+                  <div>
+                    <div className="admin-guest-feature-title">KYC & Identity Verification</div>
+                    <p className="admin-guest-feature-desc">Audit citizen NIC documents, driver vehicle revenue licenses, and trade certificates with tamper-proof logs.</p>
+                  </div>
+                </div>
+
+                <div className="admin-guest-feature-card">
+                  <div className="admin-guest-feature-icon blue">
+                    <Radio size={18} />
+                  </div>
+                  <div>
+                    <div className="admin-guest-feature-title">Live Dispatch & Dispute Oversight</div>
+                    <p className="admin-guest-feature-desc">Monitor real-time ride-hailing trips and grocery deliveries, resolve booking escalations, and reassign jobs.</p>
+                  </div>
+                </div>
+
+                <div className="admin-guest-feature-card">
+                  <div className="admin-guest-feature-icon emerald">
+                    <Scale size={18} />
+                  </div>
+                  <div>
+                    <div className="admin-guest-feature-title">Secure Escrow & Settlement</div>
+                    <p className="admin-guest-feature-desc">Audit platform fee commissions, manage provider wallets, and approve CEFT manual bank payout manifests.</p>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="admin-guest-signin-btn"
                 onClick={() => openAuthModal('login')}
               >
-                <LogIn size={16}/> Sign in as Administrator
-              </Button>
+                <LogIn size={18} /> Sign In to Super Admin Console
+              </button>
             </section>
           </main>
-          <Footer />
         </>
       )}
 
-      <AuthModal onNotice={setNotice}/>
+      <AuthModal onNotice={setNotice} />
       {notice && (
         <div className="toast" role="status">
           {notice}

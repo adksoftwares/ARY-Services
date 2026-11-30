@@ -1,0 +1,11 @@
+{
+  "name": "ary-admin-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ARY Services Super Admin Mobile App",
+  "dependencies": {
+    "@capacitor/app": "^8.0.0",
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/core": "^8.6.0"
+  }
+}

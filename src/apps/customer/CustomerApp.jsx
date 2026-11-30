@@ -266,24 +266,6 @@ function CustomerHeader({ address, launchCity, onOpenLocationModal, onOpenProfil
           </div>
         ) : (
           <div className="header-guest-actions customer-header-guest-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="header-admin-btn"
-              onClick={() => openAuthModal('admin')}
-              style={{
-                border: '1px solid rgba(239, 68, 68, 0.4)',
-                color: '#ef4444',
-                background: 'rgba(239, 68, 68, 0.08)',
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-              title="Super Admin Control Center Sign In"
-            >
-              <ShieldCheck size={14} /> Admin
-            </Button>
             <Button variant="primary" size="sm" className="header-signin-btn" onClick={() => openAuthModal('login')}>
               <LogIn size={14} /> Sign in
             </Button>

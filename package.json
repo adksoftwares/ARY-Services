@@ -14,6 +14,7 @@
     "build:mobile:customer": "node scripts/build-mobile.mjs customer",
     "build:mobile:driver": "node scripts/build-mobile.mjs driver",
     "build:mobile:provider": "node scripts/build-mobile.mjs provider",
+    "build:mobile:admin": "node scripts/build-mobile.mjs admin",
     "dev:customer": "npm run dev --workspace @ary/customer",
     "build:customer": "npm run build --workspace @ary/customer",
     "dev:provider": "npm run dev --workspace @ary/provider",

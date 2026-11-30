@@ -187,34 +187,34 @@ function DriverPortal() {
             </p>
 
             {/* Feature Highlights Grid */}
-            <div style={{ display: 'grid', gap: 10, textAlign: 'left', marginBottom: 24 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#dcfce7', color: '#15803d', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+            <div className="driver-guest-features" style={{ display: 'grid', gap: 10, textAlign: 'left', marginBottom: 24 }}>
+              <div className="driver-guest-feature-card">
+                <div className="driver-guest-feature-icon green">
                   <DollarSign size={18} />
                 </div>
                 <div>
-                  <b style={{ fontSize: '0.92rem', display: 'block', color: 'inherit' }}>Instant Cash on Delivery</b>
-                  <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Collect full fares directly from customers upon PIN verification</span>
+                  <b className="driver-guest-feature-title">Instant Cash on Delivery</b>
+                  <span className="driver-guest-feature-desc">Collect full fares directly from customers upon PIN verification</span>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#eff6ff', color: '#1d4ed8', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <div className="driver-guest-feature-card">
+                <div className="driver-guest-feature-icon blue">
                   <Navigation size={18} />
                 </div>
                 <div>
-                  <b style={{ fontSize: '0.92rem', display: 'block', color: 'inherit' }}>Smart GPS Dispatch Radar</b>
-                  <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Nearby trips matched with Google Maps navigation and 1-tap claim</span>
+                  <b className="driver-guest-feature-title">Smart GPS Dispatch Radar</b>
+                  <span className="driver-guest-feature-desc">Nearby trips matched with Google Maps navigation and 1-tap claim</span>
                 </div>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                <div style={{ width: 36, height: 36, borderRadius: 10, background: '#fef3c7', color: '#b45309', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <div className="driver-guest-feature-card">
+                <div className="driver-guest-feature-icon amber">
                   <Zap size={18} />
                 </div>
                 <div>
-                  <b style={{ fontSize: '0.92rem', display: 'block', color: 'inherit' }}>Multi-Stream Freedom</b>
-                  <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Switch freely between Tuk passenger rides, grocery items & parcels</span>
+                  <b className="driver-guest-feature-title">Multi-Stream Freedom</b>
+                  <span className="driver-guest-feature-desc">Switch freely between Tuk passenger rides, grocery items & parcels</span>
                 </div>
               </div>
             </div>

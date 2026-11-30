@@ -4,7 +4,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 
-const APPS = ['customer', 'driver', 'provider'];
+const APPS = ['customer', 'driver', 'provider', 'admin'];
 
 export async function buildMobileApp(appName) {
   if (!APPS.includes(appName)) {

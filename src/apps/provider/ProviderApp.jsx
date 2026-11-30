@@ -169,7 +169,7 @@ function ProviderWorkspace() {
   return (
     <div className="provider-app-shell ary-app-root ary-provider-root">
       <OfflineBanner />
-      <header className="topbar provider-main-header">
+      <header className="provider-main-header">
         <div className="provider-header-brand-group">
           <Link to="/" className="brand" aria-label="ARY Services Provider home">
             <span className="brand-mark">A</span><span>ARY <b>Provider</b></span>

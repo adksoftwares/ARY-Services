@@ -935,3 +935,62 @@
 [data-theme="dark"] .driver-bottom-tab.active span:not(.mob-nav-icon-box) {
   color: #4ade80 !important;
 }
+
+/* ==========================================================================
+   11. Driver Guest Feature Highlights (Dark & Light Mode Safe)
+   ========================================================================== */
+.driver-guest-feature-card {
+  display: flex !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 12px 14px !important;
+  border-radius: 14px !important;
+  background: #f8fafc !important;
+  border: 1px solid #e2e8f0 !important;
+  transition: all 0.2s ease !important;
+}
+
+[data-theme="dark"] .driver-guest-feature-card {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+.driver-guest-feature-icon {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 10px !important;
+  display: grid !important;
+  place-items: center !important;
+  flex-shrink: 0 !important;
+}
+
+.driver-guest-feature-icon.green { background: #dcfce7 !important; color: #15803d !important; }
+.driver-guest-feature-icon.blue { background: #eff6ff !important; color: #1d4ed8 !important; }
+.driver-guest-feature-icon.amber { background: #fef3c7 !important; color: #b45309 !important; }
+
+[data-theme="dark"] .driver-guest-feature-icon.green { background: rgba(34, 197, 94, 0.2) !important; color: #4ade80 !important; }
+[data-theme="dark"] .driver-guest-feature-icon.blue { background: rgba(59, 130, 246, 0.2) !important; color: #60a5fa !important; }
+[data-theme="dark"] .driver-guest-feature-icon.amber { background: rgba(245, 158, 11, 0.2) !important; color: #fbbf24 !important; }
+
+.driver-guest-feature-title {
+  font-size: 0.92rem !important;
+  display: block !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+}
+
+[data-theme="dark"] .driver-guest-feature-title {
+  color: #f8fafc !important;
+}
+
+.driver-guest-feature-desc {
+  font-size: 0.78rem !important;
+  color: #64748b !important;
+  display: block !important;
+  margin-top: 2px !important;
+}
+
+[data-theme="dark"] .driver-guest-feature-desc {
+  color: #94a3b8 !important;
+}
+

@@ -1340,3 +1340,116 @@ button, input, select, textarea, .btn, .nav-link-btn {
   background: #0f172a !important;
   color: #34d399 !important;
 }
+
+/* ==========================================================================
+   9. Desktop Clean Viewports & Universal Header / Navigation Polish
+   ========================================================================== */
+
+/* Hide mobile bottom navigation bars completely on desktop screens (>= 981px) */
+@media (min-width: 981px) {
+  .mobile-bottom-nav,
+  .customer-mobile-bottom-nav,
+  .provider-mobile-bottom-nav,
+  .driver-mobile-bottom-nav,
+  .admin-bottom-nav {
+    display: none !important;
+  }
+
+  .app-shell,
+  .admin-content,
+  .my-bookings-container,
+  .bookings-feed,
+  .account-view-container {
+    padding-bottom: 32px !important;
+  }
+}
+
+/* Universal header horizontal alignment across all 4 apps */
+.provider-main-header,
+.driver-main-header,
+.admin-main-header,
+.customer-main-header {
+  margin: 0 !important;
+  margin-inline: 0 !important;
+  width: 100% !important;
+  max-width: 100vw !important;
+  left: 0 !important;
+  right: 0 !important;
+  box-sizing: border-box !important;
+}
+
+@media (min-width: 981px) {
+  .customer-main-header {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    min-height: 64px !important;
+    height: auto !important;
+    padding: 10px 24px !important;
+  }
+
+  .customer-header-brand-group {
+    display: flex !important;
+    align-items: center !important;
+    gap: 12px !important;
+    flex: 0 0 auto !important;
+  }
+
+  .customer-header-links {
+    display: flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    flex: 0 0 auto !important;
+  }
+
+  .customer-header-controls {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    flex: 0 0 auto !important;
+  }
+}
+
+/* Location pill in dark mode */
+[data-theme="dark"] .header-location-pill {
+  background: rgba(16, 185, 129, 0.15) !important;
+  color: #f8fafc !important;
+  border-color: rgba(16, 185, 129, 0.3) !important;
+}
+
+[data-theme="dark"] .header-location-pill span {
+  color: #f8fafc !important;
+}
+
+/* Dark mode ecosystem bar */
+[data-theme="dark"] .ary-ecosystem-bar {
+  background: transparent !important;
+}
+
+[data-theme="dark"] .ary-ecosystem-switcher {
+  background: #0f172a !important;
+  border-color: #1e293b !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4) !important;
+}
+
+[data-theme="dark"] .ary-eco-tab {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .ary-eco-tab.active {
+  background: #1e293b !important;
+  color: #f8fafc !important;
+}
+
+/* Trust badges responsive grid */
+.customer-trust-badges,
+.trust-badges-grid,
+.trust-badges {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)) !important;
+  gap: 12px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
