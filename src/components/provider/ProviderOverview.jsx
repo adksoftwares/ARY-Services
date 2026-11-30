@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import {
   Briefcase,
   Clock,
@@ -10,13 +10,13 @@ import {
   MapPin,
   ArrowRight,
   ShieldCheck,
-  AlertCircle,
-  TrendingUp,
-  Sparkles,
+  Power,
+  PhoneCall,
   ShoppingBag,
-  Bell
+  Bell,
+  Navigation
 } from 'lucide-react';
-import { Card, Badge, Button, StatusPill, EmptyState } from '../../design-system';
+import { Badge, Button, StatusPill, EmptyState } from '../../design-system';
 
 export default function ProviderOverview({
   currentUser,
@@ -29,212 +29,245 @@ export default function ProviderOverview({
   isAvailable = true,
   onToggleAvailability
 }) {
-  const safeBookings = (Array.isArray(bookings) ? bookings : []).filter(booking => booking && typeof booking === 'object' && booking.id !== null && booking.id !== undefined && String(booking.id).trim() !== '');
+  const safeBookings = (Array.isArray(bookings) ? bookings : []).filter(
+    b => b && typeof b === 'object' && b.id !== null && b.id !== undefined && String(b.id).trim() !== ''
+  );
   const pendingRequests = safeBookings.filter(b => b.status === 'requested');
   const activeJobs = safeBookings.filter(b => ['accepted', 'in_progress'].includes(b.status));
   const upcomingJobs = safeBookings
     .filter(b => ['requested', 'accepted', 'in_progress'].includes(b.status))
     .slice(0, 5);
-  const normalizedWalletBalance = walletBalance !== null && walletBalance !== undefined && walletBalance !== '' && Number.isFinite(Number(walletBalance))
-    ? Number(walletBalance)
-    : null;
-  const normalizedRating = averageRating !== null && averageRating !== undefined && averageRating !== '' && Number.isFinite(Number(averageRating))
-    ? Number(averageRating).toFixed(1)
-    : '—';
-  const normalizedReviewCount = Number.isFinite(Number(reviewCount)) && Number(reviewCount) >= 0
-    ? Math.floor(Number(reviewCount))
-    : 0;
+
+  const normalizedWalletBalance =
+    walletBalance !== null && walletBalance !== undefined && Number.isFinite(Number(walletBalance))
+      ? Number(walletBalance)
+      : null;
+
+  const normalizedRating =
+    averageRating !== null && averageRating !== undefined && Number.isFinite(Number(averageRating))
+      ? Number(averageRating).toFixed(1)
+      : '—';
+
+  const normalizedReviewCount =
+    Number.isFinite(Number(reviewCount)) && Number(reviewCount) >= 0
+      ? Math.floor(Number(reviewCount))
+      : 0;
 
   return (
-    <div className="provider-overview-view" style={{ display: 'grid', gap: '20px' }}>
-      {/* 1. Partner Profile & Quick Availability Strip */}
-      <div className="provider-stats-strip">
-        <div className="provider-profile-summary">
-          <div className="provider-avatar-circle">
-            {currentUser?.fullName?.slice(0, 2).toUpperCase() || 'SP'}
+    <div className="provider-overview-view" style={{ display: 'grid', gap: '16px' }}>
+      {/* 1. Hero Business Card with Master Availability Toggle */}
+      <section className={`provider-business-hero ${isAvailable ? 'accepting' : 'paused'}`}>
+        <div className="provider-hero-top">
+          <div className="provider-hero-profile">
+            <div className="provider-hero-avatar">
+              {currentUser?.fullName?.slice(0, 2).toUpperCase() || 'SP'}
+            </div>
+            <div className="provider-hero-info">
+              <h1 className="provider-hero-name">{currentUser?.fullName || 'Verified Provider'}</h1>
+              <div className="provider-hero-meta">
+                <span className="provider-hero-category-chip">
+                  {currentUser?.categoryName || 'Service Specialist'}
+                </span>
+                <span>·</span>
+                <span>{currentUser?.location || 'Colombo'}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="provider-hero-status-pill">
+            <span className={`provider-beacon-dot ${isAvailable ? '' : 'paused'}`} />
+            <span>{isAvailable ? 'Open for Bookings' : 'Paused / Off-Duty'}</span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="provider-master-toggle-btn"
+          onClick={onToggleAvailability}
+          aria-pressed={isAvailable}
+        >
+          <Power size={18} />
+          <span>
+            {isAvailable
+              ? 'Open for Bookings · Tap to Pause'
+              : 'Currently Paused · Tap to Accept Bookings'}
+          </span>
+        </button>
+      </section>
+
+      {/* 2. Business KPI Metrics Grid (2x2 on mobile, 4-col on tablet) */}
+      <section className="provider-kpi-grid">
+        <div
+          className="provider-kpi-card"
+          onClick={() => onNavigateTab?.('jobs')}
+          role="button"
+          tabIndex={0}
+        >
+          <div className="provider-kpi-top">
+            <div className="provider-kpi-icon warning">
+              <Clock size={18} />
+            </div>
+            {pendingRequests.length > 0 && (
+              <span className="provider-kpi-badge" style={{ background: '#fef3c7', color: '#b45309' }}>
+                New
+              </span>
+            )}
           </div>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <h1 className="provider-heading-name">{currentUser?.fullName}</h1>
-              <Badge variant="success" dot={false}>
-                <ShieldCheck size={13} /> Approved Provider
-              </Badge>
+            <div className="provider-kpi-val">{pendingRequests.length}</div>
+            <div className="provider-kpi-label">Pending Leads</div>
+          </div>
+        </div>
+
+        <div
+          className="provider-kpi-card"
+          onClick={() => onNavigateTab?.('jobs')}
+          role="button"
+          tabIndex={0}
+        >
+          <div className="provider-kpi-top">
+            <div className="provider-kpi-icon brand">
+              <Briefcase size={18} />
             </div>
-            <span className="provider-category-subtitle">
-              {currentUser?.categoryName || 'Professional Service Provider'} · {currentUser?.location || 'Location not provided'}
-            </span>
+            {activeJobs.length > 0 && (
+              <span className="provider-kpi-badge" style={{ background: '#dcfce7', color: '#166534' }}>
+                In Progress
+              </span>
+            )}
+          </div>
+          <div>
+            <div className="provider-kpi-val">{activeJobs.length}</div>
+            <div className="provider-kpi-label">Active Jobs</div>
           </div>
         </div>
 
-        <div className="provider-quick-toggles">
-          <div className="provider-availability-control">
-            <button
-              type="button"
-              className={`availability-toggle-btn ${isAvailable ? 'available' : 'paused'}`}
-              onClick={onToggleAvailability}
-              aria-pressed={isAvailable}
-              title="This is a local dashboard preference and does not change public booking availability."
-              disabled={!onToggleAvailability}
-              aria-disabled={!onToggleAvailability}
-            >
-              <span style={{
-                width: 8,
-                height: 8,
-                borderRadius: '50%',
-                background: isAvailable ? 'var(--color-success-600, #059669)' : 'var(--color-neutral-400, #94a3b8)',
-                display: 'inline-block'
-              }} />
-              {isAvailable ? 'Local preference: Accepting' : 'Local preference: Paused'}
-            </button>
-            <small className="provider-availability-note">
-              Saved on this device only. It does not change public availability.
-            </small>
+        <div
+          className="provider-kpi-card"
+          onClick={() => onNavigateTab?.('wallet')}
+          role="button"
+          tabIndex={0}
+        >
+          <div className="provider-kpi-top">
+            <div className="provider-kpi-icon success">
+              <Wallet size={18} />
+            </div>
+          </div>
+          <div>
+            <div className="provider-kpi-val">
+              {normalizedWalletBalance === null
+                ? '—'
+                : `LKR ${normalizedWalletBalance.toLocaleString('en-LK')}`}
+            </div>
+            <div className="provider-kpi-label">Wallet Balance</div>
           </div>
         </div>
-      </div>
 
-      {/* 2. Urgent Incoming Bookings Banner */}
+        <div
+          className="provider-kpi-card"
+          onClick={() => onNavigateTab?.('reviews')}
+          role="button"
+          tabIndex={0}
+        >
+          <div className="provider-kpi-top">
+            <div className="provider-kpi-icon star">
+              <Star size={18} fill="currentColor" />
+            </div>
+          </div>
+          <div>
+            <div className="provider-kpi-val">{normalizedRating} ★</div>
+            <div className="provider-kpi-label">{normalizedReviewCount} Reviews</div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Urgent Incoming Bookings Feed */}
       {pendingRequests.length > 0 && (
-        <div className="provider-urgent-banner">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{
-                background: 'var(--color-danger-600, #dc2626)',
-                color: '#fff',
-                borderRadius: '50%',
-                width: 36,
-                height: 36,
-                display: 'grid',
-                placeItems: 'center',
-                flexShrink: 0
-              }}>
-                <Bell size={18} />
+        <section className="provider-urgent-box">
+          <div className="provider-urgent-header">
+            <div className="provider-urgent-title-group">
+              <div className="provider-urgent-icon-circle">
+                <Bell size={16} />
               </div>
-              <div>
-                <b style={{ color: 'var(--color-danger-900, #991b1b)', fontSize: '1rem' }}>
-                  {pendingRequests.length} Urgent Booking Request{pendingRequests.length > 1 ? 's' : ''} Awaiting Response!
-                </b>
-                <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--color-danger-800, #7f1d1d)' }}>
-                  Review each request and respond based on your availability.
-                </p>
-              </div>
+              <h2 className="provider-urgent-title">
+                {pendingRequests.length} Urgent Booking Lead{pendingRequests.length > 1 ? 's' : ''} Awaiting Response!
+              </h2>
             </div>
             <Button
-              variant="danger"
+              variant="outline"
               size="sm"
-              iconRight={ArrowRight}
               onClick={() => onNavigateTab?.('jobs')}
             >
-              View All in Jobs
+              All in Jobs <ArrowRight size={13} />
             </Button>
           </div>
 
-          <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'grid', gap: '8px' }}>
             {pendingRequests.slice(0, 3).map(b => (
-              <div
-                key={b.id}
-                className="provider-urgent-item" 
-              >
-                <div style={{ flex: 1, minWidth: 240 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                    <b style={{ color: 'var(--color-neutral-900, #1e293b)', fontSize: '0.92rem' }}>
-                      {b.categoryName || 'Service Request'}
-                    </b>
-                    <Badge variant="brand" dot={false}>
-                      {b.baseCharge || 'Quote required'}
-                    </Badge>
-                  </div>
-                  <div className="provider-urgent-meta" style={{ fontSize: '0.82rem', color: 'var(--color-neutral-600, #475569)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                    <span><Calendar size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />{b.bookingDate} ({b.bookingTime})</span>
-                    <span><MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />{b.serviceAddress}</span>
-                  </div>
+              <div key={b.id} className="provider-urgent-card">
+                <div className="provider-urgent-card-top">
+                  <div className="provider-urgent-cat">{b.categoryName || 'Service Request'}</div>
+                  <div className="provider-urgent-fare">{b.baseCharge || 'Quote required'}</div>
                 </div>
 
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <Button
-                    variant="primary"
-                    size="sm"
+                <div className="provider-urgent-meta-row">
+                  <span>
+                    <Calendar size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                    {b.bookingDate} at {b.bookingTime}
+                  </span>
+                  <span>
+                    <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                    {b.serviceAddress || 'Client Location'}
+                  </span>
+                </div>
+
+                <div className="provider-urgent-actions">
+                  <button
+                    type="button"
+                    className="provider-btn-primary"
                     onClick={() => onUpdateStatus?.(b.id, 'accepted')}
                     disabled={!onUpdateStatus}
                   >
                     <Check size={14} /> 1-Tap Accept
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
+                  </button>
+                  <button
+                    type="button"
+                    className="provider-btn-danger"
                     onClick={() => onUpdateStatus?.(b.id, 'rejected')}
                     disabled={!onUpdateStatus}
                   >
                     <Ban size={14} /> Decline
-                  </Button>
+                  </button>
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* 3. KPI Metrics Grid */}
-      <div className="provider-kpi-grid">
-        <Card className="provider-kpi-card" onClick={() => onNavigateTab?.('jobs')} style={{ cursor: 'pointer' }}>
-          <div className="kpi-icon-wrap warning">
-            <Clock size={20} />
-          </div>
-          <div className="kpi-data">
-            <span className="kpi-val">{pendingRequests.length}</span>
-            <span className="kpi-label">Pending Requests</span>
-          </div>
-        </Card>
-
-        <Card className="provider-kpi-card" onClick={() => onNavigateTab?.('jobs')} style={{ cursor: 'pointer' }}>
-          <div className="kpi-icon-wrap brand">
-            <Briefcase size={20} />
-          </div>
-          <div className="kpi-data">
-            <span className="kpi-val">{activeJobs.length}</span>
-            <span className="kpi-label">Active Jobs</span>
-          </div>
-        </Card>
-
-        <Card className="provider-kpi-card" onClick={() => onNavigateTab?.('wallet')} style={{ cursor: 'pointer' }}>
-          <div className="kpi-icon-wrap success">
-            <Wallet size={20} />
-          </div>
-          <div className="kpi-data">
-            <span className="kpi-val">{normalizedWalletBalance === null ? '—' : `LKR ${normalizedWalletBalance.toLocaleString('en-LK')}`}</span>
-            <span className="kpi-label">Available Wallet Balance</span>
-          </div>
-        </Card>
-
-        <Card className="provider-kpi-card" onClick={() => onNavigateTab?.('reviews')} style={{ cursor: 'pointer' }}>
-          <div className="kpi-icon-wrap star">
-            <Star size={20} fill="currentColor" />
-          </div>
-          <div className="kpi-data">
-            <span className="kpi-val">{normalizedRating} ★</span>
-            <span className="kpi-label">{normalizedReviewCount} Customer Reviews</span>
-          </div>
-        </Card>
-      </div>
-
       {/* 4. Active & Upcoming Schedule Snapshot */}
-      <Card style={{ padding: '20px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+      <section style={{
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '16px',
+        padding: '16px',
+        boxSizing: 'border-box'
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--text-primary, #f8fafc)' }}>
+            <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: '#0f172a' }}>
               Active & Pending Jobs Snapshot
             </h2>
-            <p style={{ margin: '2px 0 0', fontSize: '0.8rem', color: 'var(--color-neutral-500, #64748b)' }}>
-              Recent bookings that may need your attention
+            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
+              Current client orders requiring your attention
             </p>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => onNavigateTab?.('schedule')}>
-            View Full Schedule <ArrowRight size={13} />
+          <Button variant="ghost" size="sm" onClick={() => onNavigateTab?.('jobs')}>
+            View All <ArrowRight size={13} />
           </Button>
         </div>
 
         {upcomingJobs.length > 0 ? (
-          <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'grid', gap: '8px' }}>
             {upcomingJobs.map(b => (
               <div
                 key={b.id}
@@ -243,26 +276,29 @@ export default function ProviderOverview({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '12px 14px',
-                  background: 'var(--color-surface-subtle, #f8faf8)',
-                  border: '1px solid var(--color-border-subtle, #e5ebe2)',
-                  borderRadius: 'var(--radius-md, 8px)',
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '12px',
                   flexWrap: 'wrap',
-                  gap: 12
+                  gap: '10px'
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                    <b style={{ color: 'var(--color-neutral-900, #0f172a)', fontSize: '0.92rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: 4 }}>
+                    <b style={{ color: '#0f172a', fontSize: '0.92rem' }}>
                       {b.categoryName || 'Service Job'}
                     </b>
-                    <span style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #64748b)' }}>
-                      #{String(b.id ?? '—').slice(-6)}
-                    </span>
                     <StatusPill status={b.status} />
                   </div>
-                  <div className="provider-urgent-meta" style={{ fontSize: '0.82rem', color: 'var(--color-neutral-600, #475569)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                    <span><Calendar size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />{b.bookingDate} at {b.bookingTime}</span>
-                    <span><MapPin size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />{b.serviceAddress}</span>
+                  <div style={{ fontSize: '0.78rem', color: '#64748b', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                    <span>
+                      <Calendar size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                      {b.bookingDate} at {b.bookingTime}
+                    </span>
+                    <span>
+                      <MapPin size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+                      {b.serviceAddress || 'Client Location'}
+                    </span>
                   </div>
                 </div>
 
@@ -271,7 +307,7 @@ export default function ProviderOverview({
                   size="sm"
                   onClick={() => onNavigateTab?.('jobs')}
                 >
-                  Manage Job <ArrowRight size={13} />
+                  Manage <ArrowRight size={12} />
                 </Button>
               </div>
             ))}
@@ -280,100 +316,26 @@ export default function ProviderOverview({
           <EmptyState
             icon={Calendar}
             title="No upcoming jobs scheduled"
-            description="When customers book your service, their booking details will appear here."
+            description="When clients book your services, their jobs will appear here."
           />
         )}
-      </Card>
+      </section>
 
-      {/* 5. Quick Links & Shortcuts */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-        gap: '14px'
-      }}>
-        <Card
-          style={{ padding: '16px 18px', cursor: 'pointer', transition: 'box-shadow 0.15s' }}
-          onClick={() => onNavigateTab?.('services')}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 'var(--radius-md, 8px)',
-              background: 'var(--color-brand-50, #edf7f2)',
-              color: 'var(--color-brand-600, #174d3d)',
-              display: 'grid',
-              placeItems: 'center'
-            }}>
-              <Briefcase size={18} />
-            </div>
-            <div>
-              <b style={{ fontSize: '0.92rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-                Services & Rates Catalog
-              </b>
-              <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--color-neutral-500, #64748b)' }}>
-                Add trade skills, set base pricing, submit for admin approval
-              </p>
-            </div>
+      {/* 5. 24/7 ARY Partner Dispatch Hotline */}
+      <section className="provider-hotline-strip">
+        <div className="provider-hotline-left">
+          <div className="provider-hotline-icon">
+            <PhoneCall size={16} />
           </div>
-        </Card>
-
-        <Card
-          style={{ padding: '16px 18px', cursor: 'pointer', transition: 'box-shadow 0.15s' }}
-          onClick={() => onNavigateTab?.('wallet')}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{
-              width: 38,
-              height: 38,
-              borderRadius: 'var(--radius-md, 8px)',
-              background: 'var(--color-success-50, #ecfdf5)',
-              color: 'var(--color-success-600, #059669)',
-              display: 'grid',
-              placeItems: 'center'
-            }}>
-              <Wallet size={18} />
-            </div>
-            <div>
-              <b style={{ fontSize: '0.92rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-                Wallet & Payout History
-              </b>
-              <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--color-neutral-500, #64748b)' }}>
-                Review your wallet balance and payout records. Bank transfers are handled separately.
-              </p>
-            </div>
+          <div>
+            <div className="provider-hotline-title">24/7 ARY Partner Hotline</div>
+            <div className="provider-hotline-subtitle">Emergency support & job reassignment</div>
           </div>
-        </Card>
-
-        {currentUser?.category === 'grocery-products' && (
-          <Card
-            style={{ padding: '16px 18px', cursor: 'pointer', transition: 'box-shadow 0.15s' }}
-            onClick={() => onNavigateTab?.('orders')}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <div style={{
-                width: 38,
-                height: 38,
-                borderRadius: 'var(--radius-md, 8px)',
-                background: 'var(--color-warning-50, #fffbeb)',
-                color: 'var(--color-warning-600, #d97706)',
-                display: 'grid',
-                placeItems: 'center'
-              }}>
-                <ShoppingBag size={18} />
-              </div>
-              <div>
-                <b style={{ fontSize: '0.92rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-                  Grocery Orders & Packing
-                </b>
-                <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--color-neutral-500, #64748b)' }}>
-                  Manage store orders, pack items, notify delivery drivers
-                </p>
-              </div>
-            </div>
-          </Card>
-        )}
-      </div>
+        </div>
+        <a href="tel:0112345678" className="provider-hotline-btn">
+          <PhoneCall size={12} /> 011 234 5678
+        </a>
+      </section>
     </div>
   );
 }

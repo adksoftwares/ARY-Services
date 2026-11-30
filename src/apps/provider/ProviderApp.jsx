@@ -1,13 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, useNavigate } from 'react-router-dom';
-import { BriefcaseBusiness, LogIn, LogOut, RefreshCw, ShieldCheck, UserRound, ArrowLeftRight, Wifi, WifiOff } from 'lucide-react';
+import { BriefcaseBusiness, LogIn, LogOut, RefreshCw, ShieldCheck, UserRound, ArrowLeftRight, Banknote, Wifi, WifiOff } from 'lucide-react';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
 import { subscribeToAppEvents } from '../../utils/events';
 import ProviderDashboard from '../../components/provider/ProviderDashboard';
 import AuthModal from '../../components/common/AuthModal';
-import Footer from '../../components/common/Footer';
 import NotificationCenter from '../../components/common/NotificationCenter';
 import OfflineBanner from '../../components/common/OfflineBanner';
 import { ThemeToggle, Button, LanguageSwitcher } from '../../design-system';
@@ -165,26 +164,29 @@ function ProviderWorkspace() {
     } catch (error) { setNotice(getFriendlyErrorMessage(error, 'Could not update reschedule request.')); }
   }
 
-  const isProvider = currentUser?.accountType === 'provider';
+  const isProvider = currentUser && (currentUser.accountType === 'provider' || currentUser.accountType === 'admin');
 
   return (
     <div className="provider-app-shell ary-app-root ary-provider-root">
       <OfflineBanner />
       <header className="topbar provider-main-header">
-        <Link to="/" className="brand" aria-label="ARY Services Provider home">
-          <span className="brand-mark">A</span><span>ARY <b>Provider</b></span>
-        </Link>
-        <nav className="header-nav-links provider-header-links">
-          <span className="nav-link-btn active"><BriefcaseBusiness size={14}/> Partner Workspace</span>
-        </nav>
-        <div className="provider-header-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div className="provider-header-brand-group">
+          <Link to="/" className="brand" aria-label="ARY Services Provider home">
+            <span className="brand-mark">A</span><span>ARY <b>Provider</b></span>
+          </Link>
+          <span className="provider-brand-tag">
+            <BriefcaseBusiness size={12} /> Partner
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <LanguageSwitcher />
           <ThemeToggle />
           {isProvider ? (
-            <div className="user-profile role-header-user-profile">
-              <NotificationCenter/>
+            <div className="user-profile role-header-user-profile" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <NotificationCenter />
               <span className="user-badge" title="Provider account">
-                <UserRound size={14}/>
+                <UserRound size={14} />
                 <span>{currentUser.fullName}</span>
               </span>
               {(currentUser.roles || []).includes('customer') && (
@@ -210,11 +212,13 @@ function ProviderWorkspace() {
                 onClick={() => { logout(); navigate('/'); }}
                 aria-label="Sign out"
               >
-                <LogOut size={14}/> Sign out
+                <LogOut size={14} />
               </button>
             </div>
           ) : (
-            <button className="sign-in" onClick={() => openAuthModal('login')}><LogIn size={14}/> Provider sign in</button>
+            <button className="sign-in" onClick={() => openAuthModal('login')}>
+              <LogIn size={14} /> Sign in
+            </button>
           )}
         </div>
       </header>
@@ -231,55 +235,71 @@ function ProviderWorkspace() {
           onSetNotice={setNotice}
         />
       ) : (
-        <main style={{ maxWidth: 840, margin: '56px auto', padding: '0 20px', minHeight: '52vh' }}>
-          <section style={{
-            background: 'var(--color-surface, #fff)',
-            border: '1px solid var(--color-border-subtle, #e5ebe2)',
-            borderRadius: 'var(--radius-xl, 20px)',
-            padding: '40px 32px',
-            textAlign: 'center',
-            boxShadow: 'var(--shadow-md, 0 12px 36px rgba(20,45,32,.06))'
-          }}>
-            <div style={{
-              width: 58,
-              height: 58,
-              borderRadius: 'var(--radius-lg, 16px)',
-              background: 'var(--brand-subtle, rgba(22, 163, 74, 0.12))',
-              color: 'var(--brand-primary, #16a34a)',
-              display: 'grid',
-              placeItems: 'center',
-              margin: '0 auto 18px'
-            }}>
-              <ShieldCheck size={30}/>
+        <main className="provider-workspace-container" style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <section className="provider-guest-hero">
+            <div className="provider-guest-icon-wrap">
+              <ShieldCheck size={32} />
             </div>
-            <p className="eyebrow" style={{ color: 'var(--brand-primary, #16a34a)', fontWeight: 700, letterSpacing: '0.08em', fontSize: '0.78rem', textTransform: 'uppercase' }}>
-              ARY SERVICE PARTNER PORTAL
-            </p>
-            <h1 style={{ color: 'var(--text-primary, #0f172a)', margin: '8px 0 12px', fontSize: '1.9rem', fontWeight: 800 }}>
-              Your business, one workspace.
+            <div className="provider-guest-eyebrow">
+              <BriefcaseBusiness size={13} /> ARY SERVICE PARTNER HUB
+            </div>
+            <h1 className="provider-guest-title">
+              Grow Your Business on Your Terms
             </h1>
-            <p style={{ color: 'var(--text-secondary, #64748b)', maxWidth: 540, margin: '0 auto 24px', lineHeight: 1.7, fontSize: '0.95rem' }}>
-              Sign in with your approved Service Provider account to manage bookings, customer reviews, earnings and grocery inventory. New provider applications are reviewed by Admin before activation.
+            <p className="provider-guest-subtitle">
+              Join Sri Lanka's leading on-demand service network for verified electricians, plumbers, technicians, and local merchants with direct customer dispatches.
             </p>
-            <Button
-              variant="primary"
-              size="lg"
+
+            <div className="provider-guest-features">
+              <div className="provider-guest-feature-card">
+                <div className="provider-guest-feature-icon green">
+                  <BriefcaseBusiness size={18} />
+                </div>
+                <div>
+                  <div className="provider-guest-feature-title">Direct Customer Bookings</div>
+                  <p className="provider-guest-feature-desc">Receive real-time service requests in your area with 1-tap accept and Google Maps navigation.</p>
+                </div>
+              </div>
+
+              <div className="provider-guest-feature-card">
+                <div className="provider-guest-feature-icon blue">
+                  <Banknote size={18} />
+                </div>
+                <div>
+                  <div className="provider-guest-feature-title">Instant Cash on Completion</div>
+                  <p className="provider-guest-feature-desc">Collect full service charges directly from clients upon job completion with digital wallet tracking.</p>
+                </div>
+              </div>
+
+              <div className="provider-guest-feature-card">
+                <div className="provider-guest-feature-icon amber">
+                  <ShieldCheck size={18} />
+                </div>
+                <div>
+                  <div className="provider-guest-feature-title">Verified Pro Reputation</div>
+                  <p className="provider-guest-feature-desc">Showcase your trade certifications, customer reviews, and earn top ranking across Sri Lanka.</p>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="provider-guest-signin-btn"
               onClick={() => openAuthModal('login')}
             >
-              <LogIn size={16}/> Sign in to Partner Workspace
-            </Button>
+              <LogIn size={18} /> Sign in to Partner Hub
+            </button>
           </section>
         </main>
       )}
 
-      <AuthModal onNotice={setNotice}/>
+      <AuthModal onNotice={setNotice} />
       {notice && (
         <div className="toast" role="status">
           {notice}
           <button onClick={() => setNotice('')} aria-label="Dismiss">×</button>
         </div>
       )}
-      <Footer/>
     </div>
   );
 }
