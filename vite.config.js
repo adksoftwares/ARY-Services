@@ -4,6 +4,11 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   plugins: [react()],
+  server: {
+    watch: {
+      ignored: ['**/mobile/**', '**/android/**', '**/server/data/**', '**/.planning/**']
+    }
+  },
   build: {
     rollupOptions: {
       input: {
