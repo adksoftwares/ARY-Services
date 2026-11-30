@@ -346,7 +346,21 @@ app.patch('/api/notifications/:id/read', requireAuth, async (req, res) => {
 registerDriverServiceRoutes(app, { requireAuth, requireAdmin, broadcastEvent: publishEvent, getBookings, getUsers, updateUser, recordAdminAudit });
 registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent: publishEvent, recordAdminAudit });
 registerGroceryRoutes(app, { requireAuth, broadcastEvent: publishEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, isAdminAuthorized: isDesignatedSuperAdmin });
-registerDedicatedAccountRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, getBookings, getReviews, getLedgerEntries, recordAdminAudit });
+registerDedicatedAccountRoutes(app, {
+  requireAuth,
+  requireAdmin,
+  getUsers,
+  updateUser,
+  getBookings,
+  addBooking,
+  updateBooking,
+  getReviews,
+  addReview,
+  getLedgerEntries,
+  recordEscrowRelease,
+  broadcastEvent: publishEvent,
+  recordAdminAudit
+});
 
 // Initialize atomic file storage on boot
 await initStorage();

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Link, useNavigate } from 'react-router-dom';
-import { Bike, LogIn, LogOut, ShieldCheck, UserRound, ArrowLeftRight, Sun, Wifi, WifiOff } from 'lucide-react';
+import { Bike, LogIn, LogOut, ShieldCheck, UserRound, ArrowLeftRight, Sun, Wifi, WifiOff, Navigation, Radio } from 'lucide-react';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
@@ -169,6 +169,56 @@ function DriverPortal() {
             </Button>
           </section>
         </main>
+      )}
+
+      {/* Mobile Driver Bottom Navigation */}
+      {isDriver && (
+        <nav className="driver-bottom-nav" aria-label="Driver Mobile Navigation">
+          <button
+            type="button"
+            className="driver-bottom-tab active"
+            onClick={() => {
+              const el = document.querySelector('.driver-master-switch-card') || document.querySelector('main');
+              el?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          >
+            <Navigation size={20} />
+            <span>Cockpit</span>
+          </button>
+          <button
+            type="button"
+            className="driver-bottom-tab"
+            onClick={() => {
+              const el = document.querySelector('section[aria-label="Dispatch search and filters"]') || document.querySelector('.card');
+              el?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          >
+            <Radio size={20} />
+            <span>Radar</span>
+          </button>
+          <button
+            type="button"
+            className="driver-bottom-tab"
+            onClick={() => {
+              const el = document.querySelector('.driver-active-hud-card') || document.querySelector('section[aria-label="Active Job Actions"]');
+              el?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          >
+            <Bike size={20} />
+            <span>Trips</span>
+          </button>
+          <button
+            type="button"
+            className="driver-bottom-tab"
+            onClick={() => {
+              const el = document.querySelector('.role-header-user-profile');
+              el?.scrollIntoView({ behavior: 'smooth' });
+            }}
+          >
+            <UserRound size={20} />
+            <span>Account</span>
+          </button>
+        </nav>
       )}
 
       <AuthModal onNotice={setNotice}/>

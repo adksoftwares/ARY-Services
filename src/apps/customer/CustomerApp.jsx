@@ -932,39 +932,41 @@ function CustomerWorkspace() {
         onOpenProfile={() => setProfileModalOpen(true)}
       />
 
-      {/* Multi-Account Ecosystem Switcher */}
-      <nav className="ary-ecosystem-bar" aria-label="Account Portals">
-        <div className="ary-ecosystem-switcher">
-          <Link
-            to="/"
-            className={`ary-eco-tab ${location.pathname === '/' || location.pathname === '/bookings' ? 'active' : ''}`}
-          >
-            <ShoppingBag size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Customer</span>
-          </Link>
-          <Link
-            to="/provider"
-            className={`ary-eco-tab ary-eco-provider ${location.pathname === '/provider' ? 'active' : ''}`}
-          >
-            <BriefcaseBusiness size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Partner</span>
-          </Link>
-          <Link
-            to="/driver"
-            className={`ary-eco-tab ary-eco-driver ${location.pathname === '/driver' ? 'active' : ''}`}
-          >
-            <Bike size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Driver</span>
-          </Link>
-          <Link
-            to="/admin"
-            className={`ary-eco-tab ary-eco-admin ${location.pathname === '/admin' ? 'active' : ''}`}
-          >
-            <ShieldCheck size={14} className="ary-eco-icon" />
-            <span className="ary-eco-label">Admin</span>
-          </Link>
-        </div>
-      </nav>
+      {/* Multi-Account Ecosystem Switcher (Desktop Web Only) */}
+      {!window?.Capacitor?.isNativePlatform?.() && (
+        <nav className="ary-ecosystem-bar desktop-only" aria-label="Account Portals">
+          <div className="ary-ecosystem-switcher">
+            <Link
+              to="/"
+              className={`ary-eco-tab ${location.pathname === '/' || location.pathname === '/bookings' ? 'active' : ''}`}
+            >
+              <ShoppingBag size={14} className="ary-eco-icon" />
+              <span className="ary-eco-label">Customer</span>
+            </Link>
+            <Link
+              to="/provider"
+              className={`ary-eco-tab ary-eco-provider ${location.pathname === '/provider' ? 'active' : ''}`}
+            >
+              <BriefcaseBusiness size={14} className="ary-eco-icon" />
+              <span className="ary-eco-label">Partner</span>
+            </Link>
+            <Link
+              to="/driver"
+              className={`ary-eco-tab ary-eco-driver ${location.pathname === '/driver' ? 'active' : ''}`}
+            >
+              <Bike size={14} className="ary-eco-icon" />
+              <span className="ary-eco-label">Driver</span>
+            </Link>
+            <Link
+              to="/admin"
+              className={`ary-eco-tab ary-eco-admin ${location.pathname === '/admin' ? 'active' : ''}`}
+            >
+              <ShieldCheck size={14} className="ary-eco-icon" />
+              <span className="ary-eco-label">Admin</span>
+            </Link>
+          </div>
+        </nav>
+      )}
 
       <main tabIndex={-1}>
         <Routes>

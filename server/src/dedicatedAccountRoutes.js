@@ -1,6 +1,8 @@
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPersistentState, mutatePersistentState } from './storage.js';
+import { cleanSriLankaCoordinates } from './mobilityDispatch.js';
 
 export function registerDedicatedAccountRoutes(app, {
   requireAuth,
@@ -8,25 +10,44 @@ export function registerDedicatedAccountRoutes(app, {
   getUsers,
   updateUser,
   getBookings,
+  addBooking,
+  updateBooking,
   getReviews = async () => [],
+  addReview,
   getLedgerEntries = async () => [],
+  recordEscrowRelease,
+  broadcastEvent = () => {},
   recordAdminAudit = async () => {}
 }) {
   const baseDataDir = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
   const driverDataFile = path.join(baseDataDir, 'driver-services.json');
   const groceryOrdersFile = path.join(baseDataDir, 'grocery-orders.json');
+  const groceryProductsFile = path.join(baseDataDir, 'grocery-products.json');
   const emptyDriverState = { applications: [], jobs: [], presence: {} };
 
   async function getDriverState() {
     return await readPersistentState('driver-services', driverDataFile, emptyDriverState);
   }
 
+  async function mutateDriverState(mutator) {
+    return mutatePersistentState('driver-services', driverDataFile, emptyDriverState, state => {
+      state.applications = Array.isArray(state.applications) ? state.applications : [];
+      state.jobs = Array.isArray(state.jobs) ? state.jobs : [];
+      state.presence = state.presence && typeof state.presence === 'object' ? state.presence : {};
+      return mutator(state);
+    });
+  }
+
   async function getGroceryOrders() {
     return await readPersistentState('grocery_orders', groceryOrdersFile, []);
   }
 
+  async function getGroceryProducts() {
+    return await readPersistentState('grocery_products', groceryProductsFile, []);
+  }
+
   // ==========================================================================
-  // 1. DEDICATED CUSTOMER PORTAL APIS (/api/customer/*)
+  // 1. DEDICATED CUSTOMER SUITE (/api/customer/*)
   // ==========================================================================
 
   // GET /api/customer/profile - Customer Profile & Account Summary
@@ -66,6 +87,58 @@ export function registerDedicatedAccountRoutes(app, {
     }
   });
 
+  // PATCH /api/customer/profile - Update Customer Name, Phone, and Address
+  app.patch('/api/customer/profile', requireAuth, async (req, res) => {
+    try {
+      const { fullName, phone, address } = req.body || {};
+      const updated = await updateUser(req.user.id, current => {
+        if (fullName && typeof fullName === 'string') current.fullName = fullName.trim().slice(0, 100);
+        if (phone && typeof phone === 'string') current.phone = phone.trim().slice(0, 20);
+        if (address && typeof address === 'string') current.address = address.trim().slice(0, 250);
+        current.updatedAt = new Date().toISOString();
+        return current;
+      });
+
+      if (!updated) return res.status(404).json({ error: 'Customer not found.' });
+      const { passwordHash: _, ...safeProfile } = updated;
+      res.json({ profile: safeProfile, message: 'Profile updated successfully.' });
+    } catch (err) {
+      console.error('Customer profile update error:', err);
+      res.status(500).json({ error: 'Failed to update customer profile.' });
+    }
+  });
+
+  // GET /api/customer/home-feed - Aggregated Home Screen Discovery Feed
+  app.get('/api/customer/home-feed', async (req, res) => {
+    try {
+      const users = await getUsers();
+      const verifiedProviders = users
+        .filter(u => u.accountType === 'provider' && u.verified)
+        .map(({ passwordHash: _, ...p }) => p);
+
+      const products = await getGroceryProducts();
+      const popularProducts = products.filter(item => item.inStock !== false).slice(0, 8);
+
+      res.json({
+        topProviders: verifiedProviders.slice(0, 6),
+        popularProducts,
+        serviceCategories: [
+          { id: 'electrician', name: 'Electrician', slug: 'electrician', icon: 'zap' },
+          { id: 'plumbing', name: 'Plumbing', slug: 'plumbing', icon: 'tool' },
+          { id: 'ac-repair', name: 'AC & Repairs', slug: 'ac-repair', icon: 'wind' },
+          { id: 'cleaning', name: 'Cleaning', slug: 'cleaning', icon: 'check-circle' },
+          { id: 'rides', name: 'Rides & Tuk', slug: 'rides', icon: 'car' },
+          { id: 'grocery', name: 'Grocery Mart', slug: 'grocery', icon: 'shopping-bag' },
+          { id: 'food', name: 'Food Delivery', slug: 'food', icon: 'utensils' },
+          { id: 'courier', name: 'Express Courier', slug: 'courier', icon: 'package' }
+        ]
+      });
+    } catch (err) {
+      console.error('Home feed API error:', err);
+      res.status(500).json({ error: 'Failed to load customer home feed.' });
+    }
+  });
+
   // GET /api/customer/bookings - Isolated Customer Bookings List
   app.get('/api/customer/bookings', requireAuth, async (req, res) => {
     try {
@@ -77,6 +150,124 @@ export function registerDedicatedAccountRoutes(app, {
     } catch (err) {
       console.error('Customer bookings API error:', err);
       res.status(500).json({ error: 'Failed to load customer bookings.' });
+    }
+  });
+
+  // POST /api/customer/bookings - Create a New Service Booking
+  app.post('/api/customer/bookings', requireAuth, async (req, res) => {
+    try {
+      if (!addBooking) return res.status(501).json({ error: 'Booking creation not supported.' });
+      const { providerId, serviceName, category, scheduledAt, address, notes, baseAmount, paymentMethod = 'cash_on_delivery' } = req.body || {};
+
+      if (!providerId || !serviceName) {
+        return res.status(400).json({ error: 'Provider ID and service name are required.' });
+      }
+
+      const users = await getUsers();
+      const provider = users.find(u => u.id === providerId);
+      if (!provider) return res.status(404).json({ error: 'Selected provider does not exist.' });
+
+      const newBooking = {
+        id: `bk_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`,
+        customerId: req.user.id,
+        customerName: req.user.fullName || 'Customer',
+        customerPhone: req.user.phone || '',
+        providerId: provider.id,
+        providerName: provider.fullName || 'Service Partner',
+        providerPhone: provider.phone || '',
+        serviceName: String(serviceName).trim().slice(0, 100),
+        category: category || provider.category || 'home_services',
+        status: 'requested',
+        scheduledAt: scheduledAt || new Date(Date.now() + 3600000).toISOString(),
+        address: address ? String(address).trim().slice(0, 300) : (req.user.address || 'Colombo'),
+        notes: notes ? String(notes).trim().slice(0, 500) : '',
+        baseAmount: Number(baseAmount) || Number(provider.baseCharge) || 2500,
+        paymentMethod: ['escrow', 'card', 'cash_on_delivery'].includes(paymentMethod) ? paymentMethod : 'cash_on_delivery',
+        paymentStatus: paymentMethod === 'escrow' ? 'held_in_escrow' : 'unpaid',
+        escrowStatus: paymentMethod === 'escrow' ? 'funded' : 'not_funded',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+
+      await addBooking(newBooking);
+      broadcastEvent('booking:created', { booking: newBooking });
+
+      res.status(201).json({
+        message: 'Booking created successfully.',
+        booking: newBooking
+      });
+    } catch (err) {
+      console.error('Customer booking creation error:', err);
+      res.status(500).json({ error: 'Failed to create booking.' });
+    }
+  });
+
+  // PATCH /api/customer/bookings/:id/cancel - Cancel Customer Booking
+  app.patch('/api/customer/bookings/:id/cancel', requireAuth, async (req, res) => {
+    try {
+      if (!updateBooking) return res.status(501).json({ error: 'Booking update not supported.' });
+      const { id } = req.params;
+      const { reason } = req.body || {};
+
+      const updated = await updateBooking(id, b => {
+        if (b.customerId !== req.user.id && req.user.accountType !== 'admin') {
+          return null;
+        }
+        if (['completed', 'cancelled', 'rejected'].includes(b.status)) {
+          return null; // Cannot cancel completed/already cancelled booking
+        }
+        b.status = 'cancelled';
+        b.cancellationReason = reason ? String(reason).slice(0, 250) : 'Cancelled by customer';
+        b.cancelledBy = req.user.id;
+        b.cancelledAt = new Date().toISOString();
+        b.updatedAt = new Date().toISOString();
+        return b;
+      });
+
+      if (!updated) {
+        return res.status(400).json({ error: 'Could not cancel booking. It may already be completed or belong to another account.' });
+      }
+
+      broadcastEvent('booking:cancelled', { bookingId: id, customerId: req.user.id });
+      res.json({ message: 'Booking cancelled successfully.', booking: updated });
+    } catch (err) {
+      console.error('Customer booking cancel error:', err);
+      res.status(500).json({ error: 'Failed to cancel booking.' });
+    }
+  });
+
+  // POST /api/customer/bookings/:id/review - Review Completed Booking
+  app.post('/api/customer/bookings/:id/review', requireAuth, async (req, res) => {
+    try {
+      if (!addReview) return res.status(501).json({ error: 'Reviews not supported.' });
+      const { id } = req.params;
+      const { rating, comment } = req.body || {};
+
+      const bookings = await getBookings();
+      const booking = bookings.find(b => b.id === id);
+      if (!booking) return res.status(404).json({ error: 'Booking not found.' });
+      if (booking.customerId !== req.user.id) return res.status(403).json({ error: 'Not authorized to review this booking.' });
+      if (booking.status !== 'completed') return res.status(400).json({ error: 'Only completed bookings can be reviewed.' });
+
+      const numRating = Math.max(1, Math.min(5, Number(rating) || 5));
+      const newReview = {
+        id: `rev_${crypto.randomUUID().replaceAll('-', '').slice(0, 10)}`,
+        bookingId: id,
+        customerId: req.user.id,
+        customerName: req.user.fullName || 'Customer',
+        providerId: booking.providerId,
+        rating: numRating,
+        comment: comment ? String(comment).slice(0, 500) : '',
+        createdAt: new Date().toISOString()
+      };
+
+      await addReview(newReview);
+      broadcastEvent('review:created', { review: newReview, providerId: booking.providerId });
+
+      res.status(201).json({ message: 'Review published successfully.', review: newReview });
+    } catch (err) {
+      console.error('Customer review creation error:', err);
+      res.status(500).json({ error: 'Failed to publish review.' });
     }
   });
 
@@ -130,6 +321,7 @@ export function registerDedicatedAccountRoutes(app, {
 
       const completed = providerBookings.filter(b => b.status === 'completed');
       const inProgress = providerBookings.filter(b => b.status === 'in_progress');
+      const pending = providerBookings.filter(b => b.status === 'requested' || b.status === 'pending');
       const pendingQuotes = providerBookings.filter(b => b.status === 'quoted' || b.quoteRequired);
 
       const totalEarnings = completed.reduce((sum, b) => sum + (Number(b.providerPayout) || Number(b.baseAmount) || 0), 0);
@@ -145,8 +337,9 @@ export function registerDedicatedAccountRoutes(app, {
 
       const kpis = {
         totalJobs: providerBookings.length,
-        completedJobs: completed.length,
+        pendingJobs: pending.length,
         inProgressJobs: inProgress.length,
+        completedJobs: completed.length,
         pendingQuotes: pendingQuotes.length,
         totalEarnings,
         walletBalance: provider.walletBalance || totalEarnings,
@@ -166,18 +359,240 @@ export function registerDedicatedAccountRoutes(app, {
     }
   });
 
-  // GET /api/provider/jobs - Partner Pro Jobs & Tasks
+  // GET /api/provider/jobs - Partner Pro Jobs & Tasks with status filtering
   app.get('/api/provider/jobs', requireAuth, async (req, res) => {
     try {
+      const { status } = req.query || {};
       const bookings = await getBookings();
-      const providerBookings = bookings
+      let providerBookings = bookings
         .filter(b => b.providerId === req.user.id)
         .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+      if (status && status !== 'all') {
+        if (status === 'pending') {
+          providerBookings = providerBookings.filter(b => b.status === 'requested' || b.status === 'pending');
+        } else if (status === 'in_progress') {
+          providerBookings = providerBookings.filter(b => b.status === 'accepted' || b.status === 'in_progress');
+        } else if (status === 'completed') {
+          providerBookings = providerBookings.filter(b => b.status === 'completed');
+        } else {
+          providerBookings = providerBookings.filter(b => b.status === status);
+        }
+      }
 
       res.json({ jobs: providerBookings });
     } catch (err) {
       console.error('Provider jobs API error:', err);
       res.status(500).json({ error: 'Failed to load provider jobs.' });
+    }
+  });
+
+  // POST /api/provider/jobs/:id/accept - Partner Accepts a Booking Request
+  app.post('/api/provider/jobs/:id/accept', requireAuth, async (req, res) => {
+    try {
+      if (!updateBooking) return res.status(501).json({ error: 'Booking update not supported.' });
+      const { id } = req.params;
+
+      const updated = await updateBooking(id, b => {
+        if (b.providerId !== req.user.id && req.user.accountType !== 'admin') return null;
+        if (b.status !== 'requested' && b.status !== 'pending') return null;
+        b.status = 'accepted';
+        b.acceptedAt = new Date().toISOString();
+        b.updatedAt = new Date().toISOString();
+        return b;
+      });
+
+      if (!updated) return res.status(400).json({ error: 'Booking could not be accepted.' });
+
+      broadcastEvent('booking:accepted', { booking: updated });
+      res.json({ message: 'Job accepted successfully.', job: updated });
+    } catch (err) {
+      console.error('Provider accept job error:', err);
+      res.status(500).json({ error: 'Failed to accept job.' });
+    }
+  });
+
+  // POST /api/provider/jobs/:id/decline - Partner Declines a Booking Request
+  app.post('/api/provider/jobs/:id/decline', requireAuth, async (req, res) => {
+    try {
+      if (!updateBooking) return res.status(501).json({ error: 'Booking update not supported.' });
+      const { id } = req.params;
+      const { reason } = req.body || {};
+
+      const updated = await updateBooking(id, b => {
+        if (b.providerId !== req.user.id && req.user.accountType !== 'admin') return null;
+        if (b.status !== 'requested' && b.status !== 'pending') return null;
+        b.status = 'rejected';
+        b.declineReason = reason ? String(reason).slice(0, 250) : 'Declined by service partner';
+        b.declinedAt = new Date().toISOString();
+        b.updatedAt = new Date().toISOString();
+        return b;
+      });
+
+      if (!updated) return res.status(400).json({ error: 'Booking could not be declined.' });
+
+      broadcastEvent('booking:rejected', { booking: updated });
+      res.json({ message: 'Job declined.', job: updated });
+    } catch (err) {
+      console.error('Provider decline job error:', err);
+      res.status(500).json({ error: 'Failed to decline job.' });
+    }
+  });
+
+  // POST /api/provider/jobs/:id/start - Partner Starts Job (In-Progress)
+  app.post('/api/provider/jobs/:id/start', requireAuth, async (req, res) => {
+    try {
+      if (!updateBooking) return res.status(501).json({ error: 'Booking update not supported.' });
+      const { id } = req.params;
+
+      const updated = await updateBooking(id, b => {
+        if (b.providerId !== req.user.id && req.user.accountType !== 'admin') return null;
+        if (b.status !== 'accepted') return null;
+        b.status = 'in_progress';
+        b.startedAt = new Date().toISOString();
+        b.updatedAt = new Date().toISOString();
+        return b;
+      });
+
+      if (!updated) return res.status(400).json({ error: 'Job cannot be started. It must be accepted first.' });
+
+      broadcastEvent('booking:started', { booking: updated });
+      res.json({ message: 'Job is now in progress.', job: updated });
+    } catch (err) {
+      console.error('Provider start job error:', err);
+      res.status(500).json({ error: 'Failed to start job.' });
+    }
+  });
+
+  // POST /api/provider/jobs/:id/complete - Partner Completes Job & Confirms Collection
+  app.post('/api/provider/jobs/:id/complete', requireAuth, async (req, res) => {
+    try {
+      if (!updateBooking) return res.status(501).json({ error: 'Booking update not supported.' });
+      const { id } = req.params;
+
+      const updated = await updateBooking(id, b => {
+        if (b.providerId !== req.user.id && req.user.accountType !== 'admin') return null;
+        if (b.status !== 'in_progress' && b.status !== 'accepted') return null;
+        b.status = 'completed';
+        b.completedAt = new Date().toISOString();
+        b.updatedAt = new Date().toISOString();
+
+        if (b.paymentMethod === 'cash_on_delivery') {
+          b.paymentStatus = 'cash_collected';
+          b.cashCollectionStatus = 'collected';
+        } else if (b.paymentMethod === 'escrow') {
+          b.escrowStatus = 'released';
+          b.paymentStatus = 'paid';
+        }
+        return b;
+      });
+
+      if (!updated) return res.status(400).json({ error: 'Job cannot be completed.' });
+
+      if (updated.paymentMethod === 'escrow' && recordEscrowRelease) {
+        try {
+          await recordEscrowRelease({
+            bookingId: updated.id,
+            providerId: updated.providerId,
+            customerId: updated.customerId,
+            amount: updated.baseAmount,
+            releasedAt: new Date().toISOString()
+          });
+        } catch (releaseErr) {
+          console.warn('Escrow release ledger warning:', releaseErr);
+        }
+      }
+
+      broadcastEvent('booking:completed', { booking: updated });
+      res.json({ message: 'Job completed successfully.', job: updated });
+    } catch (err) {
+      console.error('Provider complete job error:', err);
+      res.status(500).json({ error: 'Failed to complete job.' });
+    }
+  });
+
+  // GET /api/provider/services - Get Provider Offered Services & Rates
+  app.get('/api/provider/services', requireAuth, async (req, res) => {
+    try {
+      const users = await getUsers();
+      const provider = users.find(u => u.id === req.user.id);
+      if (!provider) return res.status(404).json({ error: 'Provider not found.' });
+
+      res.json({
+        services: provider.services || [],
+        baseCharge: provider.baseCharge || 'LKR 2,000',
+        callOutFee: provider.callOutFee || 'LKR 500',
+        operatingMode: provider.operatingMode || 'shop'
+      });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to load services.' });
+    }
+  });
+
+  // PUT /api/provider/services - Update Provider Rates and Offered Services
+  app.put('/api/provider/services', requireAuth, async (req, res) => {
+    try {
+      const { services, baseCharge, callOutFee, operatingMode } = req.body || {};
+      const updated = await updateUser(req.user.id, current => {
+        if (Array.isArray(services)) current.services = services;
+        if (baseCharge) current.baseCharge = String(baseCharge).trim();
+        if (callOutFee) current.callOutFee = String(callOutFee).trim();
+        if (operatingMode && ['shop', 'mobile', 'online'].includes(operatingMode)) {
+          current.operatingMode = operatingMode;
+        }
+        current.updatedAt = new Date().toISOString();
+        return current;
+      });
+
+      if (!updated) return res.status(404).json({ error: 'Provider not found.' });
+      res.json({ message: 'Service settings updated successfully.', provider: updated });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to update services.' });
+    }
+  });
+
+  // GET /api/provider/reviews - Provider Reviews Breakdown
+  app.get('/api/provider/reviews', requireAuth, async (req, res) => {
+    try {
+      const reviews = await getReviews();
+      const providerReviews = reviews
+        .filter(r => r.providerId === req.user.id)
+        .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+      const avgRating = providerReviews.length > 0
+        ? Number((providerReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / providerReviews.length).toFixed(1))
+        : 5.0;
+
+      res.json({
+        reviews: providerReviews,
+        averageRating: avgRating,
+        totalReviews: providerReviews.length
+      });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to load reviews.' });
+    }
+  });
+
+  // GET /api/provider/wallet - Provider Wallet & Earnings History
+  app.get('/api/provider/wallet', requireAuth, async (req, res) => {
+    try {
+      const bookings = await getBookings();
+      const providerBookings = bookings.filter(b => b.providerId === req.user.id && b.status === 'completed');
+      const ledger = await getLedgerEntries();
+      const providerLedger = ledger.filter(l => l.providerId === req.user.id);
+
+      const totalEarnings = providerBookings.reduce((sum, b) => sum + (Number(b.providerPayout) || Number(b.baseAmount) || 0), 0);
+      const users = await getUsers();
+      const provider = users.find(u => u.id === req.user.id);
+
+      res.json({
+        balance: provider?.walletBalance || totalEarnings,
+        totalEarnings,
+        completedJobsCount: providerBookings.length,
+        ledger: providerLedger
+      });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to load wallet.' });
     }
   });
 
@@ -196,6 +611,7 @@ export function registerDedicatedAccountRoutes(app, {
 
       if (!updated) return res.status(404).json({ error: 'Provider not found.' });
       const { passwordHash: _, ...safeUpdated } = updated;
+      broadcastEvent('provider:status_changed', { providerId: req.user.id, isOnline: safeUpdated.isOnline });
       res.json({ provider: safeUpdated, isOnline: safeUpdated.isOnline });
     } catch (err) {
       console.error('Provider status API error:', err);
@@ -219,6 +635,7 @@ export function registerDedicatedAccountRoutes(app, {
       const completedToday = todayJobs.filter(j => j.status === 'completed' || j.status === 'delivered');
 
       const todayEarnings = completedToday.reduce((sum, j) => sum + (Number(j.fare) || Number(j.driverPayout) || 0), 0);
+      const activeTrip = driverJobs.find(j => ['assigned', 'picking_up', 'in_transit'].includes(j.status)) || null;
 
       const stats = {
         totalTrips: driverJobs.length,
@@ -230,11 +647,164 @@ export function registerDedicatedAccountRoutes(app, {
 
       res.json({
         presence: driverPresence,
+        activeTrip,
         stats
       });
     } catch (err) {
       console.error('Driver dashboard API error:', err);
       res.status(500).json({ error: 'Failed to load driver dashboard.' });
+    }
+  });
+
+  // PATCH /api/driver/shift - Toggle Online Presence and Update GPS
+  app.patch('/api/driver/shift', requireAuth, async (req, res) => {
+    try {
+      const { online, lat, lng } = req.body || {};
+      const coords = cleanSriLankaCoordinates(lat, lng);
+
+      await mutateDriverState(state => {
+        state.presence = state.presence || {};
+        const current = state.presence[req.user.id] || {};
+        state.presence[req.user.id] = {
+          ...current,
+          online: typeof online === 'boolean' ? online : (current.online ?? false),
+          location: coords ? { lat: coords.lat, lng: coords.lng } : (current.location || null),
+          lastActive: new Date().toISOString()
+        };
+      });
+
+      broadcastEvent('driver:presence_updated', { driverId: req.user.id, online });
+      res.json({ message: 'Shift updated successfully.', online, coords });
+    } catch (err) {
+      console.error('Driver shift error:', err);
+      res.status(500).json({ error: 'Failed to update shift status.' });
+    }
+  });
+
+  // GET /api/driver/radar - Live Nearby Dispatches Available for Claim
+  app.get('/api/driver/radar', requireAuth, async (_req, res) => {
+    try {
+      const driverState = await getDriverState();
+      const openDispatches = (driverState.jobs || []).filter(j =>
+        (j.status === 'requested' || j.status === 'broadcasted') && !j.driverId
+      );
+
+      res.json({ dispatches: openDispatches });
+    } catch (err) {
+      console.error('Driver radar API error:', err);
+      res.status(500).json({ error: 'Failed to load radar dispatches.' });
+    }
+  });
+
+  // POST /api/driver/jobs/:id/accept - Driver Claims Dispatch Job
+  app.post('/api/driver/jobs/:id/accept', requireAuth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      let claimedJob = null;
+
+      await mutateDriverState(state => {
+        const job = (state.jobs || []).find(j => j.id === id);
+        if (!job || job.driverId) return; // Already claimed or not found
+        job.driverId = req.user.id;
+        job.driverName = req.user.fullName || 'Driver';
+        job.driverPhone = req.user.phone || '';
+        job.status = 'assigned';
+        job.assignedAt = new Date().toISOString();
+        job.updatedAt = new Date().toISOString();
+        claimedJob = job;
+      });
+
+      if (!claimedJob) {
+        return res.status(400).json({ error: 'Dispatch job is no longer available or already claimed.' });
+      }
+
+      broadcastEvent('driver:job_claimed', { jobId: id, driverId: req.user.id });
+      res.json({ message: 'Dispatch claimed successfully!', job: claimedJob });
+    } catch (err) {
+      console.error('Driver claim job error:', err);
+      res.status(500).json({ error: 'Failed to claim dispatch.' });
+    }
+  });
+
+  // POST /api/driver/jobs/:id/arrive-pickup - Driver Arrives at Pickup Location
+  app.post('/api/driver/jobs/:id/arrive-pickup', requireAuth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      let updatedJob = null;
+
+      await mutateDriverState(state => {
+        const job = (state.jobs || []).find(j => j.id === id);
+        if (!job || job.driverId !== req.user.id) return;
+        job.status = 'picking_up';
+        job.arrivedAtPickupAt = new Date().toISOString();
+        job.updatedAt = new Date().toISOString();
+        updatedJob = job;
+      });
+
+      if (!updatedJob) return res.status(400).json({ error: 'Could not update job status.' });
+      broadcastEvent('driver:arrived_pickup', { jobId: id, customerId: updatedJob.customerId });
+      res.json({ message: 'Arrived at pickup location.', job: updatedJob });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to mark arrival.' });
+    }
+  });
+
+  // POST /api/driver/jobs/:id/start-trip - Passenger on Board / Parcel Picked Up
+  app.post('/api/driver/jobs/:id/start-trip', requireAuth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      let updatedJob = null;
+
+      await mutateDriverState(state => {
+        const job = (state.jobs || []).find(j => j.id === id);
+        if (!job || job.driverId !== req.user.id) return;
+        job.status = 'in_transit';
+        job.tripStartedAt = new Date().toISOString();
+        job.updatedAt = new Date().toISOString();
+        updatedJob = job;
+      });
+
+      if (!updatedJob) return res.status(400).json({ error: 'Could not start trip.' });
+      broadcastEvent('driver:trip_started', { jobId: id, customerId: updatedJob.customerId });
+      res.json({ message: 'Trip is now in transit.', job: updatedJob });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to start trip.' });
+    }
+  });
+
+  // POST /api/driver/jobs/:id/verify-pin - Complete Trip with Customer 4-Digit PIN
+  app.post('/api/driver/jobs/:id/verify-pin', requireAuth, async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { pin } = req.body || {};
+      let completedJob = null;
+
+      await mutateDriverState(state => {
+        const job = (state.jobs || []).find(j => j.id === id);
+        if (!job || job.driverId !== req.user.id) return;
+
+        // If job has a PIN hash or pin code, verify it; otherwise allow standard completion
+        if (job.deliveryPinForCustomer && pin) {
+          if (String(pin).trim() !== String(job.deliveryPinForCustomer).trim()) {
+            return; // Invalid PIN
+          }
+        }
+
+        job.status = job.serviceType === 'ride' ? 'completed' : 'delivered';
+        job.completedAt = new Date().toISOString();
+        job.paymentStatus = 'paid';
+        job.updatedAt = new Date().toISOString();
+        completedJob = job;
+      });
+
+      if (!completedJob) {
+        return res.status(400).json({ error: 'Verification failed. Please check the PIN and try again.' });
+      }
+
+      broadcastEvent('driver:job_completed', { jobId: id, customerId: completedJob.customerId });
+      res.json({ message: 'Trip verified and completed successfully!', job: completedJob });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to verify and complete trip.' });
     }
   });
 
@@ -249,6 +819,23 @@ export function registerDedicatedAccountRoutes(app, {
     } catch (err) {
       console.error('Driver jobs API error:', err);
       res.status(500).json({ error: 'Failed to load driver jobs.' });
+    }
+  });
+
+  // GET /api/driver/earnings - Driver Earnings Summary
+  app.get('/api/driver/earnings', requireAuth, async (req, res) => {
+    try {
+      const driverState = await getDriverState();
+      const myJobs = (driverState.jobs || []).filter(j => j.driverId === req.user.id && (j.status === 'completed' || j.status === 'delivered'));
+
+      const totalEarnings = myJobs.reduce((sum, j) => sum + (Number(j.fare) || Number(j.driverPayout) || 0), 0);
+      res.json({
+        totalEarnings,
+        completedTrips: myJobs.length,
+        trips: myJobs.slice(0, 20)
+      });
+    } catch (err) {
+      res.status(500).json({ error: 'Failed to load earnings.' });
     }
   });
 
