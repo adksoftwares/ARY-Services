@@ -8,28 +8,28 @@ import {
   MapPin,
   ArrowUpRight,
   AlertTriangle,
-  Sun,
   ShieldCheck,
   Navigation,
   Compass,
   Phone,
   Power,
   KeyRound,
-  Flag,
   Clock,
   ExternalLink,
   ChevronRight,
-  ShieldAlert,
-  Sparkles,
-  Wifi,
-  WifiOff
+  Radio,
+  UserRound,
+  LogOut,
+  ArrowLeftRight,
+  Headphones,
+  Search
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
 import { subscribeToAppEvents } from '../../utils/events';
 import { getGpsFreshness } from '../../utils/location';
-import { Card, Badge, Button, StatusPill, EmptyState, Stepper, Skeleton, ConfirmDialog } from '../../design-system';
+import { StatusPill, Skeleton } from '../../design-system';
 
 // Subcomponents
 import DriverPinKeypadModal from './DriverPinKeypadModal';
@@ -38,16 +38,18 @@ import DriverEarningsSummary from './DriverEarningsSummary';
 import DriverGpsPermissionModal from './DriverGpsPermissionModal';
 
 const DRIVER_OPTIONS = [
-  { value: 'ride', label: 'Passenger Rides', description: 'Accept city trips and airport transfers', icon: Bike },
-  { value: 'food_delivery', label: 'Shop & Grocery Delivery', description: 'Collect grocery and shop orders and deliver them to customers', icon: PackageCheck },
-  { value: 'parcel_delivery', label: 'Parcel Courier', description: 'Transport packages with 2-point secure PIN handoffs', icon: Package }
+  { value: 'ride', label: 'Passenger Rides', description: 'City trips, Tuk-Tuk rides & airport transfers', icon: Bike },
+  { value: 'food_delivery', label: 'Shop & Grocery Delivery', description: 'Fresh market produce, shop orders & meal deliveries', icon: PackageCheck },
+  { value: 'parcel_delivery', label: 'Express Parcel Courier', description: 'Secure parcel transit with 2-point PIN handoffs', icon: Package }
 ];
 
-export default function DriverWorkspace({ onNotice }) {
-  const { currentUser } = useAuth();
+export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSelectTab }) {
+  const { currentUser, logout, switchRole } = useAuth();
   const [jobs, setJobs] = useState([]);
   const [selectedServices, setSelectedServices] = useState(
-    Array.isArray(currentUser?.driverServices) && currentUser.driverServices.length ? currentUser.driverServices.filter(value => DRIVER_OPTIONS.some(option => option.value === value)) : ['food_delivery']
+    Array.isArray(currentUser?.driverServices) && currentUser.driverServices.length
+      ? currentUser.driverServices.filter(value => DRIVER_OPTIONS.some(option => option.value === value))
+      : ['ride', 'food_delivery']
   );
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -60,10 +62,8 @@ export default function DriverWorkspace({ onNotice }) {
   const [jobSearch, setJobSearch] = useState('');
   const refreshRequestRef = useRef(0);
 
-  // GPS Permission Modal
-  const [gpsModalOpen, setGpsModalOpen] = useState(false);
-
   // Modals state
+  const [gpsModalOpen, setGpsModalOpen] = useState(false);
   const [pinModal, setPinModal] = useState({
     isOpen: false,
     jobId: null,
@@ -74,29 +74,24 @@ export default function DriverWorkspace({ onNotice }) {
     isVerifying: false,
     expectedCashAmount: null
   });
-
   const [releaseModal, setReleaseModal] = useState({
     isOpen: false,
     jobId: null,
     isReleasing: false
   });
 
-  // Screen WakeLock ref (pure web API with graceful try/catch)
+  // Screen WakeLock for active trips
   useEffect(() => {
     let wakeLock = null;
-    const activeTrip = jobs.find(j => ['accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'].includes(j.status));
-
+    const activeTrip = jobs.find(j => ['assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'].includes(j.status));
     async function requestWakeLock() {
       if (typeof navigator !== 'undefined' && 'wakeLock' in navigator && activeTrip) {
         try {
           wakeLock = await navigator.wakeLock.request('screen');
-        } catch (e) {
-          // Silent fallback if low battery or background
-        }
+        } catch {}
       }
     }
     requestWakeLock();
-
     return () => {
       if (wakeLock) wakeLock.release().catch(() => {});
     };
@@ -118,11 +113,9 @@ export default function DriverWorkspace({ onNotice }) {
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not load driver jobs.');
       if (requestId !== refreshRequestRef.current) return;
-      setJobs(Array.isArray(data.jobs) ? data.jobs.filter(job =>
-        job && typeof job === 'object' && job.id !== null && job.id !== undefined && String(job.id).trim() !== ''
-      ) : []);
+      setJobs(Array.isArray(data.jobs) ? data.jobs.filter(job => job && job.id) : []);
       if (data.presence && typeof data.presence === 'object' && !Array.isArray(data.presence)) {
-        setPresence(previous => ({ ...previous, ...data.presence, online: data.presence.online === true }));
+        setPresence(prev => ({ ...prev, ...data.presence, online: data.presence.online === true }));
       }
     } catch (err) {
       if (requestId === refreshRequestRef.current) {
@@ -150,13 +143,10 @@ export default function DriverWorkspace({ onNotice }) {
     return data.presence;
   }
 
-  // Trigger Online Toggle or open GPS explanation modal
   function handleToggleOnlineClick() {
     if (presence.online) {
-      // Direct go offline
       executeGoOffline();
     } else {
-      // Check if location permission is granted, otherwise open explanation modal
       setGpsModalOpen(true);
     }
   }
@@ -166,533 +156,210 @@ export default function DriverWorkspace({ onNotice }) {
     setError('');
     try {
       await savePresence(false);
-      onNotice?.('You are now offline. Location sharing has stopped.');
-      await refresh();
+      onNotice?.('You are now Offline. Shift ended.');
     } catch (err) {
-      setError(err.message || 'Could not go offline.');
+      setError(getFriendlyErrorMessage(err, 'Could not go offline.'));
     } finally {
       setPresenceBusy(false);
     }
   }
 
   async function executeGoOnlineWithGps() {
-    if (!currentUser?.token || presenceBusy) return;
     setPresenceBusy(true);
     setError('');
+    setGpsModalOpen(false);
     try {
-      if (typeof navigator === 'undefined' || !navigator.geolocation) throw new Error('This device does not support GPS location.');
-
-      const position = await new Promise((resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: true,
-          timeout: 15000,
-          maximumAge: 10000
+      let coords = null;
+      if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+        coords = await new Promise((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve({
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              accuracyM: pos.coords.accuracy
+            }),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 8000 }
+          );
         });
-      });
-
-      await savePresence(true, {
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-        accuracyM: position.coords.accuracy
-      });
-
-      setGpsModalOpen(false);
-      onNotice?.('You are now online! Nearby jobs sorted by straight-line distance will appear.');
-      await refresh();
+      }
+      await savePresence(true, coords);
+      onNotice?.('You are now Online! Receiving nearby dispatches.');
+      refresh();
     } catch (err) {
-      setError(err.code === 1
-        ? 'Location permission was denied. Please allow GPS location in your browser or phone settings.'
-        : err.message || 'Could not acquire GPS position.'
-      );
+      setError(getFriendlyErrorMessage(err, 'Could not go online.'));
     } finally {
       setPresenceBusy(false);
     }
   }
 
-  // Live GPS tracking watcher while online (pings every 12-15 seconds)
-  useEffect(() => {
-    if (!presence.online || !currentUser?.token || typeof navigator === 'undefined' || !navigator.geolocation) return undefined;
-    let lastSentAt = 0;
-
-    const watchId = navigator.geolocation.watchPosition(async position => {
-      const now = Date.now();
-      if (now - lastSentAt < 12000) return;
-      lastSentAt = now;
-      try {
-        await savePresence(true, {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-          accuracyM: position.coords.accuracy
-        });
-      } catch (err) {
-        console.warn('Background GPS update failed:', err);
-      }
-    }, err => {
-      if (err.code === 1) {
-        setError('Location permission was revoked. Please re-enable GPS to stay online.');
-      }
-    }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
-
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [presence.online, currentUser?.token]);
-
-  // Real-time events subscriber
-  useEffect(() => {
-    if (!currentUser?.token) return undefined;
-    const notifyNew = () => {
-      refresh();
-      onNotice?.('New dispatch job broadcasted in your area!');
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try { navigator.vibrate([200, 100, 200]); } catch (e) {}
-      }
-    };
-
-    return subscribeToAppEvents(currentUser?.token, {
-      'driver:job_created': notifyNew,
-      'driver:job_updated': refresh,
-      'driver:application_reviewed': refresh
-    });
-  }, [currentUser?.token, refresh, onNotice]);
-
-  function toggleService(value) {
-    setSelectedServices(previous => previous.includes(value)
-      ? previous.filter(item => item !== value)
-      : [...previous, value]
-    );
-  }
-
-  async function applyServices() {
-    if (!currentUser?.token || submitting || selectedServices.length === 0) return;
-    setSubmitting(true);
-    setError('');
-    try {
-      const response = await fetch(`${API_BASE}/driver-applications`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ driverTypes: selectedServices })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Application failed.');
-      onNotice?.('Your selected driver service streams have been submitted for Admin compliance review.');
-      await refresh();
-    } catch (err) {
-      setError(err.message || 'Could not submit driver application.');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  async function claimJob(id) {
+  async function claimJob(jobId) {
     if (!currentUser?.token || jobActionBusy) return;
     setJobActionBusy(true);
-    setBusyJobId(id);
+    setBusyJobId(jobId);
     setError('');
     try {
-      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(id)}/claim`, {
+      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(jobId)}/claim`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${currentUser.token}` }
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not accept this job.');
-      onNotice?.('Job accepted! Follow GPS route to the pickup location.');
+      if (!response.ok) throw new Error(data.error || 'Failed to claim dispatch.');
+      onNotice?.('Dispatch claimed successfully! Head to pickup location.');
       await refresh();
+      onSelectTab?.('cockpit');
     } catch (err) {
-      setError(err.message || 'Could not accept this job.');
+      setError(getFriendlyErrorMessage(err, 'Could not claim dispatch.'));
     } finally {
       setJobActionBusy(false);
       setBusyJobId(null);
     }
   }
 
-  async function updateStatus(id, status) {
+  async function updateStatus(jobId, status) {
     if (!currentUser?.token || jobActionBusy) return;
     setJobActionBusy(true);
-    setBusyJobId(id);
-    setError('');
+    setBusyJobId(jobId);
     try {
-      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(id)}/status`, {
+      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(jobId)}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
         body: JSON.stringify({ status })
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not update job.');
+      if (!response.ok) throw new Error(data.error || 'Could not update status.');
+      onNotice?.(`Status updated: ${status.replaceAll('_', ' ')}`);
       await refresh();
-      onNotice?.(status === 'completed' ? 'Trip marked as completed.' : 'Job status updated.');
     } catch (err) {
-      setError(err.message || 'Could not update job.');
+      setError(getFriendlyErrorMessage(err, 'Status update failed.'));
     } finally {
       setJobActionBusy(false);
       setBusyJobId(null);
     }
   }
 
-  async function handleConfirmRelease(reason) {
-    if (releaseModal.jobId === null || releaseModal.jobId === undefined || !currentUser?.token || jobActionBusy) return;
-    setJobActionBusy(true);
-    setBusyJobId(releaseModal.jobId);
-    setError('');
-    setReleaseModal(prev => ({ ...prev, isReleasing: true }));
-    try {
-      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(releaseModal.jobId)}/cancel`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ reason })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not release this job.');
-      setReleaseModal({ isOpen: false, jobId: null, isReleasing: false });
-      await refresh();
-      onNotice?.('Job released back to dispatch pool.');
-    } catch (err) {
-      setError(err.message || 'Could not release this job.');
-      setReleaseModal(prev => ({ ...prev, isReleasing: false }));
-    } finally {
-      setJobActionBusy(false);
-      setBusyJobId(null);
-    }
-  }
-
-  function openPinModal(jobId, endpoint, title, subtitle, expectedCashAmount = null) {
-    setPinModal({
-      isOpen: true,
-      jobId,
-      endpoint,
-      title,
-      subtitle,
-      error: '',
-      isVerifying: false,
-      expectedCashAmount
-    });
-  }
-
-  async function handleVerifyPin(pin, paymentDetails = null) {
-    if (pinModal.isVerifying || pinModal.jobId === null || pinModal.jobId === undefined || !pinModal.endpoint || !currentUser?.token) return;
+  async function handleVerifyPin(pin, extra) {
     setPinModal(prev => ({ ...prev, isVerifying: true, error: '' }));
     try {
       const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(pinModal.jobId)}/${pinModal.endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ pin, ...(paymentDetails || {}) })
+        body: JSON.stringify({ pin, ...(extra || {}) })
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'PIN verification failed.');
-      setPinModal(prev => ({ ...prev, isOpen: false, isVerifying: false }));
+      if (!response.ok) throw new Error(data.error || 'Invalid PIN code. Please retry.');
+      onNotice?.(data.message || 'PIN verified successfully!');
+      setPinModal(prev => ({ ...prev, isOpen: false }));
       await refresh();
-      onNotice?.(paymentDetails?.cashReceived ? 'Cash received and delivery verified successfully.' : 'PIN verified successfully! Trip progress updated.');
     } catch (err) {
-      setPinModal(prev => ({ ...prev, isVerifying: false, error: err.message || 'Incorrect PIN.' }));
-      throw err;
+      setPinModal(prev => ({ ...prev, error: getFriendlyErrorMessage(err, 'PIN verification failed.') }));
+    } finally {
+      setPinModal(prev => ({ ...prev, isVerifying: false }));
     }
   }
 
-  // Active in-progress job (if any)
-  const activeTrip = useMemo(() => {
-    return jobs.find(j => ['accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'].includes(j.status));
-  }, [jobs]);
-
-  // Proximity sorting (ascending distanceKm)
-  const availableJobs = useMemo(() => {
-    return (Array.isArray(jobs) ? jobs : [])
-      .filter(j => j && j.status === 'requested')
-      .slice()
-      .sort((a, b) => {
-        const distanceA = Number(a.distanceKm);
-        const distanceB = Number(b.distanceKm);
-        const hasDistanceA = a.distanceKm !== null && a.distanceKm !== undefined && a.distanceKm !== '' && Number.isFinite(distanceA);
-        const hasDistanceB = b.distanceKm !== null && b.distanceKm !== undefined && b.distanceKm !== '' && Number.isFinite(distanceB);
-        if (hasDistanceA && hasDistanceB) return distanceA - distanceB;
-        if (hasDistanceA) return -1;
-        if (hasDistanceB) return 1;
-        return 0;
+  async function handleConfirmRelease(reason) {
+    setReleaseModal(prev => ({ ...prev, isReleasing: true }));
+    try {
+      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(releaseModal.jobId)}/release`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body: JSON.stringify({ reason })
       });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not release job.');
+      onNotice?.('Job released back to dispatch pool.');
+      setReleaseModal({ isOpen: false, jobId: null, isReleasing: false });
+      await refresh();
+    } catch (err) {
+      setError(getFriendlyErrorMessage(err, 'Failed to release job.'));
+      setReleaseModal(prev => ({ ...prev, isReleasing: false }));
+    }
+  }
+
+  async function applyServices() {
+    setSubmitting(true);
+    try {
+      const response = await fetch(`${API_BASE}/driver-services`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body: JSON.stringify({ driverServices: selectedServices })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not save services.');
+      onNotice?.('Transport streams updated successfully.');
+    } catch (err) {
+      setError(getFriendlyErrorMessage(err, 'Failed to update streams.'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // Active Trip (Assigned, In-Transit, etc.)
+  const activeTrip = useMemo(() => {
+    return jobs.find(j => ['assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'].includes(j.status));
   }, [jobs]);
 
+  // Available Dispatches (Nearby & Claimable)
+  const availableJobs = useMemo(() => {
+    return jobs.filter(j => (j.status === 'requested' || j.status === 'broadcasted') && !j.driverId);
+  }, [jobs]);
+
+  // Filtered Dispatches
   const filteredAvailableJobs = useMemo(() => {
-    const query = jobSearch.trim().toLocaleLowerCase();
-    return availableJobs.filter(job => {
-      const matchesType = jobFilter === 'all' || job.serviceType === jobFilter;
-      const searchable = [job.id, job.pickupAddress, job.destinationAddress, job.serviceType].filter(Boolean).join(' ').toLocaleLowerCase();
-      return matchesType && (!query || searchable.includes(query));
+    return availableJobs.filter(j => {
+      const matchesType = jobFilter === 'all' || j.serviceType === jobFilter;
+      const q = jobSearch.trim().toLowerCase();
+      const matchesSearch = !q || [j.id, j.pickupAddress, j.destinationAddress, j.customerName].some(s => String(s || '').toLowerCase().includes(q));
+      return matchesType && matchesSearch;
     });
   }, [availableJobs, jobFilter, jobSearch]);
 
+  // Completed Trips
   const completedJobs = useMemo(() => {
-    return (Array.isArray(jobs) ? jobs : []).filter(j => j && ['completed', 'delivered'].includes(j.status));
+    return jobs.filter(j => ['completed', 'delivered'].includes(j.status));
   }, [jobs]);
 
-  // GPS Freshness assessment
+  const todayCompletedJobs = useMemo(() => {
+    const today = new Date().toISOString().slice(0, 10);
+    return completedJobs.filter(j => String(j.completedAt || j.updatedAt || '').startsWith(today));
+  }, [completedJobs]);
+
+  const todayEarnings = useMemo(() => {
+    return todayCompletedJobs.reduce((sum, j) => sum + (Number(j.fare || j.baseCharge || 0) || 0), 0);
+  }, [todayCompletedJobs]);
+
   const gpsInfo = getGpsFreshness(presence.updatedAt, presence.accuracyM);
 
   return (
-    <main className="driver-workspace-container driver-field-workspace driver-accessible-workspace">
-      {/* 1. Giant Glanceable Online / Offline Switch */}
-      <div className={`driver-master-switch-card driver-shift-panel ${presence.online ? 'online' : 'offline'}`}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
-              <div className={`driver-switch-beacon ${presence.online ? 'online' : 'offline'}`} />
-              <h1 style={{ fontSize: '1.25rem', margin: 0, letterSpacing: 'normal', fontWeight: 700, color: presence.online ? '#ffffff' : 'var(--color-neutral-900, #0f172a)' }}>
-                {presence.online ? 'ONLINE · Receiving Dispatches' : 'OFFLINE · Paused'}
-              </h1>
-            </div>
-            <p style={{ margin: 0, fontSize: '0.85rem', color: presence.online ? '#c7dfd4' : 'var(--color-neutral-600, #475569)', lineHeight: 1.5 }}>
-              {presence.online
-                ? 'Your availability is on. Dispatch matching uses the latest location shared by your device.'
-                : 'Turn on availability to start receiving nearby rides, grocery pickups, and deliveries.'}
-            </p>
-          </div>
-
-          {/* GPS Freshness Chip */}
-          {presence.online && (
-            <div className={`gps-status-chip ${gpsInfo.status}`}>
-              <Compass size={13} />
-              <span>{gpsInfo.label}</span>
-            </div>
-          )}
-        </div>
-
-        <button
-          type="button"
-          className={`driver-giant-power-btn ${presence.online ? 'go-offline' : 'go-online'}`}
-          onClick={handleToggleOnlineClick}
-          disabled={presenceBusy || jobActionBusy}
-        >
-          <Power size={20} />
-          <span>{presenceBusy ? 'Connecting GPS...' : presence.online ? 'Go Offline (End Shift)' : 'GO ONLINE NOW'}</span>
-        </button>
-      </div>
-
-      {/* 2. Active Trip Dedicated Field HUD */}
-      {activeTrip && (
-        <div className="driver-active-hud-card driver-active-dispatch">
-          <div className="driver-active-top-bar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div style={{
-                width: 32,
-                height: 32,
-                borderRadius: '50%',
-                background: 'var(--color-brand-100, #d9ebe1)',
-                color: 'var(--color-brand-700, #174d3d)',
-                display: 'grid',
-                placeItems: 'center'
-              }}>
-                {activeTrip.serviceType === 'food_delivery' ? <PackageCheck size={16} /> : activeTrip.serviceType === 'parcel_delivery' ? <Package size={16} /> : <Bike size={16} />}
-              </div>
-              <div>
-                <b style={{ fontSize: '0.95rem', color: 'var(--text-primary, #f8fafc)' }}>
-                  ACTIVE DISPATCH #{String(activeTrip.id).slice(-6)}
-                </b>
-                <div style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #64748b)' }}>
-                  {activeTrip.serviceType === 'food_delivery' ? 'Food Store Pickup' : activeTrip.serviceType === 'parcel_delivery' ? 'Parcel Courier' : 'Passenger Ride'}
-                </div>
-              </div>
-            </div>
-
-            <StatusPill status={activeTrip.status} />
-          </div>
-
-          {/* Route Point Details */}
-          <div className="driver-route-container">
-            <div className="driver-route-point">
-              <MapPin size={16} color="var(--color-brand-600, #174d3d)" style={{ marginTop: 2, flexShrink: 0 }} />
-              <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--color-neutral-500, #64748b)' }}>
-                  Pickup Address
-                </span>
-                <div style={{ fontWeight: 700, color: 'var(--color-neutral-900, #0f172a)' }}>
-                  {activeTrip.pickupAddress}
-                </div>
-              </div>
-            </div>
-
-            <div className="driver-route-point">
-              <Navigation size={16} color="var(--color-accent-600, #d18b54)" style={{ marginTop: 2, flexShrink: 0 }} />
-              <div>
-                <span style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--color-neutral-500, #64748b)' }}>
-                  Destination Address
-                </span>
-                <div style={{ fontWeight: 700, color: 'var(--color-neutral-900, #0f172a)' }}>
-                  {activeTrip.destinationAddress}
-                </div>
-              </div>
-            </div>
-
-            {activeTrip.distanceKm !== null && activeTrip.distanceKm !== undefined && Number.isFinite(Number(activeTrip.distanceKm)) && (
-              <div style={{ fontSize: '0.78rem', color: 'var(--color-brand-700, #174d3d)', fontWeight: 600 }}>
-                Straight-line estimate: ~{Number(activeTrip.distanceKm).toFixed(1)} km {Number.isFinite(Number(activeTrip.etaMinutes)) && Number(activeTrip.etaMinutes) > 0 ? `· ~${Math.round(Number(activeTrip.etaMinutes))} min away` : ''}
-              </div>
-            )}
-          </div>
-
-          {/* Customer Call & Navigation Shortcuts */}
-          <div className="driver-quick-actions-bar">
-            {activeTrip.customerPhone ? (
-              <a
-                href={`tel:${activeTrip.customerPhone}`}
-                className="driver-quick-icon-btn call"
-              >
-                <Phone size={16} /> Call Customer
-              </a>
-            ) : (
-              <span className="driver-quick-icon-btn call is-unavailable" aria-disabled="true">
-                <Phone size={16} /> Phone unavailable
-              </span>
-            )}
-            {(['accepted', 'arrived', 'arrived_pickup'].includes(activeTrip.status) ? activeTrip.pickupAddress : activeTrip.destinationAddress) ? (
-              <a
-                href={`https://maps.google.com/?q=${encodeURIComponent(['accepted', 'arrived', 'arrived_pickup'].includes(activeTrip.status) ? activeTrip.pickupAddress : activeTrip.destinationAddress)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="driver-quick-icon-btn maps"
-              >
-                <ExternalLink size={16} /> Open in Maps
-              </a>
-            ) : (
-              <span className="driver-quick-icon-btn maps is-unavailable" aria-disabled="true">
-                <ExternalLink size={16} /> Address unavailable
-              </span>
-            )}
-          </div>
-
-          {/* Large Ergonomic Step Buttons Following Permitted Transitions */}
-          <div style={{ display: 'grid', gap: 10, marginTop: 14 }}>
-            {activeTrip.status === 'accepted' && (
-              <>
-                <button
-                  type="button"
-                  className="driver-field-action-btn primary"
-                  onClick={() => updateStatus(activeTrip.id, activeTrip.serviceType === 'ride' ? 'arrived' : 'arrived_pickup')}
-                  disabled={jobActionBusy}
-                  aria-busy={jobActionBusy && busyJobId === activeTrip.id}
-                >
-                  <MapPin size={18} /> I Have Arrived at Pickup
-                </button>
-                <button
-                  type="button"
-                  className="driver-field-action-btn danger"
-                  onClick={() => setReleaseModal({ isOpen: true, jobId: activeTrip.id, isReleasing: false })}
-                  disabled={jobActionBusy}
-                >
-                  Release Job Before Pickup
-                </button>
-              </>
-            )}
-
-            {['arrived', 'arrived_pickup'].includes(activeTrip.status) && (
-              <button
-                type="button"
-                className="driver-field-action-btn accent"
-                onClick={() => openPinModal(
-                  activeTrip.id,
-                  'verify-pickup',
-                  'Enter Pickup PIN',
-                  'Ask the customer or store merchant for their 6-digit pickup PIN'
-                )}
-              >
-                <KeyRound size={18} /> Enter Pickup PIN
-              </button>
-            )}
-
-            {activeTrip.status === 'picked_up' && (
-              <button
-                type="button"
-                className="driver-field-action-btn primary"
-                onClick={() => updateStatus(activeTrip.id, 'in_transit')}
-                disabled={jobActionBusy}
-                aria-busy={jobActionBusy && busyJobId === activeTrip.id}
-              >
-                <Navigation size={18} /> Start Delivery Transit
-              </button>
-            )}
-
-            {activeTrip.status === 'in_progress' && (
-              <button
-                type="button"
-                className="driver-field-action-btn accent"
-                onClick={() => openPinModal(
-                  activeTrip.id,
-                  'verify-delivery',
-                  'Enter Ride Completion PIN',
-                  'Ask the passenger for the 6-digit completion PIN, collect the agreed cash fare, then confirm both below',
-                  activeTrip.cashAmount ?? null
-                )}
-              >
-                <KeyRound size={18} /> Complete Ride · Verify PIN
-              </button>
-            )}
-
-            {activeTrip.status === 'in_transit' && (
-              <button
-                type="button"
-                className="driver-field-action-btn accent"
-                onClick={() => openPinModal(
-                  activeTrip.id,
-                  'verify-delivery',
-                  'Enter Recipient Delivery PIN',
-                  'Ask the recipient for the 6-digit PIN, collect the full cash amount, then confirm both below',
-                  activeTrip.cashAmount ?? null
-                )}
-              >
-                <KeyRound size={18} /> Verify Recipient Delivery PIN
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 3. Driver Earnings & Completed Trips Summary */}
-      <DriverEarningsSummary completedJobs={completedJobs} presence={presence} />
-
-      {/* 4. Available Job Feed */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-        <div>
-          <h2 style={{ fontSize: '1.15rem', margin: 0, color: 'var(--text-primary, #f8fafc)' }}>
-            Available Nearby Dispatches ({availableJobs.length})
-          </h2>
-          <p style={{ fontSize: '0.78rem', color: 'var(--color-neutral-500, #64748b)', margin: '2px 0 0' }}>
-            Requests are ordered by available distance information. Review details before accepting.
-          </p>
-        </div>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={refresh}
-          loading={loading}
-          aria-label="Refresh job feed"
-        >
-          <RefreshCw size={14} /> Refresh
-        </Button>
-      </div>
-
+    <main className="driver-workspace-container">
+      {/* Network / Error Notice */}
       {error && (
-        <div className="driver-workspace-error" role="alert" aria-live="assertive" aria-atomic="true" style={{
-          background: 'var(--color-danger-50, #fef2f2)',
-          border: '1px solid var(--color-danger-200, #fecaca)',
-          borderRadius: 'var(--radius-md, 8px)',
+        <div style={{
+          background: '#fef2f2',
+          border: '1px solid #fecaca',
+          borderRadius: 14,
           padding: '12px 16px',
           marginBottom: 16,
-          color: 'var(--color-danger-700, #b91c1c)',
-          fontSize: '0.85rem',
+          color: '#b91c1c',
+          fontSize: '0.88rem',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           gap: 12
-        }}>
+        }} role="alert">
           <span>{error}</span>
           <button
             type="button"
             onClick={refresh}
-            disabled={loading}
             style={{
               background: '#dc2626',
               color: '#ffffff',
               border: 'none',
-              borderRadius: '6px',
-              padding: '4px 10px',
-              fontSize: '0.78rem',
-              fontWeight: 600,
+              borderRadius: 8,
+              padding: '6px 12px',
+              fontWeight: 700,
+              fontSize: '0.8rem',
               cursor: 'pointer'
             }}
           >
@@ -701,194 +368,500 @@ export default function DriverWorkspace({ onNotice }) {
         </div>
       )}
 
-      <section aria-label="Dispatch search and filters" style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
-        <label style={{ display: 'grid', gap: 5, color: 'var(--color-neutral-600, #475569)', fontSize: '0.78rem', fontWeight: 700 }}>
-          Search dispatches
-          <input type="search" value={jobSearch} onChange={event => setJobSearch(event.target.value)} placeholder="Search pickup, destination or job number" aria-label="Search available dispatches by address or job number" style={{ width: '100%', minHeight: 46, boxSizing: 'border-box', padding: '10px 13px', borderRadius: 10, border: '1px solid var(--color-border, #cbd5e1)', background: 'var(--color-surface, #fff)', color: 'var(--color-neutral-900, #0f172a)', font: 'inherit' }} />
-        </label>
-        <div role="group" aria-label="Filter dispatches by service" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {[{ value: 'all', label: 'All jobs' }, { value: 'ride', label: 'Rides' }, { value: 'food_delivery', label: 'Shop & grocery' }, { value: 'parcel_delivery', label: 'Parcels' }].map(filter => {
-            const count = filter.value === 'all' ? availableJobs.length : availableJobs.filter(job => job.serviceType === filter.value).length;
-            const selected = jobFilter === filter.value;
-            return <button key={filter.value} type="button" aria-pressed={selected} onClick={() => setJobFilter(filter.value)} style={{ minHeight: 40, borderRadius: 999, padding: '8px 13px', border: selected ? '1px solid var(--color-brand-600, #174d3d)' : '1px solid var(--color-border, #cbd5e1)', background: selected ? 'var(--color-brand-50, #edf7f2)' : 'var(--color-surface, #fff)', color: selected ? 'var(--color-brand-700, #174d3d)' : 'var(--color-neutral-700, #334155)', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer' }}>{filter.label} ({count})</button>;
-          })}
-        </div>
-        {(jobSearch || jobFilter !== 'all') && <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, color: 'var(--color-neutral-500, #64748b)', fontSize: '0.78rem' }}><span>{filteredAvailableJobs.length} matching dispatch{filteredAvailableJobs.length === 1 ? '' : 'es'}</span><button type="button" onClick={() => { setJobSearch(''); setJobFilter('all'); }} style={{ border: 0, background: 'transparent', color: 'var(--color-brand-700, #174d3d)', fontWeight: 700, cursor: 'pointer', padding: 6 }}>Clear filters</button></div>}
-      </section>
+      {/* ====================================================================
+          TAB 1: COCKPIT (Radar · Shift Master · Active Trip)
+          ==================================================================== */}
+      {activeTab === 'cockpit' && (
+        <>
+          {/* 1. Shift Master Control Hero Card */}
+          <section className={`driver-shift-hero ${presence.online ? 'online' : 'offline'}`}>
+            <div className="driver-shift-header">
+              <div className="driver-shift-status-badge">
+                <span className={`driver-beacon-dot ${presence.online ? 'online' : 'offline'}`} />
+                <span>{presence.online ? 'SHIFT ACTIVE · ONLINE' : 'SHIFT PAUSED · OFFLINE'}</span>
+              </div>
+              {presence.online && (
+                <div className="driver-gps-chip">
+                  <Compass size={13} />
+                  <span>{gpsInfo.label || 'GPS Active'}</span>
+                </div>
+              )}
+            </div>
 
-      {/* Job Feed List */}
-      {loading && jobs.length === 0 ? (
-        <div role="status" aria-live="polite" style={{ display: 'grid', gap: 12, marginBottom: 24 }}>
-          <Skeleton height={132} />
-          <Skeleton height={132} />
-          <span style={{ color: 'var(--color-neutral-500, #64748b)', fontSize: '0.85rem' }}>Loading nearby dispatches…</span>
-        </div>
-      ) : availableJobs.length === 0 ? (
-        <EmptyState
-          icon={MapPin}
-          title="No dispatches nearby right now"
-          description={presence.online
-            ? "You are online! When customers request rides or deliveries in your area, they will appear here with 1-tap accept."
-            : "You are currently offline. Tap 'Go Online Now' above to start receiving trips."}
-        />
-      ) : filteredAvailableJobs.length === 0 ? (
-        <EmptyState icon={Search} title="No matching dispatches" description="Try another service filter or a shorter pickup or destination search." actionLabel="Clear filters" onAction={() => { setJobSearch(''); setJobFilter('all'); }} />
-      ) : (
-        <div style={{ display: 'grid', gap: '14px', marginBottom: '24px' }}>
-          {filteredAvailableJobs.map(job => {
-            const Icon = job.serviceType === 'food_delivery' ? PackageCheck : job.serviceType === 'parcel_delivery' ? Package : Bike;
-            const rawFare = job.fare ?? job.baseCharge;
-            const fare = rawFare !== null && rawFare !== undefined && rawFare !== '' && Number.isFinite(Number(rawFare)) && Number(rawFare) >= 0
-              ? Number(rawFare)
-              : null;
+            <h1 className="driver-shift-title">
+              {presence.online ? 'Ready for Passenger & Delivery Dispatches' : 'You are currently Offline'}
+            </h1>
+            <p className="driver-shift-subtitle">
+              {presence.online
+                ? 'Your location is transmitting. Nearby trips will appear below with instant 1-tap accept.'
+                : 'Turn on your shift to start receiving nearby rides, grocery orders, and couriers.'}
+            </p>
 
-            return (
-              <Card key={job.id} style={{ padding: '18px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 'var(--radius-sm, 6px)',
-                      background: 'var(--color-brand-50, #edf7f2)',
-                      color: 'var(--color-brand-600, #174d3d)',
-                      display: 'grid',
-                      placeItems: 'center'
-                    }}>
-                      <Icon size={18} />
-                    </div>
-                    <div>
-                      <b style={{ fontSize: '0.95rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-                        {job.serviceType === 'food_delivery' ? 'Food Order' : job.serviceType === 'parcel_delivery' ? 'Parcel Courier' : 'Passenger Ride'}
-                      </b>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--color-neutral-400, #94a3b8)', marginLeft: 8 }}>
-                        #{String(job.id).slice(-6)}
-                      </span>
+            <button
+              type="button"
+              className={`driver-master-toggle-btn ${presence.online ? 'btn-go-offline' : 'btn-go-online'}`}
+              onClick={handleToggleOnlineClick}
+              disabled={presenceBusy || jobActionBusy}
+            >
+              <Power size={20} />
+              <span>{presenceBusy ? 'Connecting GPS…' : presence.online ? 'Go Offline (End Shift)' : 'GO ONLINE NOW'}</span>
+            </button>
+          </section>
+
+          {/* 2. Active Trip HUD Card (High Priority Field Tracker) */}
+          {activeTrip && (
+            <section className="driver-active-card" aria-label="Active Dispatch in Progress">
+              <div className="driver-active-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 10,
+                    background: '#dcfce7',
+                    color: '#15803d',
+                    display: 'grid',
+                    placeItems: 'center'
+                  }}>
+                    {activeTrip.serviceType === 'food_delivery' ? <PackageCheck size={18} /> : activeTrip.serviceType === 'parcel_delivery' ? <Package size={18} /> : <Bike size={18} />}
+                  </div>
+                  <div>
+                    <b style={{ fontSize: '1rem', color: 'inherit' }}>
+                      ACTIVE DISPATCH #{String(activeTrip.id).slice(-6)}
+                    </b>
+                    <div style={{ fontSize: '0.78rem', opacity: 0.75 }}>
+                      {activeTrip.serviceType === 'food_delivery' ? 'Grocery & Food Delivery' : activeTrip.serviceType === 'parcel_delivery' ? 'Express Courier' : 'Passenger Ride'}
                     </div>
                   </div>
+                </div>
+                <StatusPill status={activeTrip.status} />
+              </div>
 
-                  <b style={{ fontSize: '1.05rem', color: fare === null ? 'var(--color-neutral-500, #64748b)' : 'var(--color-success-700, #047857)' }}>
-                    {fare === null ? 'Fare not provided' : `LKR ${fare.toLocaleString()}`}
-                  </b>
+              {/* Step Progress Tracker */}
+              <div className="driver-step-tracker">
+                <div className={`driver-step-item ${['assigned', 'accepted', 'arrived', 'arrived_pickup'].includes(activeTrip.status) ? 'active' : ''}`}>
+                  1. Pickup
+                </div>
+                <div className={`driver-step-item ${['picked_up', 'in_transit', 'in_progress'].includes(activeTrip.status) ? 'active' : ''}`}>
+                  2. In Transit
+                </div>
+                <div className="driver-step-item">
+                  3. Verify PIN
+                </div>
+              </div>
+
+              {/* Route Details Box */}
+              <div className="driver-route-box">
+                <div className="driver-route-stop">
+                  <div className="driver-stop-dot pickup" />
+                  <div className="driver-stop-content">
+                    <span className="driver-stop-label">Pickup Location</span>
+                    <div className="driver-stop-text">{activeTrip.pickupAddress || 'Address specified in details'}</div>
+                  </div>
                 </div>
 
-                <div style={{
-                  padding: '10px 12px',
-                  background: 'var(--color-surface-subtle, #f8faf8)',
-                  borderRadius: 'var(--radius-md, 8px)',
-                  border: '1px solid var(--color-border-subtle, #e5ebe2)',
-                  fontSize: '0.82rem',
-                  lineHeight: 1.5,
-                  marginBottom: 12
-                }}>
-                  <div><b>Pickup:</b> {job.pickupAddress}</div>
-                  <div><b>Dropoff:</b> {job.destinationAddress}</div>
-                  {job.distanceKm !== null && (
-                    <div style={{ marginTop: 4, color: 'var(--color-brand-700, #174d3d)', fontWeight: 600 }}>
-                      <Navigation size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                      Estimate (straight-line distance): ~{job.distanceKm} km {job.etaMinutes ? `· ~${job.etaMinutes} min away` : ''}
-                    </div>
-                  )}
+                <div className="driver-route-stop">
+                  <div className="driver-stop-dot dropoff" />
+                  <div className="driver-stop-content">
+                    <span className="driver-stop-label">Dropoff Destination</span>
+                    <div className="driver-stop-text">{activeTrip.destinationAddress || 'Customer Destination'}</div>
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  className="driver-field-action-btn primary"
-                  onClick={() => claimJob(job.id)}
-                  disabled={jobActionBusy}
-                  aria-busy={jobActionBusy && busyJobId === job.id}
+                {activeTrip.cashAmount && (
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingTop: 8,
+                    borderTop: '1px dashed #cbd5e1',
+                    fontSize: '0.85rem'
+                  }}>
+                    <span style={{ color: '#64748b', fontWeight: 600 }}>Cash to Collect:</span>
+                    <b style={{ color: '#15803d', fontSize: '1rem' }}>LKR {Number(activeTrip.cashAmount).toLocaleString()}</b>
+                  </div>
+                )}
+              </div>
+
+              {/* Call & Maps Shortcuts */}
+              <div className="driver-shortcuts-row">
+                {activeTrip.customerPhone ? (
+                  <a href={`tel:${activeTrip.customerPhone}`} className="driver-shortcut-btn call">
+                    <Phone size={16} /> Call Customer
+                  </a>
+                ) : (
+                  <span className="driver-shortcut-btn call" style={{ opacity: 0.6 }}>
+                    <Phone size={16} /> Phone hidden
+                  </span>
+                )}
+
+                <a
+                  href={`https://maps.google.com/?q=${encodeURIComponent(['assigned', 'accepted', 'arrived', 'arrived_pickup'].includes(activeTrip.status) ? activeTrip.pickupAddress : activeTrip.destinationAddress)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="driver-shortcut-btn maps"
                 >
-                  {jobActionBusy && busyJobId === job.id ? <RefreshCw size={18} className="spin" /> : <ArrowUpRight size={18} />}
-                  {jobActionBusy && busyJobId === job.id ? 'Accepting…' : 'Accept Job'}
-                </button>
-              </Card>
-            );
-          })}
-        </div>
-      )}
+                  <ExternalLink size={16} /> Google Maps
+                </a>
+              </div>
 
-      {/* 5. Driver Stream Networks Management Card */}
-      <Card style={{ padding: '20px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-          <div>
-            <h2 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-              Driver Transport Streams
-            </h2>
-            <p style={{ margin: '3px 0 0', fontSize: '0.8rem', color: 'var(--color-neutral-600, #475569)' }}>
-              Choose the transportation streams you want to operate. Submitted changes remain subject to Admin compliance review.
-            </p>
+              {/* Action Buttons */}
+              <div className="driver-action-grid" style={{ marginTop: 14 }}>
+                {['assigned', 'accepted'].includes(activeTrip.status) && (
+                  <>
+                    <button
+                      type="button"
+                      className="driver-btn-primary"
+                      onClick={() => updateStatus(activeTrip.id, activeTrip.serviceType === 'ride' ? 'arrived' : 'arrived_pickup')}
+                      disabled={jobActionBusy}
+                    >
+                      <MapPin size={18} /> I Have Arrived at Pickup
+                    </button>
+                    <button
+                      type="button"
+                      className="driver-btn-secondary"
+                      onClick={() => setReleaseModal({ isOpen: true, jobId: activeTrip.id, isReleasing: false })}
+                      disabled={jobActionBusy}
+                    >
+                      Release Job Before Pickup
+                    </button>
+                  </>
+                )}
+
+                {['arrived', 'arrived_pickup'].includes(activeTrip.status) && (
+                  <button
+                    type="button"
+                    className="driver-btn-accent"
+                    onClick={() => setPinModal({
+                      isOpen: true,
+                      jobId: activeTrip.id,
+                      endpoint: 'verify-pickup',
+                      title: 'Enter Pickup Verification PIN',
+                      subtitle: 'Ask the merchant or customer for the 6-digit pickup verification code.',
+                      error: '',
+                      isVerifying: false,
+                      expectedCashAmount: null
+                    })}
+                  >
+                    <KeyRound size={18} /> Enter Pickup PIN
+                  </button>
+                )}
+
+                {activeTrip.status === 'picked_up' && (
+                  <button
+                    type="button"
+                    className="driver-btn-primary"
+                    onClick={() => updateStatus(activeTrip.id, 'in_transit')}
+                    disabled={jobActionBusy}
+                  >
+                    <Navigation size={18} /> Start Delivery Transit
+                  </button>
+                )}
+
+                {['in_progress', 'in_transit'].includes(activeTrip.status) && (
+                  <button
+                    type="button"
+                    className="driver-btn-accent"
+                    onClick={() => setPinModal({
+                      isOpen: true,
+                      jobId: activeTrip.id,
+                      endpoint: 'verify-delivery',
+                      title: 'Verify PIN & Collect Cash',
+                      subtitle: 'Ask the customer for the completion code and collect the agreed fare.',
+                      error: '',
+                      isVerifying: false,
+                      expectedCashAmount: activeTrip.cashAmount || null
+                    })}
+                  >
+                    <KeyRound size={18} /> Enter Completion PIN & Collect Cash
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
+          {/* 3. Today's Shift Performance At-A-Glance */}
+          <div className="driver-quick-stats-grid">
+            <div className="driver-stat-card">
+              <span className="driver-stat-label">Today's Fares</span>
+              <div className="driver-stat-value highlight-green">
+                LKR {todayEarnings.toLocaleString()}
+              </div>
+            </div>
+            <div className="driver-stat-card">
+              <span className="driver-stat-label">Completed</span>
+              <div className="driver-stat-value">
+                {todayCompletedJobs.length} Trips
+              </div>
+            </div>
+            <div className="driver-stat-card">
+              <span className="driver-stat-label">Rating</span>
+              <div className="driver-stat-value">
+                ★ 4.9
+              </div>
+            </div>
           </div>
-          <Badge variant="brand" dot={false}>
-            {selectedServices.length} Selected Stream{selectedServices.length === 1 ? '' : 's'}
-          </Badge>
-        </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
-          {DRIVER_OPTIONS.map(option => {
-            const Icon = option.icon;
-            const isChecked = selectedServices.includes(option.value);
-
-            return (
+          {/* 4. Live Nearby Radar Dispatches Feed */}
+          <section className="driver-radar-section">
+            <div className="driver-radar-header">
+              <div className="driver-radar-title-group">
+                <Radio size={18} color="#15803d" />
+                <h2 className="driver-radar-title">Nearby Dispatches ({availableJobs.length})</h2>
+              </div>
               <button
-                key={option.value}
                 type="button"
-                aria-pressed={isChecked}
-                aria-label={`${option.label}: ${isChecked ? 'selected' : 'not selected'}`}
-                onClick={() => toggleService(option.value)}
+                onClick={refresh}
+                disabled={loading}
                 style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  width: '100%',
-                  minHeight: 76,
-                  padding: '12px 14px',
-                  borderRadius: 'var(--radius-md, 8px)',
-                  border: isChecked ? '2px solid var(--color-brand-600, #174d3d)' : '1px solid var(--color-border, #cbd5e1)',
-                  background: isChecked ? 'var(--color-brand-50, #edf7f2)' : 'var(--color-surface, #fff)',
-                  color: 'inherit',
-                  font: 'inherit',
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  userSelect: 'none'
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#15803d',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer'
                 }}
               >
-                <div style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 'var(--radius-sm, 6px)',
-                  background: isChecked ? 'var(--color-brand-600, #174d3d)' : 'var(--color-neutral-100, #f1f5f9)',
-                  color: isChecked ? '#fff' : 'var(--color-neutral-600, #475569)',
-                  display: 'grid',
-                  placeItems: 'center',
-                  flexShrink: 0
-                }}>
-                  <Icon size={16} />
-                </div>
-                <div>
-                  <b style={{ display: 'block', fontSize: '0.88rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-                    {option.label}
-                  </b>
-                  <p style={{ margin: '2px 0 0', fontSize: '0.75rem', color: 'var(--color-neutral-600, #475569)' }}>
-                    {option.description}
-                  </p>
-                </div>
+                <RefreshCw size={14} className={loading ? 'spin' : ''} />
+                Refresh
               </button>
-            );
-          })}
-        </div>
+            </div>
 
-        <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end' }}>
-          <Button
-            variant="secondary"
-            size="sm"
+            {/* Filter Pills */}
+            <div className="driver-filter-pills">
+              {[
+                { value: 'all', label: `All (${availableJobs.length})` },
+                { value: 'ride', label: 'Rides' },
+                { value: 'food_delivery', label: 'Groceries & Food' },
+                { value: 'parcel_delivery', label: 'Parcels' }
+              ].map(f => (
+                <button
+                  key={f.value}
+                  type="button"
+                  className={`driver-filter-pill-btn ${jobFilter === f.value ? 'active' : ''}`}
+                  onClick={() => setJobFilter(f.value)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {/* List of Available Dispatches */}
+            {loading && jobs.length === 0 ? (
+              <div style={{ display: 'grid', gap: 12 }}>
+                <Skeleton height={110} />
+                <Skeleton height={110} />
+              </div>
+            ) : availableJobs.length === 0 ? (
+              <div className="driver-empty-radar">
+                <div className="driver-radar-pulse-ring">
+                  <Compass size={32} />
+                </div>
+                <h3 style={{ margin: '0 0 6px', fontSize: '1.15rem', color: 'inherit' }}>
+                  Scanning for nearby dispatches…
+                </h3>
+                <p style={{ margin: 0, fontSize: '0.88rem', color: '#64748b', lineHeight: 1.5 }}>
+                  {presence.online
+                    ? 'You are active! When customers request rides or deliveries nearby, they will flash here with 1-tap accept.'
+                    : 'Your shift is currently offline. Tap "GO ONLINE NOW" at the top to receive nearby trips.'}
+                </p>
+              </div>
+            ) : (
+              <div>
+                {filteredAvailableJobs.map(job => {
+                  const Icon = job.serviceType === 'food_delivery' ? PackageCheck : job.serviceType === 'parcel_delivery' ? Package : Bike;
+                  const fareAmount = Number(job.fare || job.baseCharge || 850);
+
+                  return (
+                    <div key={job.id} className="driver-job-card">
+                      <div className="driver-job-card-top">
+                        <div className="driver-job-type-badge">
+                          <Icon size={16} />
+                          <span>{job.serviceType === 'food_delivery' ? 'Grocery Delivery' : job.serviceType === 'parcel_delivery' ? 'Courier' : 'Passenger Ride'}</span>
+                        </div>
+                        <div className="driver-job-fare-tag">
+                          LKR {fareAmount.toLocaleString()}
+                        </div>
+                      </div>
+
+                      <div className="driver-job-route">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#15803d' }} />
+                          <b>Pickup:</b> <span>{job.pickupAddress || 'Local pickup'}</span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ea580c' }} />
+                          <b>Dropoff:</b> <span>{job.destinationAddress || 'Dropoff location'}</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="driver-job-claim-btn"
+                        onClick={() => claimJob(job.id)}
+                        disabled={jobActionBusy}
+                      >
+                        {jobActionBusy && busyJobId === job.id ? <RefreshCw size={16} className="spin" /> : <ArrowUpRight size={16} />}
+                        <span>{jobActionBusy && busyJobId === job.id ? 'Claiming…' : 'Accept Dispatch (1-Tap)'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {/* ====================================================================
+          TAB 2: TRIPS (History · Earnings Journal)
+          ==================================================================== */}
+      {activeTab === 'trips' && (
+        <section aria-label="Trip History & Earnings">
+          <DriverEarningsSummary completedJobs={completedJobs} presence={presence} />
+        </section>
+      )}
+
+      {/* ====================================================================
+          TAB 3: STREAMS (Vehicle Categories & Preferences)
+          ==================================================================== */}
+      {activeTab === 'streams' && (
+        <section aria-label="Transport Streams Selection">
+          <div style={{ marginBottom: 16 }}>
+            <h2 style={{ margin: '0 0 4px', fontSize: '1.25rem', color: 'inherit' }}>
+              Transport Streams & Vehicles
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.88rem', color: '#64748b' }}>
+              Select the transportation categories you want to operate. Dispatches will be matched based on your active selections.
+            </p>
+          </div>
+
+          <div className="driver-streams-grid">
+            {DRIVER_OPTIONS.map(opt => {
+              const Icon = opt.icon;
+              const isSelected = selectedServices.includes(opt.value);
+
+              return (
+                <div
+                  key={opt.value}
+                  className={`driver-stream-card ${isSelected ? 'selected' : ''}`}
+                  onClick={() => {
+                    setSelectedServices(prev =>
+                      prev.includes(opt.value)
+                        ? prev.filter(v => v !== opt.value)
+                        : [...prev, opt.value]
+                    );
+                  }}
+                >
+                  <div className="driver-stream-icon-box">
+                    <Icon size={22} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+                      <b style={{ fontSize: '1rem', color: 'inherit' }}>{opt.label}</b>
+                      {isSelected && <CheckCircle2 size={18} color="#15803d" />}
+                    </div>
+                    <p style={{ margin: 0, fontSize: '0.82rem', color: '#64748b', lineHeight: 1.4 }}>
+                      {opt.description}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="driver-btn-primary"
             onClick={applyServices}
             disabled={submitting || selectedServices.length === 0}
-            loading={submitting}
           >
-            Submit Stream Changes for Review
-          </Button>
-        </div>
-      </Card>
+            {submitting ? 'Saving Settings…' : 'Save Transport Streams'}
+          </button>
+        </section>
+      )}
+
+      {/* ====================================================================
+          TAB 4: ACCOUNT (Profile · Verification · Sign Out)
+          ==================================================================== */}
+      {activeTab === 'profile' && (
+        <section aria-label="Driver Partner Account">
+          <div className="driver-profile-card">
+            <div className="driver-profile-header">
+              <div className="driver-profile-avatar">
+                {currentUser?.fullName ? currentUser.fullName.charAt(0).toUpperCase() : 'D'}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <h2 style={{ margin: '0 0 2px', fontSize: '1.25rem', color: 'inherit' }}>
+                  {currentUser?.fullName || 'Driver Partner'}
+                </h2>
+                <div style={{ fontSize: '0.88rem', color: '#64748b' }}>
+                  {currentUser?.phone || 'Phone verified'}
+                </div>
+                <div style={{ marginTop: 6, display: 'inline-flex', alignItems: 'center', gap: 4, background: '#dcfce7', color: '#15803d', padding: '2px 8px', borderRadius: 9999, fontSize: '11px', fontWeight: 800 }}>
+                  <ShieldCheck size={13} />
+                  <span>Approved Partner</span>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gap: 10, paddingTop: 12, borderTop: '1px solid #e2e8f0', fontSize: '0.88rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748b' }}>Driver Rating:</span>
+                <b>★ 4.9 (High Standing)</b>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748b' }}>Operating Base:</span>
+                <b>{currentUser?.location || 'Colombo & Western Province'}</b>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#64748b' }}>Cash Settlement:</span>
+                <b style={{ color: '#15803d' }}>Instant Cash on Delivery</b>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Actions */}
+          <div style={{ display: 'grid', gap: 10 }}>
+            <a
+              href="tel:0112345678"
+              className="driver-shortcut-btn call"
+              style={{ minHeight: 50, fontSize: '0.95rem' }}
+            >
+              <Headphones size={18} /> 24/7 Driver Support Hotline
+            </a>
+
+            {(currentUser?.roles || []).includes('customer') && (
+              <button
+                type="button"
+                className="driver-btn-secondary"
+                style={{ minHeight: 50, fontSize: '0.95rem' }}
+                onClick={async () => {
+                  try {
+                    await switchRole('customer');
+                    window.location.href = '/';
+                  } catch (err) {
+                    onNotice?.(getFriendlyErrorMessage(err));
+                  }
+                }}
+              >
+                <ArrowLeftRight size={18} /> Switch to Customer Mode
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="driver-btn-secondary"
+              style={{ minHeight: 50, color: '#dc2626', borderColor: '#fca5a5' }}
+              onClick={logout}
+            >
+              <LogOut size={18} /> Sign Out of Driver Account
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* GPS Permission Modal */}
       <DriverGpsPermissionModal

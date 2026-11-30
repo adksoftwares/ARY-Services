@@ -1,91 +1,189 @@
 /**
- * ARY Services - Driver App Field Styling
- * Ergonomic, mobile-first, high-contrast outdoor styles for Drivers
+ * ARY Services - Driver App Native Cockpit Design System
+ * Completely rebuilt from scratch for optimal outdoor visibility,
+ * high-contrast UI, flawless alignment, and ergonomic 1-tap driving ergonomics.
  */
 
 /* ==========================================================================
-   1. Driver Layout Shell & Outdoor Theme
+   1. Driver Layout Shell & Base Theme
    ========================================================================== */
-
 .driver-app-shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background-color: var(--color-surface-subtle, #f8faf8);
-  color: var(--color-text, #173b2f);
+  background-color: #f8fafc;
+  color: #0f172a;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+[data-theme="dark"] .driver-app-shell {
+  background-color: #090d16;
+  color: #f8fafc;
 }
 
 .driver-workspace-container {
-  max-width: 800px;
+  max-width: 760px;
   margin: 0 auto;
-  padding: var(--space-4, 16px);
-  padding-bottom: calc(88px + var(--sab, 0px));
+  padding: 16px 14px;
+  padding-bottom: calc(90px + env(safe-area-inset-bottom, 12px));
   width: 100%;
   box-sizing: border-box;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 640px) {
   .driver-workspace-container {
-    padding: var(--space-6, 24px) var(--space-6, 24px);
-    padding-bottom: var(--space-8, 32px);
+    padding: 24px 20px;
+    padding-bottom: calc(90px + env(safe-area-inset-bottom, 12px));
   }
 }
 
-/* ==========================================================================
-   2. Giant Online / Offline Master Switch
-   ========================================================================== */
+/* Header */
+.driver-main-header {
+  position: sticky;
+  top: 0;
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 58px;
+  padding: 8px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+  box-sizing: border-box;
+}
 
-.driver-master-switch-card {
+[data-theme="dark"] .driver-main-header {
+  background: #0f172a;
+  border-bottom-color: #1e293b;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+
+.driver-header-brand-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.driver-brand-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  border: 1px solid #a7f3d0;
+  letter-spacing: 0.02em;
+}
+
+[data-theme="dark"] .driver-brand-tag {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+/* ==========================================================================
+   2. Shift Master Control Hero Card (Online / Offline Cockpit Power)
+   ========================================================================== */
+.driver-shift-hero {
+  border-radius: 20px;
   padding: 20px;
-  border-radius: var(--radius-xl, 16px);
-  margin-bottom: var(--space-4, 16px);
-  transition: all var(--transition-normal, 200ms ease);
+  margin-bottom: 18px;
+  box-sizing: border-box;
+  transition: all 0.25s ease;
   position: relative;
   overflow: hidden;
 }
 
-.driver-master-switch-card.online {
-  background: linear-gradient(135deg, #093325 0%, #174d3d 100%);
+/* Offline State */
+.driver-shift-hero.offline {
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+
+[data-theme="dark"] .driver-shift-hero.offline {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f8fafc;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+/* Online State */
+.driver-shift-hero.online {
+  background: linear-gradient(135deg, #064e3b 0%, #047857 60%, #059669 100%);
+  border: 1.5px solid #10b981;
+  box-shadow: 0 8px 30px rgba(5, 150, 105, 0.3);
   color: #ffffff;
-  border: 2px solid #059669;
-  box-shadow: 0 8px 24px rgba(5, 150, 105, 0.22);
 }
 
-.driver-master-switch-card.offline {
-  background: var(--color-surface, #ffffff);
-  color: var(--color-neutral-900, #0f172a);
-  border: 1px solid var(--color-border, #cbd5e1);
-  box-shadow: var(--shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.04));
+.driver-shift-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
-.driver-switch-beacon {
-  width: 14px;
-  height: 14px;
+.driver-shift-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.driver-beacon-dot {
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   flex-shrink: 0;
 }
 
-.driver-switch-beacon.online {
+.driver-beacon-dot.online {
   background: #22c55e;
-  box-shadow: 0 0 12px #22c55e, 0 0 20px rgba(34, 197, 94, 0.5);
-  animation: beacon-pulse 2s infinite ease-in-out;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.3), 0 0 12px #22c55e;
+  animation: driver-radar-pulse 1.8s infinite ease-in-out;
 }
 
-.driver-switch-beacon.offline {
+.driver-beacon-dot.offline {
   background: #94a3b8;
 }
 
-@keyframes beacon-pulse {
-  0% { transform: scale(0.95); opacity: 0.8; }
-  50% { transform: scale(1.15); opacity: 1; }
-  100% { transform: scale(0.95); opacity: 0.8; }
+@keyframes driver-radar-pulse {
+  0% { transform: scale(0.9); opacity: 0.8; }
+  50% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(0.9); opacity: 0.8; }
 }
 
-.driver-giant-power-btn {
+.driver-shift-title {
+  margin: 0 0 4px 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.driver-shift-subtitle {
+  margin: 0 0 16px 0;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  opacity: 0.9;
+}
+
+/* Master Power Toggle Button */
+.driver-master-toggle-btn {
   width: 100%;
-  min-height: 56px;
-  border-radius: var(--radius-lg, 12px);
-  font-size: 1.1rem;
+  min-height: 54px;
+  border-radius: 14px;
+  font-size: 1.05rem;
   font-weight: 800;
   display: flex;
   align-items: center;
@@ -93,264 +191,747 @@
   gap: 10px;
   cursor: pointer;
   border: 0;
+  box-sizing: border-box;
   touch-action: manipulation;
-  transition: transform 0.12s active;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  user-select: none;
 }
 
-.driver-giant-power-btn:active {
+.driver-master-toggle-btn:active {
   transform: scale(0.98);
 }
 
-.driver-giant-power-btn.go-online {
-  background: #047857;
+.driver-master-toggle-btn.btn-go-online {
+  background: #15803d;
   color: #ffffff;
-  box-shadow: 0 4px 14px rgba(4, 120, 87, 0.35);
+  box-shadow: 0 4px 16px rgba(21, 128, 61, 0.35);
 }
 
-.driver-giant-power-btn.go-offline {
+.driver-master-toggle-btn.btn-go-online:hover {
+  background: #166534;
+}
+
+.driver-master-toggle-btn.btn-go-offline {
+  background: #ef4444;
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(239, 68, 68, 0.3);
+}
+
+.driver-master-toggle-btn.btn-go-offline:hover {
   background: #dc2626;
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.3);
 }
 
-/* ==========================================================================
-   3. GPS Status Chip & Permission Banner
-   ========================================================================== */
-
-.gps-status-chip {
+/* GPS Indicator Chip */
+.driver-gps-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  border-radius: var(--radius-full, 9999px);
-  font-size: 0.75rem;
+  border-radius: 9999px;
+  font-size: 11px;
   font-weight: 700;
+  background: rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
 }
 
-.gps-status-chip.fresh {
-  background: rgba(34, 197, 94, 0.18);
-  color: #15803d;
-  border: 1px solid rgba(34, 197, 94, 0.3);
-}
-
-.driver-master-switch-card.online .gps-status-chip.fresh {
-  background: rgba(34, 197, 94, 0.25);
-  color: #86efac;
-  border-color: rgba(34, 197, 94, 0.4);
-}
-
-.gps-status-chip.stale {
-  background: #fef3c7;
-  color: #b45309;
-  border: 1px solid #fde68a;
-}
-
-.gps-status-chip.denied {
-  background: #fee2e2;
-  color: #b91c1c;
-  border: 1px solid #fecaca;
+.driver-shift-hero.offline .driver-gps-chip {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
 }
 
 /* ==========================================================================
-   4. Field Action Buttons (56px Touch Target)
+   3. Quick Stats Ribbon (Earnings · Trips · Rating)
    ========================================================================== */
+.driver-quick-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 20px;
+}
 
-.driver-field-action-btn {
-  min-height: 56px;
-  font-size: 1.05rem;
-  font-weight: 800;
-  border-radius: var(--radius-lg, 12px);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 12px 20px;
-  cursor: pointer;
-  border: 0;
-  touch-action: manipulation;
-  width: 100%;
+.driver-stat-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 14px 12px;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
   box-sizing: border-box;
 }
 
-.driver-field-action-btn.primary {
-  background: var(--color-brand-600, #174d3d);
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(23, 77, 61, 0.3);
+[data-theme="dark"] .driver-stat-card {
+  background: #1e293b;
+  border-color: #334155;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
-.driver-field-action-btn.accent {
-  background: var(--color-accent-700, #a05a33);
-  color: #ffffff;
-  box-shadow: 0 4px 14px rgba(160, 90, 51, 0.35);
+.driver-stat-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #64748b;
+  margin-bottom: 4px;
+  display: block;
 }
 
-.driver-field-action-btn.danger {
-  background: #fee2e2;
-  color: #dc2626;
-  border: 1px solid #fca5a5;
+[data-theme="dark"] .driver-stat-label {
+  color: #94a3b8;
+}
+
+.driver-stat-value {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.2;
+}
+
+[data-theme="dark"] .driver-stat-value {
+  color: #f8fafc;
+}
+
+.driver-stat-value.highlight-green {
+  color: #15803d;
+}
+
+[data-theme="dark"] .driver-stat-value.highlight-green {
+  color: #4ade80;
 }
 
 /* ==========================================================================
-   5. Active Trip Persistent HUD & Top Status Bar
+   4. Active Dispatch HUD Card (High Priority Field Card)
    ========================================================================== */
-
-.driver-active-hud-card {
+.driver-active-card {
   background: #ffffff;
-  border: 2px solid var(--color-brand-600, #174d3d);
-  border-radius: var(--radius-xl, 16px);
-  padding: 20px;
-  margin-bottom: var(--space-5, 20px);
-  box-shadow: 0 8px 28px rgba(23, 77, 61, 0.12);
+  border: 2px solid #15803d;
+  border-radius: 20px;
+  padding: 18px;
+  margin-bottom: 20px;
+  box-shadow: 0 8px 30px rgba(21, 128, 61, 0.15);
+  box-sizing: border-box;
 }
 
-.driver-active-top-bar {
+[data-theme="dark"] .driver-active-card {
+  background: #131c2e;
+  border-color: #22c55e;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+}
+
+.driver-active-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
   padding-bottom: 12px;
-  border-bottom: 1.5px solid var(--color-border-subtle, #e5ebe2);
+  border-bottom: 1px solid #e2e8f0;
   margin-bottom: 14px;
 }
 
-.driver-route-container {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px;
-  background: var(--color-surface-subtle, #f8faf8);
-  border: 1px solid var(--color-border-subtle, #e5ebe2);
-  border-radius: var(--radius-md, 8px);
-  margin: 14px 0;
+[data-theme="dark"] .driver-active-header {
+  border-bottom-color: #1e293b;
 }
 
-.driver-route-point {
+/* Step Progression Track */
+.driver-step-tracker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.driver-step-item {
+  text-align: center;
+  padding: 8px 4px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-step-item {
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+.driver-step-item.active {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+[data-theme="dark"] .driver-step-item.active {
+  background: rgba(34, 197, 94, 0.2);
+  color: #4ade80;
+  border-color: #22c55e;
+}
+
+/* Route Details Box */
+.driver-route-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-route-box {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
+.driver-route-stop {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 0.9rem;
 }
 
-.driver-quick-actions-bar {
+.driver-stop-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.driver-stop-dot.pickup {
+  background: #15803d;
+  box-shadow: 0 0 0 3px #dcfce7;
+}
+
+.driver-stop-dot.dropoff {
+  background: #ea580c;
+  box-shadow: 0 0 0 3px #ffedd5;
+}
+
+.driver-stop-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.driver-stop-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #64748b;
+  letter-spacing: 0.02em;
+  margin-bottom: 2px;
+  display: block;
+}
+
+.driver-stop-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+  word-break: break-word;
+}
+
+[data-theme="dark"] .driver-stop-text {
+  color: #f8fafc;
+}
+
+/* Action Buttons Bar for Active Trip */
+.driver-action-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: 1fr;
   gap: 10px;
-  margin: 14px 0;
 }
 
-.driver-quick-icon-btn {
+.driver-btn-primary {
+  width: 100%;
+  min-height: 52px;
+  background: #15803d;
+  color: #ffffff;
+  border: none;
+  border-radius: 14px;
+  font-size: 1.05rem;
+  font-weight: 800;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 48px;
-  border-radius: var(--radius-md, 8px);
-  font-size: 0.9rem;
-  font-weight: 700;
-  text-decoration: none;
-  border: 1px solid var(--color-border, #cbd5e1);
-  background: #ffffff;
-  color: var(--color-neutral-800, #1e293b);
-}
-
-.driver-quick-icon-btn.call {
-  color: var(--color-brand-700, #174d3d);
-  border-color: var(--color-brand-300, #93cfb3);
-  background: var(--color-brand-50, #edf7f2);
-}
-
-.driver-quick-icon-btn.maps {
-  color: #1e40af;
-  border-color: #bfdbfe;
-  background: #eff6ff;
-}
-
-/* ==========================================================================
-   6. Numeric Keypad PIN Grid (Touch-First)
-   ========================================================================== */
-
-.keypad-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  max-width: 320px;
-  margin: 0 auto;
-}
-
-.keypad-digit-btn {
-  height: 60px;
-  border-radius: var(--radius-lg, 12px);
-  border: 1px solid var(--color-border, #cbd5e1);
-  background: var(--color-surface, #ffffff);
-  color: var(--color-neutral-900, #0f172a);
-  font-size: 1.5rem;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background 0.1s, transform 0.1s;
+  box-shadow: 0 4px 14px rgba(21, 128, 61, 0.28);
+  box-sizing: border-box;
 }
 
-.keypad-digit-btn:active {
-  background: var(--color-neutral-100, #f1f5f9);
-  transform: scale(0.95);
+.driver-btn-primary:active {
+  transform: scale(0.98);
 }
 
-.keypad-digit-btn.action {
-  background: var(--color-neutral-100, #f8fafc);
-  font-size: 1rem;
+.driver-btn-accent {
+  width: 100%;
+  min-height: 52px;
+  background: #d97706;
+  color: #ffffff;
+  border: none;
+  border-radius: 14px;
+  font-size: 1.05rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(217, 119, 6, 0.3);
+  box-sizing: border-box;
+}
+
+.driver-btn-secondary {
+  width: 100%;
+  min-height: 44px;
+  background: transparent;
+  color: #64748b;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-btn-secondary {
+  border-color: #334155;
+  color: #94a3b8;
+}
+
+/* Shortcuts: Call & Maps */
+.driver-shortcuts-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.driver-shortcut-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  box-sizing: border-box;
+}
+
+.driver-shortcut-btn.call {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+[data-theme="dark"] .driver-shortcut-btn.call {
+  background: rgba(16, 185, 129, 0.15);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+.driver-shortcut-btn.maps {
+  background: #eff6ff;
+  color: #1e40af;
+  border: 1px solid #bfdbfe;
+}
+
+[data-theme="dark"] .driver-shortcut-btn.maps {
+  background: rgba(59, 130, 246, 0.15);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.3);
 }
 
 /* ==========================================================================
-   7. Driver Bottom Navigation (< 768px)
+   5. Radar Dispatches (Available Jobs Nearby)
    ========================================================================== */
+.driver-radar-section {
+  margin-top: 8px;
+}
 
-.driver-bottom-nav {
+.driver-radar-header {
   display: flex;
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: calc(64px + var(--sab, 0px));
-  padding-bottom: var(--sab, 0px);
-  background: var(--color-surface, #ffffff);
-  border-top: 1px solid var(--color-border-subtle, #e5ebe2);
-  box-shadow: 0 -4px 16px rgba(18, 43, 31, 0.08);
-  z-index: var(--z-sticky, 200);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.driver-radar-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.driver-radar-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+[data-theme="dark"] .driver-radar-title {
+  color: #f8fafc;
+}
+
+/* Radar Filter Pills Bar */
+.driver-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 14px;
+  scrollbar-width: none;
+}
+
+.driver-filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.driver-filter-pill-btn {
+  white-space: nowrap;
+  padding: 8px 14px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #64748b;
+  transition: all 0.15s ease;
+}
+
+[data-theme="dark"] .driver-filter-pill-btn {
+  background: #1e293b;
+  border-color: #334155;
+  color: #94a3b8;
+}
+
+.driver-filter-pill-btn.active {
+  background: #15803d;
+  border-color: #15803d;
+  color: #ffffff;
+}
+
+/* Available Job Card */
+.driver-job-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 18px;
+  padding: 16px;
+  margin-bottom: 12px;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.04);
+  box-sizing: border-box;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+[data-theme="dark"] .driver-job-card {
+  background: #1e293b;
+  border-color: #334155;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.25);
+}
+
+.driver-job-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.driver-job-type-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+[data-theme="dark"] .driver-job-type-badge {
+  color: #f8fafc;
+}
+
+.driver-job-fare-tag {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #15803d;
+  letter-spacing: -0.01em;
+}
+
+[data-theme="dark"] .driver-job-fare-tag {
+  color: #4ade80;
+}
+
+.driver-job-route {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-job-route {
+  background: #0f172a;
+  border-color: #1e293b;
+}
+
+.driver-job-claim-btn {
+  width: 100%;
+  min-height: 48px;
+  background: #15803d;
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  font-size: 0.95rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(21, 128, 61, 0.25);
+  box-sizing: border-box;
+}
+
+.driver-job-claim-btn:active {
+  transform: scale(0.98);
+}
+
+/* Empty Radar View */
+.driver-empty-radar {
+  text-align: center;
+  padding: 36px 16px;
+  background: #ffffff;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 20px;
+  margin-bottom: 18px;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-empty-radar {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+.driver-radar-pulse-ring {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #ecfdf5;
+  color: #15803d;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 16px;
+}
+
+[data-theme="dark"] .driver-radar-pulse-ring {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+}
+
+/* ==========================================================================
+   6. Vehicle Streams Selection Cards
+   ========================================================================== */
+.driver-streams-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.driver-stream-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  border: 2px solid #e2e8f0;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-stream-card {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+.driver-stream-card.selected {
+  border-color: #15803d;
+  background: #f0fdf4;
+}
+
+[data-theme="dark"] .driver-stream-card.selected {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: #22c55e;
+}
+
+.driver-stream-icon-box {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #f1f5f9;
+  color: #475569;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.driver-stream-card.selected .driver-stream-icon-box {
+  background: #15803d;
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   7. Driver Profile & Account Tab
+   ========================================================================== */
+.driver-profile-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 20px;
+  padding: 20px;
+  margin-bottom: 16px;
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .driver-profile-card {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+.driver-profile-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.driver-profile-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: #dcfce7;
+  color: #15803d;
+  display: grid;
+  place-items: center;
+  font-size: 1.4rem;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   8. Dedicated Driver Bottom Navigation (100% Solid & High-Contrast)
+   ========================================================================== */
+.driver-bottom-nav {
+  position: fixed !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  z-index: 99999 !important;
+  background: #ffffff !important;
+  border-top: 1px solid #e2e8f0 !important;
+  display: grid !important;
+  grid-auto-flow: column !important;
+  grid-auto-columns: minmax(0, 1fr) !important;
+  align-items: center !important;
+  height: calc(60px + max(env(safe-area-inset-bottom, 0px), 8px)) !important;
+  padding: 4px 6px max(env(safe-area-inset-bottom, 0px), 8px) !important;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08) !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+}
+
+[data-theme="dark"] .driver-bottom-nav {
+  background: #0f172a !important;
+  border-top-color: #1e293b !important;
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.45) !important;
 }
 
 .driver-bottom-tab {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  background: transparent;
-  border: 0;
-  color: var(--color-neutral-500, #64748b);
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  min-height: 48px;
-  padding: 6px 0;
-  touch-action: manipulation;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 52px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  padding: 2px 0 !important;
+  gap: 2px !important;
+  background: transparent !important;
+  border: none !important;
+  border-radius: 12px !important;
+  color: #64748b !important;
+  text-decoration: none !important;
+  cursor: pointer !important;
+  -webkit-tap-highlight-color: transparent !important;
+  transition: all 0.15s ease !important;
+  position: relative !important;
+}
+
+.driver-bottom-tab .mob-nav-icon-box {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 44px !important;
+  height: 28px !important;
+  border-radius: 14px !important;
+  color: inherit !important;
+  transition: background-color 0.2s ease, color 0.2s ease !important;
+}
+
+.driver-bottom-tab.active .mob-nav-icon-box {
+  background: #dcfce7 !important;
+  color: #15803d !important;
+}
+
+[data-theme="dark"] .driver-bottom-tab.active .mob-nav-icon-box {
+  background: rgba(34, 197, 94, 0.2) !important;
+  color: #4ade80 !important;
+}
+
+.driver-bottom-tab span:not(.mob-nav-icon-box) {
+  display: block !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  line-height: 1.15 !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+  color: inherit !important;
 }
 
 .driver-bottom-tab.active {
-  color: var(--color-brand-600, #174d3d);
+  color: #15803d !important;
 }
 
-.driver-bottom-tab-badge {
-  position: absolute;
-  top: 6px;
-  right: calc(50% - 16px);
-  background: #ef4444;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 800;
-  border-radius: 999px;
-  padding: 1px 6px;
+.driver-bottom-tab.active span:not(.mob-nav-icon-box) {
+  font-weight: 800 !important;
+  color: #15803d !important;
+}
+
+[data-theme="dark"] .driver-bottom-tab.active {
+  color: #4ade80 !important;
+}
+
+[data-theme="dark"] .driver-bottom-tab.active span:not(.mob-nav-icon-box) {
+  color: #4ade80 !important;
 }
