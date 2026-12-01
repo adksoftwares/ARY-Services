@@ -82,7 +82,7 @@ function DriverPortal() {
       {/* Modern Driver Native Header */}
       <header className="driver-main-header">
         <div className="driver-header-brand-group">
-          <Link to="/" className="brand" aria-label="ARY Services Driver Home" style={{ textDecoration: 'none' }}>
+          <Link to="." className="brand" aria-label="ARY Services Driver Home" style={{ textDecoration: 'none' }}>
             <span className="brand-mark">A</span>
             <span style={{ fontSize: '1.1rem', fontWeight: 800, color: 'inherit' }}>
               ARY <b style={{ color: '#15803d' }}>Driver</b>
@@ -284,7 +284,7 @@ function DriverPortal() {
 export default function DriverApp() {
   return (
     <LanguageProvider>
-      <AuthProvider>
+      <AuthProvider defaultPortal="driver">
         <BrowserRouter>
           <DriverPortal />
         </BrowserRouter>

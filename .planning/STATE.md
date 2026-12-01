@@ -4,7 +4,7 @@
 
 ### Active Git Branch
 - Branch: `upgrade/10-phase-platform-hardening`
-- Synced With: `origin/main` (commit `45fc943`) and `origin/upgrade/10-phase-platform-hardening`
+- Synced With: `origin/main` and `origin/upgrade/10-phase-platform-hardening`
 
 ### Completed Milestones
 1. **Network Error Resilience**: Resolved Capacitor `Failed to fetch` by ensuring all client endpoints use `${API_BASE}`, eliminating bare `/api` and double `/api/api` calls.
@@ -34,3 +34,7 @@
 11. **Cross-Role Ecosystem Navigation & Portal Visual Polish**:
    - Refined cross-role navigation, high-contrast portal text, and mobile touch switcher.
    - All builds, 35 Vitest tests, and smoke test checks passed cleanly.
+12. **4-App System & Logic Audit + Hardening Fixes (2026-12-01)**:
+   - Resolved `CustomerApp.jsx` build break and stale portal routes, `AuthModal.jsx` missing `useEffect`, and `defaultPortal` isolation across all 4 standalone/mobile apps.
+   - Fixed Customer SSE event names, `GET /api/providers` `approvedServices[].id`, `DriverWorkspace` application/SSE/fallback bugs, and `dedicatedAccountRoutes.js` role/PIN/cash-only guards.
+   - Verified Vitest 35/35, security regression, server isolated suite, all 5 Vite builds, smoke test, and live Chrome check across all 4 portals.

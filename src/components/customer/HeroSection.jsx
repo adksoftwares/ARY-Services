@@ -240,15 +240,15 @@ export default function HeroSection({
         </div>
       </div>
 
-      {/* 3. Escrow & Trust Highlight Cards */}
+      {/* 3. Cash & Security Highlight Cards */}
       <div className="ary-trust-carousel">
         <div className="ary-trust-card">
           <div className="ary-trust-icon-box trust-shield">
             <ShieldCheck size={20} />
           </div>
           <div className="ary-trust-info">
-            <b>100% Escrow Protection</b>
-            <p>Funds released only after you verify the job</p>
+            <b>Verified Service Partners</b>
+            <p>Pay cash directly upon satisfactory job completion</p>
           </div>
         </div>
         <div className="ary-trust-card">
@@ -256,8 +256,8 @@ export default function HeroSection({
             <Zap size={20} />
           </div>
           <div className="ary-trust-info">
-            <b>~15 Min Fast Dispatch</b>
-            <p>Nearest active certified pros at your doorstep</p>
+            <b>Fast Local Dispatch</b>
+            <p>Nearby active certified pros in your area</p>
           </div>
         </div>
         <div className="ary-trust-card">
@@ -265,8 +265,8 @@ export default function HeroSection({
             <Lock size={20} />
           </div>
           <div className="ary-trust-info">
-            <b>4-Digit PIN Security</b>
-            <p>Secure verification handoff on every order</p>
+            <b>6-Digit PIN Security</b>
+            <p>Secure verification handoff on every trip &amp; delivery</p>
           </div>
         </div>
       </div>
@@ -279,8 +279,8 @@ export default function HeroSection({
               <ShieldCheck size={20} />
             </div>
             <div>
-              <b>Sign in for live tracking & escrow</b>
-              <p>Track arrival in real time, view booking history, and manage payments.</p>
+              <b>Sign in for live tracking &amp; booking history</b>
+              <p>Track arrival in real time, view booking history, and manage orders.</p>
             </div>
           </div>
           <div className="ary-guest-card-buttons">
@@ -332,15 +332,15 @@ export default function HeroSection({
                   <div className="ary-card-ratings">
                     <span className="ary-star-pill">
                       <Star size={13} fill="currentColor" />
-                      <span>{p.rating !== null && p.rating !== undefined && Number(p.rating) > 0 ? Number(p.rating).toFixed(1) : '5.0'}</span>
+                      <span>{p.rating !== null && p.rating !== undefined && Number(p.rating) > 0 && Number(p.reviewCount) > 0 ? Number(p.rating).toFixed(1) : 'New'}</span>
                     </span>
                     <span className="ary-review-count">
-                      ({Number.isFinite(Number(p.reviewCount)) && Number(p.reviewCount) > 0 ? `${Math.floor(Number(p.reviewCount))} reviews` : '4 reviews'})
+                      ({Number.isFinite(Number(p.reviewCount)) && Number(p.reviewCount) > 0 ? `${Math.floor(Number(p.reviewCount))} reviews` : 'No reviews yet'})
                     </span>
                   </div>
                   <div className="ary-card-price">
                     <span>Starting:</span>
-                    <b>{p.baseCharge || 'LKR 2,000'}</b>
+                    <b>{p.baseCharge || 'Quote required'}</b>
                   </div>
                 </div>
 

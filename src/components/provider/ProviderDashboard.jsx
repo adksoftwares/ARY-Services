@@ -200,12 +200,10 @@ export default function ProviderDashboard({
       const res = await fetch(`${API_BASE}/ledger/wallet`, {
         headers: { Authorization: `Bearer ${currentUser.token}` }
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Could not load wallet information.');
-        setWalletBalance(Number.isFinite(Number(data.walletBalance)) ? Number(data.walletBalance) : 0);
-        setLedgerEntries(Array.isArray(data.entries) ? data.entries : []);
-      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not load wallet information.');
+      setWalletBalance(Number.isFinite(Number(data.walletBalance)) ? Number(data.walletBalance) : 0);
+      setLedgerEntries(Array.isArray(data.entries) ? data.entries : []);
     } catch (e) {
       console.warn('Could not fetch wallet ledger:', e);
     }

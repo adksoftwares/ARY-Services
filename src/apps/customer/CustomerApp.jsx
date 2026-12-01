@@ -53,9 +53,6 @@ const GroceryMarketplace = lazy(() => import('../../components/customer/GroceryM
 const MobilityServices = lazy(() => import('../../components/customer/MobilityServices'));
 const MyBookingsList = lazy(() => import('../../components/customer/MyBookingsList'));
 const DesignSystemShowcase = lazy(() => import('../../components/design-system-showcase/DesignSystemShowcase'));
-const AdminWorkspace = lazy(() => import('../../components/admin/AdminWorkspace'));
-const ProviderPortalView = lazy(() => import('../../components/provider/ProviderPortalView'));
-const DriverPortalView = lazy(() => import('../../components/driver/DriverPortalView'));
 
 const SectionFallback = () => (
   <div style={{ padding: 'var(--space-6) var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
@@ -77,165 +74,70 @@ function CustomerHeader({ address, launchCity, onOpenLocationModal, onOpenProfil
   const navigate = useNavigate();
   const location = useLocation();
 
-  const isCustomer = location.pathname === '/' || location.pathname === '/bookings';
-  const isProvider = location.pathname === '/provider';
-  const isDriver = location.pathname === '/driver';
-  const isAdmin = location.pathname === '/admin';
-
   return (
     <header className="topbar customer-main-header">
       <div className="customer-header-brand-group" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-        <Link to={isProvider ? '/provider' : isDriver ? '/driver' : isAdmin ? '/admin' : '/'} className="brand" aria-label="ARY Home">
-          {isProvider ? (
-            <>
-              <span className="brand-mark" style={{ background: 'linear-gradient(135deg, #059669 0%, #047857 100%)' }}>P</span>
-              <span>ARY <b>Partner</b></span>
-            </>
-          ) : isDriver ? (
-            <>
-              <span className="brand-mark" style={{ background: 'linear-gradient(135deg, #d97706 0%, #b45309 100%)' }}>D</span>
-              <span>ARY <b>Driver</b></span>
-            </>
-          ) : isAdmin ? (
-            <>
-              <span className="brand-mark" style={{ background: 'linear-gradient(135deg, #dc2626 0%, #991b1b 100%)' }}>A</span>
-              <span>ARY <b>Admin</b></span>
-            </>
-          ) : (
-            <>
-              <span className="brand-mark">A</span>
-              <span>ARY <b>Services</b></span>
-            </>
-          )}
+        <Link to="/" className="brand" aria-label="ARY Services Home">
+          <span className="brand-mark">A</span>
+          <span>ARY <b>Services</b></span>
         </Link>
 
-        {isCustomer && launchCity && !address && (
+        {launchCity && !address && (
           <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>{launchCity}</span>
         )}
 
-        {/* Dynamic Location Switcher Button (for Customer view) */}
-        {isCustomer && (
-          <button
-            type="button"
-            onClick={onOpenLocationModal}
-            className="header-location-pill mobile-hide-location"
-            title="Click to view or change your delivery and service location"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '7px',
-              background: 'var(--surface-muted, rgba(21, 128, 61, 0.08))',
-              border: '1px solid var(--border-subtle, rgba(21, 128, 61, 0.25))',
-              borderRadius: '9999px',
-              padding: '5px 12px',
-              fontSize: '12px',
-              cursor: 'pointer',
-              color: 'var(--text-primary, inherit)',
-              maxWidth: '220px',
-              transition: 'all 0.2s ease'
-            }}
-          >
-            <span style={{
-              width: '6px',
-              height: '6px',
-              borderRadius: '50%',
-              background: '#10b981',
-              boxShadow: '0 0 0 2px rgba(16, 185, 129, 0.2)',
-              flexShrink: 0
-            }} />
-            <MapPin size={13} style={{ color: 'var(--brand-primary, #15803d)', flexShrink: 0 }} />
-            <span style={{
-              fontWeight: 600,
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              fontSize: '12px'
-            }}>
-              {address || 'Select Location'}
-            </span>
-            <ChevronDown size={12} style={{ opacity: 0.6, flexShrink: 0 }} />
-          </button>
-        )}
-
-        {isProvider && (
-          <span style={{
+        {/* Dynamic Location Switcher Button */}
+        <button
+          type="button"
+          onClick={onOpenLocationModal}
+          className="header-location-pill mobile-hide-location"
+          title="Click to view or change your delivery and service location"
+          style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '6px',
-            background: 'rgba(5, 150, 105, 0.12)',
-            color: '#059669',
-            border: '1px solid rgba(5, 150, 105, 0.25)',
+            gap: '7px',
+            background: 'var(--surface-muted, rgba(21, 128, 61, 0.08))',
+            border: '1px solid var(--border-subtle, rgba(21, 128, 61, 0.25))',
             borderRadius: '9999px',
-            padding: '4px 10px',
-            fontSize: '11.5px',
-            fontWeight: 700
-          }}>
-            <BriefcaseBusiness size={13} /> Partner Hub
-          </span>
-        )}
-
-        {isDriver && (
+            padding: '5px 12px',
+            fontSize: '12px',
+            cursor: 'pointer',
+            color: 'var(--text-primary, inherit)',
+            maxWidth: '220px',
+            transition: 'all 0.2s ease'
+          }}
+        >
           <span style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: 'rgba(217, 119, 6, 0.12)',
-            color: '#d97706',
-            border: '1px solid rgba(217, 119, 6, 0.25)',
-            borderRadius: '9999px',
-            padding: '4px 10px',
-            fontSize: '11.5px',
-            fontWeight: 700
-          }}>
-            <Bike size={13} /> Mobility Hub
-          </span>
-        )}
-
-        {isAdmin && (
+            width: '6px',
+            height: '6px',
+            borderRadius: '50%',
+            background: '#10b981',
+            boxShadow: '0 0 0 2px rgba(16, 185, 129, 0.2)',
+            flexShrink: 0
+          }} />
+          <MapPin size={13} style={{ color: 'var(--brand-primary, #15803d)', flexShrink: 0 }} />
           <span style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            background: 'rgba(239, 68, 68, 0.12)',
-            color: '#ef4444',
-            border: '1px solid rgba(239, 68, 68, 0.25)',
-            borderRadius: '9999px',
-            padding: '4px 10px',
-            fontSize: '11.5px',
-            fontWeight: 700
+            fontWeight: 600,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontSize: '12px'
           }}>
-            <ShieldCheck size={13} /> Super Admin
+            {address || 'Select Location'}
           </span>
-        )}
+          <ChevronDown size={12} style={{ opacity: 0.6, flexShrink: 0 }} />
+        </button>
       </div>
 
       <nav className="header-nav-links customer-header-links">
-        <Link to="/" className={`nav-link-btn ${isCustomer ? 'active' : ''}`}>
+        <Link to="/" className={`nav-link-btn ${location.pathname === '/' ? 'active' : ''}`}>
           <Search size={15} /> Explore
         </Link>
-        <Link to="/provider" className={`nav-link-btn ${isProvider ? 'active' : ''}`}>
-          <BriefcaseBusiness size={15} /> Partner
-        </Link>
-        <Link to="/driver" className={`nav-link-btn ${isDriver ? 'active' : ''}`}>
-          <Bike size={15} /> Driver
-        </Link>
         {currentUser && (
-          <Link to="/bookings" className="nav-link-btn">
+          <Link to="/bookings" className={`nav-link-btn ${location.pathname === '/bookings' ? 'active' : ''}`}>
             <ClipboardList size={15} /> My Bookings
           </Link>
         )}
-        <Link
-          to="/admin"
-          className="nav-link-btn"
-          style={{
-            background: isAdmin ? '#ef4444' : 'rgba(239, 68, 68, 0.12)',
-            color: isAdmin ? '#ffffff' : '#ef4444',
-            border: '1px solid rgba(239, 68, 68, 0.3)',
-            fontWeight: 600
-          }}
-        >
-          <ShieldCheck size={15} /> Admin
-        </Link>
       </nav>
 
       <div className="customer-header-controls" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -294,128 +196,9 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
 
   const isHome = location.pathname === '/';
   const isBookings = location.pathname === '/bookings';
-  const isProvider = location.pathname === '/provider';
-  const isDriver = location.pathname === '/driver';
-  const isAdmin = location.pathname === '/admin';
-
-  if (isProvider) {
-    return (
-      <nav className="mobile-bottom-nav provider-mobile-bottom-nav" aria-label="Provider Bottom Navigation">
-        <Link to="/provider" className="mob-nav-item active">
-          <span className="mob-nav-icon-box"><BriefcaseBusiness size={20} /></span>
-          <span>Partner</span>
-        </Link>
-        <Link to="/" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><Home size={20} /></span>
-          <span>Customer</span>
-        </Link>
-        <Link to="/driver" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><Bike size={20} /></span>
-          <span>Driver</span>
-        </Link>
-        <button
-          type="button"
-          className="mob-nav-item"
-          onClick={() => {
-            if (!currentUser) openAuthModal('login');
-            else if (onOpenAlerts) onOpenAlerts();
-          }}
-        >
-          <span className="mob-nav-icon-box"><Bell size={20} /></span>
-          <span>Alerts</span>
-        </button>
-        {currentUser ? (
-          <button type="button" className="mob-nav-item" onClick={onOpenProfile}>
-            <span className="mob-nav-icon-box"><UserRound size={20} /></span>
-            <span>Profile</span>
-          </button>
-        ) : (
-          <button type="button" className="mob-nav-item" onClick={() => openAuthModal('login')}>
-            <span className="mob-nav-icon-box"><LogIn size={20} /></span>
-            <span>Sign In</span>
-          </button>
-        )}
-      </nav>
-    );
-  }
-
-  if (isDriver) {
-    return (
-      <nav className="mobile-bottom-nav driver-mobile-bottom-nav" aria-label="Driver Bottom Navigation">
-        <Link to="/driver" className="mob-nav-item active">
-          <span className="mob-nav-icon-box"><Navigation size={20} /></span>
-          <span>Driver</span>
-        </Link>
-        <Link to="/" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><Home size={20} /></span>
-          <span>Customer</span>
-        </Link>
-        <Link to="/provider" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><BriefcaseBusiness size={20} /></span>
-          <span>Partner</span>
-        </Link>
-        <button
-          type="button"
-          className="mob-nav-item"
-          onClick={() => {
-            if (!currentUser) openAuthModal('login');
-            else if (onOpenAlerts) onOpenAlerts();
-          }}
-        >
-          <span className="mob-nav-icon-box"><Bell size={20} /></span>
-          <span>Alerts</span>
-        </button>
-        {currentUser ? (
-          <button type="button" className="mob-nav-item" onClick={onOpenProfile}>
-            <span className="mob-nav-icon-box"><UserRound size={20} /></span>
-            <span>Profile</span>
-          </button>
-        ) : (
-          <button type="button" className="mob-nav-item" onClick={() => openAuthModal('login')}>
-            <span className="mob-nav-icon-box"><LogIn size={20} /></span>
-            <span>Sign In</span>
-          </button>
-        )}
-      </nav>
-    );
-  }
-
-  if (isAdmin) {
-    return (
-      <nav className="mobile-bottom-nav admin-mobile-bottom-nav" aria-label="Admin Bottom Navigation">
-        <Link to="/admin" className="mob-nav-item active">
-          <span className="mob-nav-icon-box"><ShieldCheck size={20} /></span>
-          <span>Admin</span>
-        </Link>
-        <Link to="/" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><Home size={20} /></span>
-          <span>Customer</span>
-        </Link>
-        <Link to="/provider" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><BriefcaseBusiness size={20} /></span>
-          <span>Partner</span>
-        </Link>
-        <Link to="/driver" className="mob-nav-item">
-          <span className="mob-nav-icon-box"><Bike size={20} /></span>
-          <span>Driver</span>
-        </Link>
-        {currentUser ? (
-          <button type="button" className="mob-nav-item" onClick={onOpenProfile}>
-            <span className="mob-nav-icon-box"><UserRound size={20} /></span>
-            <span>Account</span>
-          </button>
-        ) : (
-          <button type="button" className="mob-nav-item" onClick={() => openAuthModal('admin')}>
-            <span className="mob-nav-icon-box"><LogIn size={20} /></span>
-            <span>Sign In</span>
-          </button>
-        )}
-      </nav>
-    );
-  }
 
   return (
-    <nav className="mobile-bottom-nav customer-mobile-bottom-nav" aria-label="Mobile Bottom Navigation">
+    <nav className="mobile-bottom-nav customer-mobile-bottom-nav" aria-label="Customer Mobile Bottom Navigation">
       {/* 1. Home */}
       <Link to="/" className={`mob-nav-item ${isHome ? 'active' : ''}`}>
         <span className="mob-nav-icon-box"><Home size={20} /></span>
@@ -487,120 +270,6 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
         </button>
       )}
     </nav>
-  );
-}
-
-const initialAdminServices = [
-  { id: 1, name: 'Food Shops', slug: 'food-shops', description: 'Explore local shops and place an order', color: 'peach' },
-  { id: 2, name: 'Electrical Repair', slug: 'electrical-repair', description: 'Electricians for home and business', color: 'yellow' },
-  { id: 3, name: 'Plumbing', slug: 'plumbing', description: 'Repairs, fittings and maintenance', color: 'blue' },
-  { id: 4, name: 'Grocery Products', slug: 'grocery-products', description: 'Shop everyday grocery items by weight, volume and pack size', color: 'peach' },
-  { id: 5, name: 'Other Services', slug: 'other-services', description: 'Discover more services near you', color: 'lilac' }
-];
-
-function AdminPortalView({ onNotice }) {
-  const { currentUser, openAuthModal } = useAuth();
-  const [adminUsers, setAdminUsers] = useState([]);
-  const [services, setServices] = useState(initialAdminServices);
-  const [isLoadingUsers, setIsLoadingUsers] = useState(false);
-  const isAdmin = currentUser?.accountType === 'admin';
-  const adminUsersRequestRef = useRef(0);
-
-  const fetchAdminUsers = useCallback(async () => {
-    const requestId = ++adminUsersRequestRef.current;
-    if (!currentUser?.token || currentUser.accountType !== 'admin') {
-      setAdminUsers([]);
-      setIsLoadingUsers(false);
-      return;
-    }
-    setIsLoadingUsers(true);
-    try {
-      const response = await fetch(`${API_BASE}/admin/users`, {
-        headers: { Authorization: `Bearer ${currentUser.token}` }
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not load registered accounts.');
-      if (requestId !== adminUsersRequestRef.current) return;
-      if (!Array.isArray(data.users)) throw new Error('The server returned an unexpected user list. Please refresh.');
-      setAdminUsers(data.users.filter(user => user && typeof user === 'object' && user.id !== null && user.id !== undefined));
-    } catch (error) {
-      if (requestId === adminUsersRequestRef.current) onNotice?.(getFriendlyErrorMessage(error, 'Could not load registered accounts.'));
-    } finally {
-      if (requestId === adminUsersRequestRef.current) setIsLoadingUsers(false);
-    }
-  }, [currentUser?.token, currentUser?.accountType, onNotice]);
-
-  useEffect(() => {
-    fetchAdminUsers();
-    return () => { adminUsersRequestRef.current += 1; };
-  }, [fetchAdminUsers]);
-
-  useEffect(() => {
-    if (!isAdmin) return undefined;
-    const refresh = () => fetchAdminUsers();
-    return subscribeToAppEvents(currentUser?.token, {
-      'driver:application_created': refresh,
-      'driver:application_reviewed': refresh,
-      'user:registered': refresh,
-      'user:status_changed': refresh
-    });
-  }, [isAdmin, fetchAdminUsers, currentUser?.token]);
-
-  if (!isAdmin) {
-    return (
-      <div style={{ maxWidth: 560, margin: '60px auto', padding: '32px 20px', textAlign: 'center' }}>
-        <div style={{
-          width: 56,
-          height: 56,
-          borderRadius: '16px',
-          background: 'rgba(239, 68, 68, 0.1)',
-          color: '#ef4444',
-          display: 'grid',
-          placeItems: 'center',
-          margin: '0 auto 16px',
-          border: '1px solid rgba(239, 68, 68, 0.2)'
-        }}>
-          <ShieldAlert size={28} />
-        </div>
-        <h2 style={{ fontSize: '20px', fontWeight: 700, marginBottom: '8px', color: 'var(--text-primary)' }}>
-          Super Admin Access Required
-        </h2>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '14px', marginBottom: '24px', lineHeight: 1.6 }}>
-          Sign in with authorized administrator credentials to manage users, verify KYC documents, and monitor platform dispatches.
-        </p>
-        <Button
-          variant="danger"
-          size="lg"
-          onClick={() => openAuthModal('admin')}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '12px 24px',
-            fontSize: '15px',
-            fontWeight: 700
-          }}
-        >
-          <ShieldCheck size={18} /> Sign In to Super Admin Console
-        </Button>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ minHeight: '80vh', paddingBottom: '80px' }}>
-      <Suspense fallback={<SectionFallback />}>
-        <AdminWorkspace
-          adminUsers={adminUsers}
-          setAdminUsers={setAdminUsers}
-          services={services}
-          setServices={setServices}
-          isLoadingUsers={isLoadingUsers}
-          fetchAdminUsers={fetchAdminUsers}
-          onNotice={onNotice}
-        />
-      </Suspense>
-    </div>
   );
 }
 
@@ -827,18 +496,17 @@ function CustomerWorkspace() {
 
   useEffect(() => {
     if (!currentUser?.token) return undefined;
-    const unsub = subscribeToAppEvents(currentUser.token, {
-      'booking:created': () => fetchBookings(),
-      'booking:status_changed': () => fetchBookings(),
-      'booking:cancelled': () => fetchBookings(),
-      'quote:created': () => fetchBookings(),
-      'quote:accepted': () => fetchBookings(),
-      'quote:declined': () => fetchBookings(),
-      'reschedule:suggested': () => fetchBookings(),
-      'reschedule:accepted': () => fetchBookings(),
-      'dispute:raised': () => fetchBookings()
+    const refresh = () => fetchBookings();
+    return subscribeToAppEvents(currentUser.token, {
+      'booking:created': refresh,
+      'booking:status_updated': refresh,
+      'booking:cash_collected': refresh,
+      'booking:quote_sent': refresh,
+      'booking:quote_decided': refresh,
+      'booking:reschedule_requested': refresh,
+      'booking:reschedule_decided': refresh,
+      'review:submitted': refresh
     });
-    return unsub;
   }, [currentUser?.token, fetchBookings]);
 
   const handleCategorySelect = (category, searchTerm = query) => {
@@ -913,42 +581,6 @@ function CustomerWorkspace() {
         onOpenLocationModal={() => setLocationModalOpen(true)}
         onOpenProfile={() => setProfileModalOpen(true)}
       />
-
-      {/* Multi-Account Ecosystem Switcher (Desktop Web Only) */}
-      {!window?.Capacitor?.isNativePlatform?.() && (
-        <nav className="ary-ecosystem-bar desktop-only" aria-label="Account Portals">
-          <div className="ary-ecosystem-switcher">
-            <Link
-              to="/"
-              className={`ary-eco-tab ${location.pathname === '/' || location.pathname === '/bookings' ? 'active' : ''}`}
-            >
-              <ShoppingBag size={14} className="ary-eco-icon" />
-              <span className="ary-eco-label">Customer</span>
-            </Link>
-            <Link
-              to="/provider"
-              className={`ary-eco-tab ary-eco-provider ${location.pathname === '/provider' ? 'active' : ''}`}
-            >
-              <BriefcaseBusiness size={14} className="ary-eco-icon" />
-              <span className="ary-eco-label">Partner</span>
-            </Link>
-            <Link
-              to="/driver"
-              className={`ary-eco-tab ary-eco-driver ${location.pathname === '/driver' ? 'active' : ''}`}
-            >
-              <Bike size={14} className="ary-eco-icon" />
-              <span className="ary-eco-label">Driver</span>
-            </Link>
-            <Link
-              to="/admin"
-              className={`ary-eco-tab ary-eco-admin ${location.pathname === '/admin' ? 'active' : ''}`}
-            >
-              <ShieldCheck size={14} className="ary-eco-icon" />
-              <span className="ary-eco-label">Admin</span>
-            </Link>
-          </div>
-        </nav>
-      )}
 
       <main tabIndex={-1}>
         <Routes>
@@ -1032,19 +664,6 @@ function CustomerWorkspace() {
             </Suspense>
           } />
 
-          <Route path="/provider" element={
-            <Suspense fallback={<SectionFallback />}>
-              <ProviderPortalView onNotice={setNotice} />
-            </Suspense>
-          } />
-
-          <Route path="/driver" element={
-            <Suspense fallback={<SectionFallback />}>
-              <DriverPortalView onNotice={setNotice} />
-            </Suspense>
-          } />
-
-          <Route path="/admin" element={<AdminPortalView onNotice={setNotice} />} />
           <Route path="/design-system" element={
             <Suspense fallback={<SectionFallback />}>
               <DesignSystemShowcase />
@@ -1142,7 +761,7 @@ function CustomerWorkspace() {
 
 export default function CustomerApp() {
   return (
-    <AuthProvider>
+    <AuthProvider defaultPortal="customer">
       <LanguageProvider>
         <ToastProvider>
           <BrowserRouter>

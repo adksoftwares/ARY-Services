@@ -6,7 +6,6 @@ import { API_BASE } from '../../config';
 import AdminWorkspace from '../../components/admin/AdminWorkspace';
 import AuthModal from '../../components/common/AuthModal';
 import OfflineBanner from '../../components/common/OfflineBanner';
-import { subscribeToAppEvents } from '../../utils/events';
 import { ThemeToggle, Button, LanguageSwitcher } from '../../design-system';
 import { LanguageProvider } from '../../utils/i18n';
 import { App } from '@capacitor/app';
@@ -88,17 +87,6 @@ function AdminPortal() {
     return () => { usersRequestRef.current += 1; };
   }, [fetchAdminUsers]);
 
-  useEffect(() => {
-    if (!isAdmin) return undefined;
-    const refresh = () => fetchAdminUsers();
-    return subscribeToAppEvents(currentUser?.token, {
-      'driver:application_created': refresh,
-      'driver:application_reviewed': refresh,
-      'user:registered': refresh,
-      'user:status_changed': refresh
-    });
-  }, [isAdmin, fetchAdminUsers, currentUser?.token]);
-
   return (
     <div className="admin-app-shell ary-app-root ary-admin-root">
       <OfflineBanner />
@@ -116,7 +104,7 @@ function AdminPortal() {
         <>
           <header className="topbar admin-main-header">
             <div className="admin-header-brand-group">
-              <Link to="/admin" className="brand" aria-label="ARY Services Admin home">
+              <Link to="." className="brand" aria-label="ARY Services Admin home">
                 <span className="brand-mark" style={{ background: '#e11d48' }}>A</span>
                 <span>ARY <b>Admin</b></span>
               </Link>
@@ -207,7 +195,7 @@ function AdminPortal() {
 export default function AdminApp() {
   return (
     <LanguageProvider>
-      <AuthProvider>
+      <AuthProvider defaultPortal="admin">
         <BrowserRouter>
           <AdminPortal />
         </BrowserRouter>

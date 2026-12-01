@@ -20,13 +20,13 @@ function getStoredUser(key) {
 }
 
 function resolvePortalFromPath(pathname = '') {
-  if (pathname.startsWith('/admin')) return 'admin';
-  if (pathname.startsWith('/driver')) return 'driver';
-  if (pathname.startsWith('/provider')) return 'provider';
+  if (pathname.includes('/admin') || pathname.endsWith('admin.html')) return 'admin';
+  if (pathname.includes('/driver') || pathname.endsWith('driver.html')) return 'driver';
+  if (pathname.includes('/provider') || pathname.endsWith('provider.html')) return 'provider';
   return 'customer';
 }
 
-export function AuthProvider({ children }) {
+export function AuthProvider({ children, defaultPortal = null }) {
   // 1. Detect current browser pathname & active portal
   const [currentPath, setCurrentPath] = useState(() => (typeof window !== 'undefined' ? window.location.pathname : '/'));
   
@@ -44,40 +44,28 @@ export function AuthProvider({ children }) {
     };
   }, [currentPath]);
 
-  const activePortal = useMemo(() => resolvePortalFromPath(currentPath), [currentPath]);
+  const activePortal = useMemo(() => defaultPortal || resolvePortalFromPath(currentPath), [defaultPortal, currentPath]);
 
-  // 2. Dedicated Sessions for Customer, Partner Pro, Driver & Super Admin
+  // 2. Dedicated Sessions for Customer, Partner Pro, Driver & Super Admin (100% Isolated)
   const [sessions, setSessions] = useState(() => {
-    const legacy = getStoredUser('ary_user');
     return {
-      customer: getStoredUser('ary_user_customer') || (legacy?.accountType === 'customer' ? legacy : null),
-      provider: getStoredUser('ary_user_provider') || (legacy?.accountType === 'provider' ? legacy : null),
-      driver: getStoredUser('ary_user_driver') || (legacy?.accountType === 'driver' ? legacy : null),
-      admin: getStoredUser('ary_user_admin') || (legacy?.accountType === 'admin' ? legacy : null)
+      customer: getStoredUser('ary_user_customer'),
+      provider: getStoredUser('ary_user_provider'),
+      driver: getStoredUser('ary_user_driver'),
+      admin: getStoredUser('ary_user_admin')
     };
   });
 
-  // 3. Resolve active currentUser for the currently browsed portal
+  // 3. Resolve active currentUser: STRICT ISOLATION
+  // Each app ONLY sees and authenticates accounts belonging to its own accountType!
   const currentUser = useMemo(() => {
-    const directMatch = sessions[activePortal];
-    if (directMatch) return directMatch;
+    const directUser = sessions[activePortal];
+    if (!directUser) return null;
 
-    // Multi-role fallback checking
-    if (activePortal === 'customer') {
-      return sessions.customer || sessions.provider || sessions.driver || sessions.admin || null;
-    }
-    if (activePortal === 'driver') {
-      const match = Object.values(sessions).find(u => u && (u.accountType === 'driver' || (Array.isArray(u.roles) && u.roles.includes('driver'))));
-      if (match) return match;
-    }
-    if (activePortal === 'provider') {
-      const match = Object.values(sessions).find(u => u && (u.accountType === 'provider' || (Array.isArray(u.roles) && u.roles.includes('provider'))));
-      if (match) return match;
-    }
-    if (activePortal === 'admin') {
-      const match = Object.values(sessions).find(u => u && u.accountType === 'admin');
-      if (match) return match;
-    }
+    if (activePortal === 'customer' && directUser.accountType === 'customer') return directUser;
+    if (activePortal === 'driver' && directUser.accountType === 'driver') return directUser;
+    if (activePortal === 'provider' && directUser.accountType === 'provider') return directUser;
+    if (activePortal === 'admin' && directUser.accountType === 'admin') return directUser;
 
     return null;
   }, [sessions, activePortal]);
@@ -95,8 +83,8 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     if (currentUser) {
       if (currentUser.accountType === 'provider') setRole('Provider');
-      else if (currentUser.accountType === 'driver') return setRole('Driver');
-      else if (currentUser.accountType === 'admin') return setRole('Admin');
+      else if (currentUser.accountType === 'driver') setRole('Driver');
+      else if (currentUser.accountType === 'admin') setRole('Admin');
       else setRole('Customer');
     } else {
       setRole(activePortal === 'admin' ? 'Admin' : activePortal === 'driver' ? 'Driver' : activePortal === 'provider' ? 'Provider' : 'Customer');
@@ -108,16 +96,17 @@ export function AuthProvider({ children }) {
   const [authError, setAuthError] = useState('');
   const [authPortalTarget, setAuthPortalTarget] = useState(null);
 
-  // Sync with cross-tab storage events
+  // Sync with cross-tab storage events (isolated per portal)
   useEffect(() => {
     function syncSharedSession(event) {
-      if (!event.key || !event.key.startsWith('ary_user')) return;
-      setSessions({
-        customer: getStoredUser('ary_user_customer') || (getStoredUser('ary_user')?.accountType === 'customer' ? getStoredUser('ary_user') : null),
-        provider: getStoredUser('ary_user_provider') || (getStoredUser('ary_user')?.accountType === 'provider' ? getStoredUser('ary_user') : null),
-        driver: getStoredUser('ary_user_driver') || (getStoredUser('ary_user')?.accountType === 'driver' ? getStoredUser('ary_user') : null),
-        admin: getStoredUser('ary_user_admin') || (getStoredUser('ary_user')?.accountType === 'admin' ? getStoredUser('ary_user') : null)
-      });
+      if (!event.key || !event.key.startsWith('ary_user_')) return;
+      const portal = event.key.replace('ary_user_', '');
+      if (['customer', 'provider', 'driver', 'admin'].includes(portal)) {
+        setSessions(prev => ({
+          ...prev,
+          [portal]: getStoredUser(event.key)
+        }));
+      }
     }
     window.addEventListener('storage', syncSharedSession);
     return () => window.removeEventListener('storage', syncSharedSession);
@@ -132,7 +121,6 @@ export function AuthProvider({ children }) {
     );
     try {
       localStorage.setItem(`ary_user_${portal}`, JSON.stringify(user));
-      localStorage.setItem('ary_user', JSON.stringify(user));
     } catch (e) {
       console.warn('LocalStorage error:', e);
     }
@@ -143,9 +131,6 @@ export function AuthProvider({ children }) {
     const target = portal || activePortal;
     try {
       localStorage.removeItem(`ary_user_${target}`);
-      if (sessions[target]?.id === getStoredUser('ary_user')?.id) {
-        localStorage.removeItem('ary_user');
-      }
     } catch {}
     setSessions(prev => ({ ...prev, [target]: null }));
     setRole('Customer');
@@ -190,7 +175,23 @@ export function AuthProvider({ children }) {
     return data;
   }
 
+  function assertPortalAccountMatch(portal, userType) {
+    if (portal === 'customer' && userType !== 'customer') {
+      throw new Error(`This app is exclusively for Customers. Your account is registered as a ${userType.toUpperCase()}. Please use the dedicated ARY ${userType.charAt(0).toUpperCase() + userType.slice(1)} App.`);
+    }
+    if (portal === 'driver' && userType !== 'driver') {
+      throw new Error(`This app is exclusively for Drivers. Your account is registered as a ${userType.toUpperCase()}. Please use the dedicated ARY ${userType.charAt(0).toUpperCase() + userType.slice(1)} App.`);
+    }
+    if (portal === 'provider' && userType !== 'provider') {
+      throw new Error(`This app is exclusively for Service Providers. Your account is registered as a ${userType.toUpperCase()}. Please use the dedicated ARY ${userType.charAt(0).toUpperCase() + userType.slice(1)} App.`);
+    }
+    if (portal === 'admin' && userType !== 'admin') {
+      throw new Error('Access Denied: Super Admin credentials required.');
+    }
+  }
+
   async function verifyOtpAndLogin(phone, otp, fullName = '', location = '', registrationToken = '', targetPortal = null) {
+    const portal = targetPortal || authPortalTarget || activePortal;
     const res = await fetch(`${API_BASE}/auth/otp/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -201,12 +202,14 @@ export function AuthProvider({ children }) {
       throw new Error(data.error || 'Verification failed.');
     }
     if (data.user) {
-      persistUser(data.user, targetPortal || authPortalTarget || 'customer');
+      assertPortalAccountMatch(portal, data.user.accountType);
+      persistUser(data.user, portal);
     }
     return data;
   }
 
   async function login(identifier, password, targetPortal = null) {
+    const portal = targetPortal || authPortalTarget || activePortal;
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
@@ -217,7 +220,7 @@ export function AuthProvider({ children }) {
 
       if (!res.ok) {
         if (data.accountStatus === 'pending' || (data.error && data.error.includes('pending'))) {
-          throw new Error('Account Pending: Your provider application is pending Super Admin approval. Please wait for verification.');
+          throw new Error('Account Pending: Your application is pending Super Admin approval. Please wait for verification.');
         }
         if (data.accountStatus === 'rejected' || (data.error && data.error.includes('block'))) {
           throw new Error('Account Blocked: This account has been rejected or placed on the block list by administration.');
@@ -225,12 +228,10 @@ export function AuthProvider({ children }) {
         throw new Error(data.error || 'Login failed.');
       }
 
-      const boundPortal = targetPortal || authPortalTarget || (
-        data.user.accountType === 'admin' ? 'admin' :
-        data.user.accountType === 'driver' ? 'driver' :
-        data.user.accountType === 'provider' ? 'provider' : 'customer'
-      );
-      persistUser(data.user, boundPortal);
+      // STRICT ISOLATION: Validate that the account role matches this dedicated app!
+      assertPortalAccountMatch(portal, data.user.accountType);
+
+      persistUser(data.user, portal);
       return data.user;
     } catch (err) {
       const friendlyMsg = getFriendlyErrorMessage(err, 'Login failed. Please check your credentials.');
@@ -239,10 +240,21 @@ export function AuthProvider({ children }) {
   }
 
   async function register(userData, targetPortal = null) {
+    const portal = targetPortal || authPortalTarget || activePortal;
+
+    if (portal === 'admin') {
+      throw new Error('Public registration is not permitted for Super Admin accounts.');
+    }
+
+    const payload = {
+      ...userData,
+      accountType: portal === 'driver' ? 'driver' : portal === 'provider' ? 'provider' : 'customer'
+    };
+
     const res = await fetch(`${API_BASE}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(userData)
+      body: JSON.stringify(payload)
     });
     const data = await res.json();
 
@@ -250,8 +262,8 @@ export function AuthProvider({ children }) {
       throw new Error(data.error || 'Registration failed.');
     }
 
-    if (userData.accountType !== 'provider' && data.user) {
-      persistUser(data.user, targetPortal || authPortalTarget || userData.accountType || 'customer');
+    if (portal === 'customer' && data.user) {
+      persistUser(data.user, 'customer');
     }
 
     return data;

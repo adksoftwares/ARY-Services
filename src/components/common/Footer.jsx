@@ -36,14 +36,14 @@ export default function Footer() {
           </div>
         </div>
 
-        {/* Col 2: Platform Links */}
+        {/* Col 2: Marketplace Services */}
         <div className="footer-col">
-          <h4 className="footer-col-title">Platform Apps</h4>
+          <h4 className="footer-col-title">Marketplace</h4>
           <ul className="footer-links-list">
-            <li><Link to="/">Customer Marketplace</Link></li>
-            <li><Link to="/provider">Provider Workspace</Link></li>
-            <li><Link to="/driver-work">Driver Dispatch App</Link></li>
-            <li><Link to="/admin">Super Admin Portal</Link></li>
+            <li><a href="#providers-catalog">Home &amp; Trade Services</a></li>
+            <li><a href="#grocery-section">Grocery &amp; Fresh Mart</a></li>
+            <li><Link to="/bookings">Track Bookings</Link></li>
+            <li><a href="#mobility-services">Rides &amp; Logistics</a></li>
           </ul>
         </div>
 

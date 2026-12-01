@@ -711,8 +711,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       }
     }
 
-    const selectedDriverServices = role === 'driver' && Array.isArray(driverServices) ? [...new Set(driverServices.filter(type => ['food_delivery', 'ride'].includes(type)))] : [];
-    if (role === 'driver' && selectedDriverServices.length === 0) return res.status(400).json({ error: 'Select Passenger Ride, Shop & Grocery Delivery, or both.' });
+    const selectedDriverServices = role === 'driver' && Array.isArray(driverServices) ? [...new Set(driverServices.filter(type => ['food_delivery', 'ride', 'parcel_delivery'].includes(type)))] : [];
+    if (role === 'driver' && selectedDriverServices.length === 0) return res.status(400).json({ error: 'Select Passenger Ride, Shop & Grocery Delivery, Parcel Delivery, or any combination.' });
 
     // Provider and driver accounts require Admin approval before activation
     const initialStatus = ['provider', 'driver'].includes(role) ? 'pending' : 'active';
@@ -984,7 +984,7 @@ app.get('/api/providers', async (req, res) => {
         category: p.category || 'general',
         categoryName: p.categoryName || 'General Services',
         operatingMode: p.operatingMode || null,
-        approvedServices: (Array.isArray(p.approvedServices) ? p.approvedServices : []).map(service => ({ categorySlug: service.categorySlug, categoryName: service.categoryName, serviceName: service.serviceName, description: service.description, baseCharge: service.baseCharge })),
+        approvedServices: (Array.isArray(p.approvedServices) ? p.approvedServices : []).map(service => ({ id: service.id, categorySlug: service.categorySlug, categoryName: service.categoryName, serviceName: service.serviceName, description: service.description, baseCharge: service.baseCharge })),
         baseCharge: p.baseCharge || null,
         rating: p.rating !== undefined && p.rating !== null ? Number(p.rating) : null,
         reviewCount: p.reviewCount !== undefined && p.reviewCount !== null ? Number(p.reviewCount) : 0,
@@ -2551,7 +2551,8 @@ app.use((err, _req, res, _next) => {
 });
 
 // Listen when executed standalone, via npm start, or in Vercel Services mode where PORT is defined
-if (process.env.PORT || !process.env.VERCEL || (process.argv[1] && process.argv[1].includes('server.js'))) {
+const isDirectServerRun = Boolean(process.argv[1] && process.argv[1].includes('server.js'));
+if (isDirectServerRun || (process.env.NODE_ENV !== 'test' && (process.env.PORT || !process.env.VERCEL))) {
   app.listen(port, () => {
     console.log(`ARY Services API listening on port ${port}`);
   });

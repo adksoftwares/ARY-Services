@@ -68,7 +68,7 @@ async function run() {
 
   // Pre-seed localStorage with Customer Session before initial navigation
   await page.evaluateOnNewDocument(user => {
-    localStorage.setItem('ary_user', JSON.stringify(user));
+    localStorage.setItem('ary_user_customer', JSON.stringify(user));
   }, customerAuth.user);
 
   // Network Monitoring
@@ -294,7 +294,7 @@ async function run() {
     await providerPage.setViewport(S24_VIEWPORT);
     await providerPage.setUserAgent(USER_AGENT);
     await providerPage.evaluateOnNewDocument(user => {
-      localStorage.setItem('ary_user', JSON.stringify(user));
+      localStorage.setItem('ary_user_provider', JSON.stringify(user));
     }, providerAuth.user);
     await providerPage.goto(`${BASE_URL}/provider.html`, { waitUntil: 'domcontentloaded' });
     await sleep(2000);
@@ -321,7 +321,7 @@ async function run() {
     await adminPage.setViewport(S24_VIEWPORT);
     await adminPage.setUserAgent(USER_AGENT);
     await adminPage.evaluateOnNewDocument(user => {
-      localStorage.setItem('ary_user', JSON.stringify({
+      localStorage.setItem('ary_user_admin', JSON.stringify({
         id: 'ary-bootstrap-admin',
         fullName: 'Arikarran Admin',
         accountType: 'admin',

@@ -99,3 +99,14 @@
   - 19.15:1 WCAG AA text contrast ratio confirmed.
   - All 15 mobile viewport screenshot artifacts captured cleanly.
 - Quality gates verified: 35/35 Vitest unit tests passed, security regression check passed, smoke test flows passed with bundle budget compliance, and root Vite production build succeeded.
+
+
+## 2026-12-01 — Full 4-App System & Logic Audit + Critical Fixes
+- Fixed build-breaking truncated JSX and stale cross-portal references in src/apps/customer/CustomerApp.jsx.
+- Fixed AuthModal.jsx missing useEffect import crash affecting all 4 portals and added parcel_delivery to driver registration.
+- Added explicit defaultPortal props across CustomerApp, ProviderApp, DriverApp, and AdminApp so standalone and mobile APK builds enforce strict portal isolation on root path /.
+- Enforced portal role matching inside AuthContext.verifyOtpAndLogin alongside login.
+- Fixed CustomerApp SSE subscription names to match backend publishEvent events and restored approvedServices[].id in GET /api/providers.
+- Fixed DriverWorkspace calling nonexistent PUT /api/driver-services (switched to POST /api/driver-applications), wired SSE real-time refresh, and removed hardcoded fare/rating fallbacks across DriverWorkspace and HeroSection.
+- Hardened server/src/dedicatedAccountRoutes.js with accountType role guards, cash-only enforcement, required PIN check on verify-pin, and matching SSE event names; fixed test module import port-4000 bind hang in server.js.
+- Verified: Vitest 35/35 passed, security regression passed, server isolated test suite passed, all 5 production builds (root + customer/provider/driver/admin) succeeded cleanly, and smoke tests passed (180.2 KB <= 200 KB).

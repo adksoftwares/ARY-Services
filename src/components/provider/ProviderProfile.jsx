@@ -294,7 +294,18 @@ export default function ProviderProfile({
           {(currentUser?.roles || []).includes('customer') && (
             <Button
               variant="outline"
-              onClick={() => onSwitchRole?.('customer')}
+              onClick={async () => {
+                try {
+                  await onSwitchRole?.('customer');
+                  if (window.location.pathname.endsWith('provider.html')) {
+                    window.location.href = '/';
+                  } else {
+                    setBankNotice('Customer role session activated. Open the ARY Customer app to continue.');
+                  }
+                } catch (err) {
+                  setBankError(err?.message || 'Could not switch role.');
+                }
+              }}
             >
               <ArrowLeftRight size={14} /> Switch to Customer Mode
             </Button>

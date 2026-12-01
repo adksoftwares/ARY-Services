@@ -164,14 +164,14 @@ function ProviderWorkspace() {
     } catch (error) { setNotice(getFriendlyErrorMessage(error, 'Could not update reschedule request.')); }
   }
 
-  const isProvider = currentUser && (currentUser.accountType === 'provider' || currentUser.accountType === 'admin');
+  const isProvider = currentUser?.accountType === 'provider';
 
   return (
     <div className="provider-app-shell ary-app-root ary-provider-root">
       <OfflineBanner />
       <header className="provider-main-header">
         <div className="provider-header-brand-group">
-          <Link to="/" className="brand" aria-label="ARY Services Provider home">
+          <Link to="." className="brand" aria-label="ARY Services Provider home">
             <span className="brand-mark">A</span><span>ARY <b>Provider</b></span>
           </Link>
           <span className="provider-brand-tag">
@@ -196,7 +196,11 @@ function ProviderWorkspace() {
                   onClick={async () => {
                     try {
                       await switchRole('customer');
-                      window.location.href = '/';
+                      if (window.location.pathname.endsWith('provider.html')) {
+                        window.location.href = '/';
+                      } else {
+                        setNotice('Customer role session activated. Open the ARY Customer app to continue.');
+                      }
                     } catch (error) {
                       setNotice(getFriendlyErrorMessage(error));
                     }
@@ -209,7 +213,7 @@ function ProviderWorkspace() {
               <button
                 type="button"
                 className="sign-out-btn"
-                onClick={() => { logout(); navigate('/'); }}
+                onClick={() => logout()}
                 aria-label="Sign out"
               >
                 <LogOut size={14} />
@@ -307,7 +311,7 @@ function ProviderWorkspace() {
 export default function ProviderApp() {
   return (
     <LanguageProvider>
-      <AuthProvider>
+      <AuthProvider defaultPortal="provider">
         <BrowserRouter>
           <ProviderWorkspace/>
         </BrowserRouter>

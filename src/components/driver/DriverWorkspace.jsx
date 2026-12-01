@@ -131,6 +131,17 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
     return () => { refreshRequestRef.current += 1; };
   }, [refresh]);
 
+  useEffect(() => {
+    if (!currentUser?.token) return undefined;
+    const handleEvent = () => refresh();
+    return subscribeToAppEvents(currentUser.token, {
+      'driver:job_created': handleEvent,
+      'driver:job_updated': handleEvent,
+      'driver:job_requeued': handleEvent,
+      'driver:application_reviewed': handleEvent
+    });
+  }, [currentUser?.token, refresh]);
+
   async function savePresence(online, coords) {
     const response = await fetch(`${API_BASE}/driver-presence`, {
       method: 'PATCH',
@@ -278,16 +289,19 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
   }
 
   async function applyServices() {
+    if (!currentUser?.token || selectedServices.length === 0) return;
     setSubmitting(true);
+    setError('');
     try {
-      const response = await fetch(`${API_BASE}/driver-services`, {
-        method: 'PUT',
+      const response = await fetch(`${API_BASE}/driver-applications`, {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ driverServices: selectedServices })
+        body: JSON.stringify({ driverTypes: selectedServices })
       });
       const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not save services.');
-      onNotice?.('Transport streams updated successfully.');
+      if (!response.ok) throw new Error(data.error || 'Could not submit driver service selection.');
+      onNotice?.('Driver service application submitted for Admin review.');
+      await refresh();
     } catch (err) {
       setError(getFriendlyErrorMessage(err, 'Failed to update streams.'));
     } finally {
@@ -596,7 +610,7 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
             <div className="driver-stat-card">
               <span className="driver-stat-label">Rating</span>
               <div className="driver-stat-value">
-                ★ 4.9
+                {currentUser?.rating != null && Number.isFinite(Number(currentUser.rating)) ? `★ ${Number(currentUser.rating).toFixed(1)}` : '—'}
               </div>
             </div>
           </div>
@@ -672,7 +686,8 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
               <div>
                 {filteredAvailableJobs.map(job => {
                   const Icon = job.serviceType === 'food_delivery' ? PackageCheck : job.serviceType === 'parcel_delivery' ? Package : Bike;
-                  const fareAmount = Number(job.fare || job.baseCharge || 850);
+                  const parsedFare = Number(job.fare ?? job.cashAmount ?? job.baseCharge ?? 0);
+                  const hasFare = Number.isFinite(parsedFare) && parsedFare > 0;
 
                   return (
                     <div key={job.id} className="driver-job-card">
@@ -682,7 +697,7 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
                           <span>{job.serviceType === 'food_delivery' ? 'Grocery Delivery' : job.serviceType === 'parcel_delivery' ? 'Courier' : 'Passenger Ride'}</span>
                         </div>
                         <div className="driver-job-fare-tag">
-                          LKR {fareAmount.toLocaleString()}
+                          {hasFare ? `LKR ${parsedFare.toLocaleString()}` : 'Cash Fare'}
                         </div>
                       </div>
 
@@ -810,7 +825,7 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
             <div style={{ display: 'grid', gap: 10, paddingTop: 12, borderTop: '1px solid #e2e8f0', fontSize: '0.88rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: '#64748b' }}>Driver Rating:</span>
-                <b>★ 4.9 (High Standing)</b>
+                <b>{currentUser?.rating != null && Number.isFinite(Number(currentUser.rating)) ? `★ ${Number(currentUser.rating).toFixed(1)}` : 'No reviews yet'}</b>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: '#64748b' }}>Operating Base:</span>
@@ -841,7 +856,11 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
                 onClick={async () => {
                   try {
                     await switchRole('customer');
-                    window.location.href = '/';
+                    if (window.location.pathname.endsWith('driver.html')) {
+                      window.location.href = '/';
+                    } else {
+                      onNotice?.('Customer role session activated. Open the ARY Customer app to continue.');
+                    }
                   } catch (err) {
                     onNotice?.(getFriendlyErrorMessage(err));
                   }

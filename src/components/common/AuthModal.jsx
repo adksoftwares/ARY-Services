@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X,
@@ -22,7 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { fetchCurrentLocationAddress } from '../../utils/location';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
 
-export default function AuthModal({ onNotice }) {
+export default function AuthModal({ onNotice, portal = null }) {
   const navigate = useNavigate();
   const {
     isAuthModalOpen,
@@ -32,8 +32,11 @@ export default function AuthModal({ onNotice }) {
     authError,
     setAuthError,
     login,
-    register
+    register,
+    activePortal
   } = useAuth();
+
+  const currentPortal = portal || activePortal || 'customer';
 
   // Mode: 'login' | 'register'
   // Form Fields - Login
@@ -48,7 +51,9 @@ export default function AuthModal({ onNotice }) {
   const [regLocation, setRegLocation] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
-  const [regAccountType, setRegAccountType] = useState('customer');
+  const [regAccountType, setRegAccountType] = useState(() => (
+    currentPortal === 'driver' ? 'driver' : currentPortal === 'provider' ? 'provider' : 'customer'
+  ));
   const [regCategory, setRegCategory] = useState('electrical-repair');
   const [regBaseCharge, setRegBaseCharge] = useState('');
   const [regNsnNumber, setRegNsnNumber] = useState('');
@@ -56,7 +61,21 @@ export default function AuthModal({ onNotice }) {
   const [regNicNumber, setRegNicNumber] = useState('');
   const [regNicDoc, setRegNicDoc] = useState('');
   const [regTradeCert, setRegTradeCert] = useState('');
-  const [regDriverServices, setRegDriverServices] = useState([]);
+  const [regDriverServices, setRegDriverServices] = useState(['food_delivery']);
+
+  // Sync regAccountType with the currentPortal
+  useEffect(() => {
+    if (currentPortal === 'driver') {
+      setRegAccountType('driver');
+    } else if (currentPortal === 'provider') {
+      setRegAccountType('provider');
+    } else if (currentPortal === 'admin') {
+      setAuthMode('login');
+      setRegAccountType('admin');
+    } else {
+      setRegAccountType('customer');
+    }
+  }, [currentPortal, isAuthModalOpen, setAuthMode]);
 
   function handleFileUpload(e, setter) {
     const file = e.target.files?.[0];
@@ -80,16 +99,11 @@ export default function AuthModal({ onNotice }) {
     setIsSubmitting(true);
 
     try {
-      const user = await login(loginIdentifier, loginPassword);
+      const user = await login(loginIdentifier, loginPassword, currentPortal);
       closeAuthModal();
       resetForms();
       if (onNotice) {
         onNotice(user.accountType === 'admin' ? `Welcome back, Super Admin ${user.fullName}!` : `Welcome back, ${user.fullName}!`);
-      }
-      if (user?.accountType === 'provider') {
-        navigate('/provider');
-      } else if (user?.accountType === 'admin') {
-        navigate('/admin');
       }
     } catch (err) {
       setAuthError(getFriendlyErrorMessage(err, 'Login failed. Please check your credentials.'));
@@ -110,7 +124,7 @@ export default function AuthModal({ onNotice }) {
       return;
     }
     if (regAccountType === 'driver' && regDriverServices.length === 0) {
-      setAuthError('Choose Passenger Ride, Shop & Grocery Delivery, or both.');
+      setAuthError('Choose Passenger Ride, Shop & Grocery Delivery, Parcel Courier, or any combination.');
       setIsSubmitting(false);
       return;
     }
@@ -178,7 +192,7 @@ export default function AuthModal({ onNotice }) {
     setRegEmail('');
     setRegLocation('');
     setRegPassword('');
-    setRegAccountType('customer');
+    setRegAccountType(currentPortal === 'driver' ? 'driver' : currentPortal === 'provider' ? 'provider' : 'customer');
     setRegNicNumber('');
     setRegNsnNumber('');
     setRegOperatingMode('mobile');
@@ -199,16 +213,28 @@ export default function AuthModal({ onNotice }) {
         <div className="modal-header">
           <div>
             <h3>
-              {authMode === 'admin'
+              {currentPortal === 'admin'
                 ? 'Super Admin Control Center'
-                : (authMode === 'login' ? 'Sign In to ARY Services' : 'Create an Account')}
+                : currentPortal === 'driver'
+                  ? (authMode === 'login' ? 'Sign In to ARY Driver' : 'Register as ARY Driver')
+                  : currentPortal === 'provider'
+                    ? (authMode === 'login' ? 'Sign In to ARY Provider' : 'Register as ARY Service Partner')
+                    : (authMode === 'login' ? 'Sign In to ARY Services' : 'Create Customer Account')}
             </h3>
             <p>
-              {authMode === 'admin'
-                ? 'Master Administrator Access: Manage users, KYC applications, disputes & dispatches.'
-                : (authMode === 'login'
-                  ? 'Enter your mobile number or email credentials to continue.'
-                  : 'Register as a Customer, Service Provider or Driver.')}
+              {currentPortal === 'admin'
+                ? 'Restricted Master Console: Super Admin credentials required.'
+                : currentPortal === 'driver'
+                  ? (authMode === 'login'
+                    ? 'Enter your driver phone or email to open your dispatch cockpit.'
+                    : 'Register your vehicle and license for mobility & courier dispatch.')
+                  : currentPortal === 'provider'
+                    ? (authMode === 'login'
+                      ? 'Enter your partner credentials to manage bookings & inventory.'
+                      : 'Join the verified merchant & professional services network.')
+                    : (authMode === 'login'
+                      ? 'Enter your mobile number or email to access services & shopping.'
+                      : 'Sign up to book home repairs, rides and order fresh groceries.')}
             </p>
           </div>
           <button className="modal-close" onClick={closeAuthModal} aria-label="Close modal">
@@ -216,42 +242,36 @@ export default function AuthModal({ onNotice }) {
           </button>
         </div>
 
-        {/* 3 Tabs: Customer Sign In vs Super Admin vs Create Account */}
-        <div className="auth-tabs" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px' }}>
-          <button
-            type="button"
-            className={`auth-tab ${authMode === 'login' ? 'active' : ''}`}
-            onClick={() => { setAuthMode('login'); setAuthError(''); }}
-            style={{ padding: '8px 4px', fontSize: '13px' }}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            className={`auth-tab ${authMode === 'admin' ? 'active' : ''}`}
-            onClick={() => {
-              setAuthMode('admin');
-              setAuthError('');
-            }}
-            style={{
-              padding: '8px 4px',
-              fontSize: '13px',
-              color: authMode === 'admin' ? '#ef4444' : 'var(--text-secondary)',
-              borderColor: authMode === 'admin' ? '#ef4444' : 'transparent',
-              fontWeight: 700
-            }}
-          >
-            🛡️ Admin
-          </button>
-          <button
-            type="button"
-            className={`auth-tab ${authMode === 'register' ? 'active' : ''}`}
-            onClick={() => { setAuthMode('register'); setAuthError(''); }}
-            style={{ padding: '8px 4px', fontSize: '13px' }}
-          >
-            Register
-          </button>
-        </div>
+        {/* Portal-Scoped Tabs: Zero cross-app tabs */}
+        {currentPortal !== 'admin' ? (
+          <div className="auth-tabs" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <button
+              type="button"
+              className={`auth-tab ${authMode === 'login' ? 'active' : ''}`}
+              onClick={() => { setAuthMode('login'); setAuthError(''); }}
+              style={{ padding: '8px 4px', fontSize: '13px' }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={`auth-tab ${authMode === 'register' ? 'active' : ''}`}
+              onClick={() => { setAuthMode('register'); setAuthError(''); }}
+              style={{ padding: '8px 4px', fontSize: '13px' }}
+            >
+              {currentPortal === 'driver' ? 'Driver Sign Up' : currentPortal === 'provider' ? 'Partner Sign Up' : 'Create Account'}
+            </button>
+          </div>
+        ) : (
+          <div className="auth-tabs" style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '4px' }}>
+            <div
+              className="auth-tab active"
+              style={{ textAlign: 'center', fontWeight: 800, color: '#ef4444', borderColor: '#ef4444', padding: '8px', cursor: 'default' }}
+            >
+              🛡️ Super Admin Authentication
+            </div>
+          </div>
+        )}
 
         {authError && <div className="auth-error-msg">{authError}</div>}
 
@@ -325,7 +345,7 @@ export default function AuthModal({ onNotice }) {
                   : (authMode === 'admin' ? 'Sign In as Super Admin' : 'Sign In')} <ArrowRight size={16} />
               </button>
 
-              {authMode === 'login' ? (
+              {currentPortal !== 'admin' && authMode === 'login' && (
                 <div style={{
                   textAlign: 'center',
                   marginTop: '12px',
@@ -354,94 +374,16 @@ export default function AuthModal({ onNotice }) {
                         padding: 0
                       }}
                     >
-                      Create Account / Register
+                      {currentPortal === 'driver' ? 'Register as ARY Driver' : currentPortal === 'provider' ? 'Register as Service Partner' : 'Create Customer Account'}
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('admin');
-                      setAuthError('');
-                    }}
-                    style={{
-                      background: 'rgba(239, 68, 68, 0.08)',
-                      border: '1px solid rgba(239, 68, 68, 0.3)',
-                      color: '#ef4444',
-                      borderRadius: '6px',
-                      padding: '5px 12px',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      marginTop: '4px'
-                    }}
-                  >
-                    <ShieldCheck size={14} /> Super Admin Portal Login
-                  </button>
-                </div>
-              ) : (
-                <div style={{
-                  textAlign: 'center',
-                  marginTop: '12px',
-                  paddingTop: '12px',
-                  borderTop: '1px solid var(--border-subtle, rgba(255, 255, 255, 0.1))',
-                  fontSize: '12px',
-                  color: 'var(--text-muted, #94a3b8)'
-                }}>
-                  Not an admin?{' '}
-                  <button
-                    type="button"
-                    onClick={() => { setAuthMode('login'); setAuthError(''); }}
-                    style={{
-                      background: 'none',
-                      border: 0,
-                      color: 'var(--brand-primary, #ffffff)',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      textDecoration: 'underline',
-                      fontSize: '12px',
-                      padding: 0
-                    }}
-                  >
-                    Switch to Customer Sign In
-                  </button>
                 </div>
               )}
             </form>
           </div>
-        ) : (
+        ) : currentPortal !== 'admin' ? (
           <form className="modal-form" onSubmit={handleRegisterSubmit}>
-            {/* Account Type Selector at top */}
-            <label>
-              <span>Select Account Type:</span>
-              <div className="account-type-selector">
-                <button
-                  type="button"
-                  className={`type-btn ${regAccountType === 'customer' ? 'selected' : ''}`}
-                  onClick={() => setRegAccountType('customer')}
-                >
-                  <User size={15} /> Customer (Quick)
-                </button>
-                <button
-                  type="button"
-                  className={`type-btn ${regAccountType === 'provider' ? 'selected' : ''}`}
-                  onClick={() => setRegAccountType('provider')}
-                >
-                  <Briefcase size={15} /> Service Provider
-                </button>
-                <button
-                  type="button"
-                  className={`type-btn ${regAccountType === 'driver' ? 'selected' : ''}`}
-                  onClick={() => setRegAccountType('driver')}
-                >
-                  <Bike size={15} /> Driver
-                </button>
-              </div>
-            </label>
-
-            {regAccountType === 'customer' ? (
+            {currentPortal === 'customer' ? (
               <>
                 <div className="quick-reg-banner">
                   <Sparkles size={15} style={{ verticalAlign: "middle", marginRight: 4 }} /> <b>Quick Customer Sign-Up:</b> Just enter your Name, Mobile Number, Password and Address!
@@ -676,7 +618,7 @@ export default function AuthModal({ onNotice }) {
                 {regAccountType === 'driver' && <section style={{background:'#f0f7f3',border:'1px solid #cfe3d6',borderRadius:10,padding:12,margin:'8px 0 12px'}}>
                   <b style={{fontSize:13,color: 'var(--brand-primary, #ffffff)'}}>Choose your driver services *</b>
                   <p style={{fontSize:12,color:'#647268',margin:'5px 0 10px'}}>Register for one service or both using a single Driver Account.</p>
-                  {[["ride","Passenger Ride Service"],["food_delivery","Shop & Grocery Delivery Service"]].map(([value,label]) => <label key={value} style={{display:'flex',alignItems:'center',gap:8,margin:'8px 0',fontSize:13}}><input type="checkbox" checked={regDriverServices.includes(value)} onChange={e=>setRegDriverServices(prev=>e.target.checked?[...prev,value]:prev.filter(x=>x!==value))}/>{label}</label>)}
+                  {[["ride","Passenger Ride Service"],["food_delivery","Shop & Grocery Delivery Service"],["parcel_delivery","Express Parcel Courier Service"]].map(([value,label]) => <label key={value} style={{display:'flex',alignItems:'center',gap:8,margin:'8px 0',fontSize:13}}><input type="checkbox" checked={regDriverServices.includes(value)} onChange={e=>setRegDriverServices(prev=>e.target.checked?[...prev,value]:prev.filter(x=>x!==value))}/>{label}</label>)}
                 </section>}
 
                 {/* Sri Lankan KYC Verification */}
@@ -819,7 +761,7 @@ export default function AuthModal({ onNotice }) {
               </>
             )}
           </form>
-        )}
+        ) : null}
       </div>
     </div>
   );
