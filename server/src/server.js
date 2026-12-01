@@ -444,8 +444,8 @@ app.get('/api/auth/shield/challenge', (_req, res) => {
 // OTP Auth: Send 6-digit OTP code to phone (protected by anti-fraud shield)
 app.post('/api/auth/otp/send', otpLimiter, async (req, res) => {
   try {
-    const { phone, shieldToken } = req.body;
-    if (!phone) {
+    const { phone, shieldToken } = req.body || {};
+    if (typeof phone !== 'string' || !phone.trim()) {
       return res.status(400).json({ error: 'Mobile phone number is required.' });
     }
 
@@ -475,7 +475,10 @@ app.post('/api/auth/otp/send', otpLimiter, async (req, res) => {
 // OTP Auth: Verify code and login / auto-register customer
 app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
   try {
-    const { phone, otp, registrationToken, fullName, location } = req.body;
+    const { phone, otp, registrationToken, fullName, location } = req.body || {};
+    const cleanPhoneInput = typeof phone === 'string' ? phone.trim() : '';
+    const cleanOtpInput = typeof otp === 'string' || typeof otp === 'number' ? String(otp).trim() : '';
+    const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
 
     let cleanPhone = null;
 
@@ -486,11 +489,11 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
       }
       cleanPhone = decoded.phone;
     } else {
-      if (!phone || !otp) {
+      if (!cleanPhoneInput || !cleanOtpInput) {
         return res.status(400).json({ error: 'Mobile phone number and 6-digit verification code are required.' });
       }
 
-      const verification = await verifyOtp(phone, otp);
+      const verification = await verifyOtp(cleanPhoneInput, cleanOtpInput);
       if (!verification.valid) {
         return res.status(verification.unavailable ? 503 : 400).json({ error: verification.error });
       }
@@ -550,7 +553,7 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
     }
 
     // If customer is not yet registered:
-    if (!fullName || !fullName.trim()) {
+    if (!cleanFullName) {
       const regToken = generateToken({
         phone: cleanPhone,
         purpose: 'customer_registration',
@@ -569,8 +572,8 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
     // Auto-create customer account
     const newCustomer = {
       id: 'user-' + Date.now(),
-      fullName: fullName.trim(),
-      phone: phone ? phone.trim() : cleanPhone,
+      fullName: cleanFullName,
+      phone: cleanPhoneInput || cleanPhone,
       email: null,
       location: String(location || '').trim() || null,
       passwordHash: hashPassword(crypto.randomBytes(16).toString('hex')),
@@ -837,9 +840,9 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
 // Authentication: Login
 app.post('/api/auth/login', authLimiter, async (req, res) => {
   try {
-    const { identifier, password } = req.body;
+    const { identifier, password } = req.body || {};
 
-    if (!identifier) {
+    if (typeof identifier !== 'string' || !identifier.trim()) {
       return res.status(400).json({ error: 'Mobile number or email is required.' });
     }
 
@@ -897,7 +900,6 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
             driverServices: user.driverServices || [],
             status: user.status,
             category: user.category || null,
-            driverServices: user.driverServices || [],
             categoryName: user.categoryName || null,
             baseCharge: user.baseCharge || null,
             token
@@ -931,16 +933,20 @@ app.get('/api/service-categories', async (_req, res) => {
 app.get('/api/providers', async (req, res) => {
   try {
     const { category, query, location, lat, lng, radiusKm } = req.query;
+    const categoryText = typeof category === 'string' ? category.trim() : '';
+    const queryText = typeof query === 'string' ? query.trim() : '';
+    const locationText = typeof location === 'string' ? location.trim() : '';
     const users = await getUsers();
 
     let providers = users.filter(u => (u.accountType === 'provider' || (Array.isArray(u.roles) && u.roles.includes('provider'))) && (u.accountType === 'provider' ? u.status === 'active' : u.providerStatus === 'active'));
 
-    if (category && category !== 'all') {
-      providers = providers.filter(p => p.category === category || (p.categoryName && p.categoryName.toLowerCase().includes(category.toLowerCase())) || (Array.isArray(p.approvedServices) && p.approvedServices.some(service => service.categorySlug === category)));
+    if (categoryText && categoryText !== 'all') {
+      const catLower = categoryText.toLowerCase();
+      providers = providers.filter(p => p.category === categoryText || (p.categoryName && p.categoryName.toLowerCase().includes(catLower)) || (Array.isArray(p.approvedServices) && p.approvedServices.some(service => service.categorySlug === categoryText)));
     }
 
-    if (query) {
-      const q = query.toLowerCase();
+    if (queryText) {
+      const q = queryText.toLowerCase();
       providers = providers.filter(p =>
         (p.fullName && p.fullName.toLowerCase().includes(q)) ||
         (p.location && p.location.toLowerCase().includes(q)) ||
@@ -949,8 +955,8 @@ app.get('/api/providers', async (req, res) => {
       );
     }
 
-    if (location) {
-      const loc = location.toLowerCase();
+    if (locationText) {
+      const loc = locationText.toLowerCase();
       providers = providers.filter(p => p.location && p.location.toLowerCase().includes(loc));
     }
 
@@ -1432,7 +1438,7 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
 app.patch('/api/bookings/:id/status', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body; // 'accepted' | 'rejected' | 'in_progress' | 'completed' | 'cancelled'
+    const { status } = req.body || {}; // 'accepted' | 'rejected' | 'in_progress' | 'completed' | 'cancelled'
     const { id: userId, accountType } = req.user;
 
     const validStatuses = ['accepted', 'rejected', 'in_progress', 'completed'];
@@ -1758,7 +1764,7 @@ app.patch('/api/bookings/:id/cancel', requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
     const { id: userId, accountType } = req.user;
-    const { reason } = req.body;
+    const { reason } = req.body || {};
 
     const bookings = await getBookings();
     const booking = bookings.find(b => b.id === id);
@@ -1929,7 +1935,7 @@ app.post('/api/bookings/:id/dispute', requireAuth, async (req, res) => {
 app.post('/api/admin/bookings/:id/arbitrate', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { action, notes } = req.body; // 'refund_customer' | 'release_provider' | 'split_50_50'
+    const { action, notes } = req.body || {}; // 'refund_customer' | 'release_provider' | 'split_50_50'
 
     if (!['refund_customer', 'release_provider', 'split_50_50'].includes(action)) {
       return res.status(400).json({ error: "Invalid action. Must be 'refund_customer', 'release_provider', or 'split_50_50'." });
@@ -2417,7 +2423,7 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
 app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body; // 'active' | 'pending' | 'rejected'
+    const { status } = req.body || {}; // 'active' | 'pending' | 'rejected'
 
     if (!['active', 'pending', 'rejected'].includes(status)) {
       return res.status(400).json({ error: 'Invalid status value. Must be active, pending, or rejected.' });
@@ -2502,7 +2508,7 @@ app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
 app.post('/api/admin/users/:id/reset-password', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { newPassword } = req.body;
+    const { newPassword } = req.body || {};
 
     if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
       return res.status(400).json({ error: 'New password must be at least 6 characters long.' });

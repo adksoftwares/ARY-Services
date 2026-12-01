@@ -115,3 +115,8 @@
 - Preserved proper 400 (malformed JSON), 403 (CORS), and 413 (oversized payload) HTTP responses in server/src/server.js instead of masking middleware errors as 500 Internal server error, raised JSON body limit to 4mb, and hardened POST /api/auth/register input sanitization.
 - Added client-side image compression and file size guards in src/components/common/AuthModal.jsx for NIC/trade-certificate uploads and safe non-JSON / HTTP 413 response handling in src/context/AuthContext.jsx.
 - Verified via npm test (35/35), security regression, isolated server suite, root + 4 workspace builds, smoke quality gate, and live curl/fetch checks against localhost:4000 & localhost:5173.
+
+## 2026-12-01 Additional Server 500 Guarding
+- Guarded req.body destructuring and non-string input handling across auth, booking, admin, provider status, and role-application routes in server/src/server.js, server/src/dedicatedAccountRoutes.js, and server/src/roleAccessRoutes.js.
+- Prevented TypeError 500 on array-valued query parameters in GET /api/providers and removed duplicate driverServices key in login response.
+- Verified empty/malformed/non-string/array probes on localhost:4000 return 400/200 (0 unexpected 500s) and passed vitest, security regression, isolated server integration suite, and smoke quality gate.

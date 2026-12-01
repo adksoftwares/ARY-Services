@@ -623,7 +623,7 @@ export function registerDedicatedAccountRoutes(app, {
   // PATCH /api/provider/status - Partner Pro Online Status & Operating Mode
   app.patch('/api/provider/status', requireAuth, requireProviderRole, async (req, res) => {
     try {
-      const { isOnline, operatingMode } = req.body;
+      const { isOnline, operatingMode } = req.body || {};
       const updated = await updateUser(req.user.id, current => {
         if (typeof isOnline === 'boolean') current.isOnline = isOnline;
         if (operatingMode && ['shop', 'mobile', 'online'].includes(operatingMode)) {

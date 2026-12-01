@@ -240,6 +240,10 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
       return user;
     });
 
+    if (!updated) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
     await recordAdminAudit?.(req, 'role.application_reviewed', 'user', userId, { role, decision, reasonProvided: Boolean(String(req.body?.reason || '').trim()) });
     broadcastEvent?.('user:role_application_reviewed', { userId, role, status: decision });
     broadcastEvent?.('user:status_changed', { userId, status: updated.status });
