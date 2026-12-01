@@ -14,7 +14,7 @@ import { LanguageProvider } from '../../utils/i18n';
 import { App } from '@capacitor/app';
 
 function ProviderWorkspace() {
-  const { currentUser, openAuthModal, logout, switchRole } = useAuth();
+  const { currentUser, openAuthModal, logout } = useAuth();
   const navigate = useNavigate();
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -189,27 +189,6 @@ function ProviderWorkspace() {
                 <UserRound size={14} />
                 <span>{currentUser.fullName}</span>
               </span>
-              {(currentUser.roles || []).includes('customer') && (
-                <button
-                  type="button"
-                  className="sign-in"
-                  onClick={async () => {
-                    try {
-                      await switchRole('customer');
-                      if (window.location.pathname.endsWith('provider.html')) {
-                        window.location.href = '/';
-                      } else {
-                        setNotice('Customer role session activated. Open the ARY Customer app to continue.');
-                      }
-                    } catch (error) {
-                      setNotice(getFriendlyErrorMessage(error));
-                    }
-                  }}
-                  title="Switch to Customer Mode"
-                >
-                  <ArrowLeftRight size={13} style={{ marginRight: 4 }} /> Customer app
-                </button>
-              )}
               <button
                 type="button"
                 className="sign-out-btn"
@@ -286,13 +265,32 @@ function ProviderWorkspace() {
               </div>
             </div>
 
-            <button
-              type="button"
-              className="provider-guest-signin-btn"
-              onClick={() => openAuthModal('login')}
-            >
-              <LogIn size={18} /> Sign in to Partner Hub
-            </button>
+            <div style={{ display: 'grid', gap: 10, width: '100%' }}>
+              <button
+                type="button"
+                className="provider-guest-signin-btn"
+                onClick={() => openAuthModal('login')}
+              >
+                <LogIn size={18} /> Sign in to Partner Hub
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('register')}
+                style={{
+                  width: '100%',
+                  minHeight: 46,
+                  borderRadius: 14,
+                  border: '1.5px solid #cbd5e1',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: '0.94rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Register New Service Provider Account
+              </button>
+            </div>
           </section>
         </main>
       )}

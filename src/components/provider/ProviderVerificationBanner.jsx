@@ -84,7 +84,7 @@ export default function ProviderVerificationBanner({ currentUser }) {
               Application Under Review
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--color-warning-700, #b45309)' }}>
-              Your application is awaiting Admin review. You can continue using your existing customer account while the review is pending.
+              Your service provider application is awaiting Super Admin verification. Public listings and bookings will activate once approved.
             </div>
           </div>
         </div>

@@ -44,7 +44,7 @@ const DRIVER_OPTIONS = [
 ];
 
 export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSelectTab }) {
-  const { currentUser, logout, switchRole } = useAuth();
+  const { currentUser, logout } = useAuth();
   const [jobs, setJobs] = useState([]);
   const [selectedServices, setSelectedServices] = useState(
     Array.isArray(currentUser?.driverServices) && currentUser.driverServices.length
@@ -847,28 +847,6 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
             >
               <Headphones size={18} /> 24/7 Driver Support Hotline
             </a>
-
-            {(currentUser?.roles || []).includes('customer') && (
-              <button
-                type="button"
-                className="driver-btn-secondary"
-                style={{ minHeight: 50, fontSize: '0.95rem' }}
-                onClick={async () => {
-                  try {
-                    await switchRole('customer');
-                    if (window.location.pathname.endsWith('driver.html')) {
-                      window.location.href = '/';
-                    } else {
-                      onNotice?.('Customer role session activated. Open the ARY Customer app to continue.');
-                    }
-                  } catch (err) {
-                    onNotice?.(getFriendlyErrorMessage(err));
-                  }
-                }}
-              >
-                <ArrowLeftRight size={18} /> Switch to Customer Mode
-              </button>
-            )}
 
             <button
               type="button"

@@ -125,6 +125,61 @@ function safeMobilityJob(job, viewerId = null) {
   if (!viewerId || (viewerId !== job.customerId && viewerId !== job.driverId)) { delete safe.customerId; delete safe.customerName; delete safe.customerPhone; delete safe.pickupContact; delete safe.recipientContact; delete safe.notes; }
   return safe;
 }
+export async function syncDriverApplicationsForUser(user, decision, reviewedBy = 'admin') {
+  if (!user || !user.id || !['approved', 'rejected', 'pending'].includes(decision)) return [];
+  const requestedServices = Array.isArray(user.driverServices) && user.driverServices.length
+    ? user.driverServices.filter(t => types.includes(t))
+    : [];
+  const now = new Date().toISOString();
+  return mutateJobs(data => {
+    const existingForUser = data.applications.filter(a => a.userId === user.id);
+    const serviceList = requestedServices.length
+      ? requestedServices
+      : existingForUser.map(a => a.driverType).filter(Boolean);
+
+    for (const driverType of serviceList) {
+      const match = data.applications.find(a => a.userId === user.id && a.driverType === driverType);
+      if (match) {
+        match.status = decision;
+        match.reviewedAt = now;
+        match.reviewedBy = reviewedBy;
+      } else if (decision !== 'pending') {
+        data.applications.push({
+          id: id('drvapp'),
+          userId: user.id,
+          driverName: user.fullName || 'Driver',
+          driverType,
+          status: decision,
+          createdAt: user.createdAt || now,
+          reviewedAt: now,
+          reviewedBy
+        });
+      }
+    }
+
+    for (const appItem of data.applications) {
+      if (appItem.userId === user.id && appItem.status !== decision && decision === 'rejected') {
+        appItem.status = 'rejected';
+        appItem.reviewedAt = now;
+        appItem.reviewedBy = reviewedBy;
+      }
+    }
+
+    return data.applications.filter(a => a.userId === user.id);
+  });
+}
+
+export async function removeDriverRecordsForUser(userId) {
+  if (!userId) return;
+  await mutateJobs(data => {
+    data.applications = data.applications.filter(a => a.userId !== userId);
+    if (data.presence && data.presence[userId]) {
+      delete data.presence[userId];
+    }
+    return true;
+  });
+}
+
 export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadcastEvent,getBookings,getUsers,updateUser,recordAdminAudit}){
   app.post('/api/driver-applications',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='driver')return res.status(403).json({error:'Only registered Driver accounts can apply to driver networks.'});

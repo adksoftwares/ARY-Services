@@ -117,7 +117,7 @@ export default function ProviderDashboard({
   notice = '',
   onSetNotice
 }) {
-  const { currentUser, switchRole, logout } = useAuth();
+  const { currentUser, logout } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -452,7 +452,6 @@ export default function ProviderDashboard({
             onToggleSound={toggleSound}
             vibrationEnabled={vibrationEnabled}
             onToggleVibration={toggleVibration}
-            onSwitchRole={switchRole}
             onLogout={logout}
           />
         )}

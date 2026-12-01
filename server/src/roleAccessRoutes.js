@@ -24,7 +24,7 @@ function publicUser(user, token, activeRole = user.accountType) {
   };
 }
 
-export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent, recordAdminAudit }) {
+export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent, recordAdminAudit, syncDriverApplicationsForUser }) {
   // Return the roles currently approved for this account and the status of pending requests.
   app.get('/api/auth/roles', requireAuth, async (req, res) => {
     const users = await getUsers();
@@ -130,26 +130,29 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
         const key = `${user.id}:${user.accountType}`;
         seen.add(key);
         const existingApp = user.roleApplications?.[user.accountType];
+        const effectiveApp = existingApp || {
+          status: 'pending',
+          requestedAt: user.createdAt || new Date().toISOString(),
+          details: {
+            category: user.category,
+            categoryName: user.categoryName || user.category,
+            location: user.location,
+            nicNumber: user.nicNumber,
+            nsnNumber: user.nsnNumber,
+            operatingMode: user.operatingMode,
+            baseCharge: user.baseCharge,
+            driverServices: user.driverServices || []
+          }
+        };
         applications.push({
           userId: user.id,
           fullName: user.fullName,
           phone: user.phone,
           email: user.email,
           role: user.accountType,
-          application: existingApp || {
-            status: 'pending',
-            requestedAt: user.createdAt || new Date().toISOString(),
-            details: {
-              category: user.category,
-              categoryName: user.categoryName || user.category,
-              location: user.location,
-              nicNumber: user.nicNumber,
-              nsnNumber: user.nsnNumber,
-              operatingMode: user.operatingMode,
-              baseCharge: user.baseCharge,
-              driverServices: user.driverServices || []
-            }
-          }
+          status: effectiveApp.status || 'pending',
+          requestedAt: effectiveApp.requestedAt || user.createdAt || new Date().toISOString(),
+          application: effectiveApp
         });
       }
 
@@ -164,6 +167,8 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
             phone: user.phone,
             email: user.email,
             role,
+            status: application.status || 'pending',
+            requestedAt: application.requestedAt || application.submittedAt || user.createdAt || new Date().toISOString(),
             application
           });
         }
@@ -224,7 +229,11 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
           }
         } else {
           user.accountType = 'driver';
-          user.driverServices = application.details?.driverServices || user.driverServices || [];
+          const resolvedServices = (application.details?.driverServices?.length ? application.details.driverServices : user.driverServices) || [];
+          user.driverServices = resolvedServices;
+          user.driverApprovedServices = resolvedServices;
+          user.driverApplicationStatus = 'approved';
+          user.driverReviewedAt = new Date().toISOString();
           user.driverStatus = 'active';
         }
       } else {
@@ -232,9 +241,13 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
           user.providerStatus = 'rejected';
         } else {
           user.driverStatus = 'rejected';
+          user.driverApplicationStatus = 'rejected';
+          user.driverApprovedServices = [];
+          user.driverReviewedAt = new Date().toISOString();
         }
         if (user.accountType === role) {
           user.status = 'rejected';
+          if (req.body?.reason) user.rejectionReason = String(req.body.reason).trim().slice(0, 400);
         }
       }
       return user;
@@ -242,6 +255,11 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
 
     if (!updated) {
       return res.status(404).json({ error: 'User not found.' });
+    }
+
+    if (role === 'driver' && typeof syncDriverApplicationsForUser === 'function') {
+      await syncDriverApplicationsForUser(updated, decision, req.user.id);
+      broadcastEvent?.('driver:application_reviewed', { userId, role, status: decision });
     }
 
     await recordAdminAudit?.(req, 'role.application_reviewed', 'user', userId, { role, decision, reasonProvided: Boolean(String(req.body?.reason || '').trim()) });

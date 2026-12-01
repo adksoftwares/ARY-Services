@@ -19,7 +19,7 @@ const initialServices = [
 ];
 
 function AdminPortal() {
-  const { currentUser, openAuthModal, logout, switchRole } = useAuth();
+  const { currentUser, openAuthModal, logout } = useAuth();
   const navigate = useNavigate();
   const [adminUsers, setAdminUsers] = useState([]);
   const [services, setServices] = useState(initialServices);

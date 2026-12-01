@@ -29,7 +29,7 @@ import { LanguageProvider } from '../../utils/i18n';
 import { App } from '@capacitor/app';
 
 function DriverPortal() {
-  const { currentUser, openAuthModal, logout, switchRole } = useAuth();
+  const { currentUser, openAuthModal, logout } = useAuth();
   const navigate = useNavigate();
   const [notice, setNotice] = useState('');
   const [activeTab, setActiveTab] = useState('cockpit'); // 'cockpit' | 'trips' | 'streams' | 'profile'
@@ -219,14 +219,33 @@ function DriverPortal() {
               </div>
             </div>
 
-            <Button
-              variant="primary"
-              size="lg"
-              onClick={() => openAuthModal('login')}
-              style={{ width: '100%', minHeight: 52, fontSize: '1rem', fontWeight: 800, borderRadius: 14 }}
-            >
-              <LogIn size={18} /> Sign in to Driver Cockpit
-            </Button>
+            <div style={{ display: 'grid', gap: 10, width: '100%' }}>
+              <Button
+                variant="primary"
+                size="lg"
+                onClick={() => openAuthModal('login')}
+                style={{ width: '100%', minHeight: 52, fontSize: '1rem', fontWeight: 800, borderRadius: 14 }}
+              >
+                <LogIn size={18} /> Sign in to Driver Cockpit
+              </Button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('register')}
+                style={{
+                  width: '100%',
+                  minHeight: 46,
+                  borderRadius: 14,
+                  border: '1.5px solid #cbd5e1',
+                  background: 'transparent',
+                  color: 'inherit',
+                  fontSize: '0.94rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Register New Driver Account
+              </button>
+            </div>
           </section>
         </main>
       )}

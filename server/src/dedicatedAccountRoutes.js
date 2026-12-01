@@ -133,7 +133,7 @@ export function registerDedicatedAccountRoutes(app, {
     try {
       const users = await getUsers();
       const verifiedProviders = users
-        .filter(u => u.accountType === 'provider' && u.verified)
+        .filter(u => u.accountType === 'provider' && u.status === 'active')
         .map(({ passwordHash: _, ...p }) => p);
 
       const products = await getGroceryProducts();

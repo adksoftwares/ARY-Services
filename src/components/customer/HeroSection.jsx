@@ -317,7 +317,7 @@ export default function HeroSection({
           </div>
 
           <div className="ary-popular-cards-scroll">
-            {safePopularProviders.slice(0, 6).map(p => (
+            {safePopularProviders.slice(0, 12).map(p => (
               <div key={p.id} className="ary-popular-card">
                 <div className="ary-card-top">
                   <Avatar name={p.fullName} size="md" isOnline={p.isOnline === true} />

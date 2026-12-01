@@ -26,7 +26,6 @@ export default function ProviderProfile({
   onToggleSound,
   vibrationEnabled = true,
   onToggleVibration,
-  onSwitchRole,
   onLogout
 }) {
   const [bankDetails, setBankDetails] = useState({ bankName: '', bankAccountName: '', bankBranch: '', bankAccount: '', accountLast4: '', hasBankAccount: false });
@@ -139,8 +138,8 @@ export default function ProviderProfile({
             <span style={{ fontFamily: 'monospace', color: 'var(--color-neutral-600, #475569)' }}>{currentUser?.id || '—'}</span>
           </div>
           <div>
-            <span style={{ color: 'var(--color-neutral-500, #64748b)', fontSize: '0.75rem', display: 'block' }}>Registered Roles</span>
-            <b style={{ color: 'var(--color-brand-700, #174d3d)' }}>{(currentUser?.roles || ['provider']).join(', ')}</b>
+            <span style={{ color: 'var(--color-neutral-500, #64748b)', fontSize: '0.75rem', display: 'block' }}>Account Type</span>
+            <b style={{ color: 'var(--color-brand-700, #174d3d)' }}>SERVICE PROVIDER</b>
           </div>
         </div>
       </Card>
@@ -282,7 +281,7 @@ export default function ProviderProfile({
       {/* 5. Display, Language & Account Actions */}
       <Card style={{ padding: '20px' }}>
         <h3 style={{ margin: '0 0 14px', fontSize: '1rem', color: 'var(--color-neutral-900, #0f172a)' }}>
-          Preferences & Role Switching
+          Preferences & Session
         </h3>
 
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 20 }}>
@@ -291,26 +290,6 @@ export default function ProviderProfile({
         </div>
 
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', paddingTop: 14, borderTop: '1px solid var(--color-border-subtle, #edf2ee)' }}>
-          {(currentUser?.roles || []).includes('customer') && (
-            <Button
-              variant="outline"
-              onClick={async () => {
-                try {
-                  await onSwitchRole?.('customer');
-                  if (window.location.pathname.endsWith('provider.html')) {
-                    window.location.href = '/';
-                  } else {
-                    setBankNotice('Customer role session activated. Open the ARY Customer app to continue.');
-                  }
-                } catch (err) {
-                  setBankError(err?.message || 'Could not switch role.');
-                }
-              }}
-            >
-              <ArrowLeftRight size={14} /> Switch to Customer Mode
-            </Button>
-          )}
-
           <Button
             variant="danger"
             onClick={onLogout}

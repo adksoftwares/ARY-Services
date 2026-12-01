@@ -115,6 +115,7 @@ export default function AdminApplications({
 
     // 2. Role applications
     for (const r of roleApps) {
+      const appStatus = r.application?.status || r.status || 'pending';
       list.push({
         id: `role-${r.userId}-${r.role}`,
         rawId: r.userId,
@@ -126,8 +127,8 @@ export default function AdminApplications({
         serviceNetwork: r.role === 'provider'
           ? `Provider: ${r.application?.details?.categoryName || r.application?.details?.category || 'General Services'}`
           : 'Driver & Delivery Network',
-        status: r.status || 'pending',
-        appliedAt: r.requestedAt || r.application?.requestedAt || null,
+        status: appStatus,
+        appliedAt: r.requestedAt || r.application?.requestedAt || r.application?.submittedAt || null,
         details: r.application?.details || {},
         nicNumber: r.application?.details?.nicNumber || 'Not provided'
       });
@@ -192,10 +193,11 @@ export default function AdminApplications({
   async function handleDecide(item, decision, reason = '') {
     if (!currentUser?.token || !item || item.rawId === null || item.rawId === undefined || !['approved', 'rejected', 'active'].includes(decision) || busyId) return;
     const normalizedDecision = decision === 'active' ? 'approved' : decision;
+    const nextUserStatus = normalizedDecision === 'approved' ? 'active' : 'rejected';
     setBusyId(item.id);
     try {
       if (item.kind === 'driver') {
-        const res = await fetch(`${API_BASE}/admin/driver-applications/${item.rawId}`, {
+        const res = await fetch(`${API_BASE}/admin/driver-applications/${encodeURIComponent(item.rawId)}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -203,32 +205,43 @@ export default function AdminApplications({
           },
           body: JSON.stringify({ status: normalizedDecision, reason })
         });
-        if (!res.ok) throw new Error('Failed to update driver application.');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to update driver application.');
+        setDriverApps(prev => prev.map(d => (String(d.id) === String(item.rawId) ? { ...d, status: normalizedDecision } : d)));
       } else if (item.kind === 'role') {
-        const res = await fetch(`${API_BASE}/admin/role-applications/${encodeURIComponent(item.rawId)}/${item.role}`, {
+        const res = await fetch(`${API_BASE}/admin/role-applications/${encodeURIComponent(item.rawId)}/${encodeURIComponent(item.role)}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${currentUser.token}`
           },
-          body: JSON.stringify({ status: decision, reason })
+          body: JSON.stringify({ status: normalizedDecision, reason })
         });
-        if (!res.ok) throw new Error('Failed to update role application.');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to update role application.');
+        setRoleApps(prev => prev.map(r => (
+          String(r.userId) === String(item.rawId) && r.role === item.role
+            ? { ...r, status: normalizedDecision, application: { ...(r.application || {}), status: normalizedDecision } }
+            : r
+        )));
       } else if (item.kind === 'provider') {
-        const res = await fetch(`${API_BASE}/admin/users/${item.rawId}/status`, {
+        const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(item.rawId)}/status`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${currentUser.token}`
           },
-          body: JSON.stringify({ status: normalizedDecision === 'approved' ? 'active' : 'rejected' })
+          body: JSON.stringify({ status: nextUserStatus, reason })
         });
-        if (!res.ok) throw new Error('Failed to update provider status.');
-        onRefreshUsers?.();
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Failed to update provider status.');
       }
 
       onNotice?.(`Application ${normalizedDecision === 'approved' ? 'Approved' : 'Rejected'} for ${item.applicantName || 'applicant'}`);
-      await fetchApplications();
+      await Promise.all([
+        fetchApplications(),
+        typeof onRefreshUsers === 'function' ? Promise.resolve(onRefreshUsers()) : Promise.resolve()
+      ]);
     } catch (e) {
       onNotice?.(`Error: ${e.message || 'Could not update application.'}`);
     } finally {
@@ -271,7 +284,7 @@ export default function AdminApplications({
 
         {/* Filter Controls */}
         <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ maxWidth: 480, flex: 1 }}>
+          <div style={{ width: '100%', maxWidth: 480, minWidth: 0, overflowX: 'auto' }}>
             <SegmentedControl
               options={typeOptions}
               value={typeFilter}
@@ -279,7 +292,7 @@ export default function AdminApplications({
             />
           </div>
 
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', width: '100%' }}>
             {['pending', 'all', 'approved', 'rejected'].map(st => (
               <button
                 key={st}

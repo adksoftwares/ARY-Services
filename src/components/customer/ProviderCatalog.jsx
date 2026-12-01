@@ -35,11 +35,11 @@ export default function ProviderCatalog({
   const [sortBy, setSortBy] = useState('recommended'); // 'recommended' | 'rating' | 'price' | 'distance'
   const [minRating, setMinRating] = useState(0);
   const [maxPrice, setMaxPrice] = useState(10000);
-  const [maxDistance, setMaxDistance] = useState(50);
+  const [maxDistance, setMaxDistance] = useState(500);
   const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
 
   // Pagination / Load more
-  const [visibleCount, setVisibleCount] = useState(6);
+  const [visibleCount, setVisibleCount] = useState(12);
 
   // Provider Detail View Modal
   const [selectedProviderDetail, setSelectedProviderDetail] = useState(null);
@@ -115,12 +115,12 @@ export default function ProviderCatalog({
   const displayedProviders = filteredProviders.slice(0, visibleCount);
   const hasMore = visibleCount < filteredProviders.length;
 
-  const activeFiltersCount = (minRating > 0 ? 1 : 0) + (maxPrice < 10000 ? 1 : 0) + (maxDistance < 50 ? 1 : 0);
+  const activeFiltersCount = (minRating > 0 ? 1 : 0) + (maxPrice < 10000 ? 1 : 0) + (maxDistance < 500 ? 1 : 0);
 
   function resetFilters() {
     setMinRating(0);
     setMaxPrice(10000);
-    setMaxDistance(50);
+    setMaxDistance(500);
     setSortBy('recommended');
   }
 
@@ -419,12 +419,12 @@ export default function ProviderCatalog({
           <div className="filter-section">
             <div className="filter-label-row">
               <label className="filter-label">Maximum Distance</label>
-              <b>Within {maxDistance} km</b>
+              <b>{maxDistance >= 500 ? 'Island-wide' : `Within ${maxDistance} km`}</b>
             </div>
             <input
               type="range"
               min="5"
-              max="50"
+              max="500"
               step="5"
               value={maxDistance}
               onChange={e => setMaxDistance(Number(e.target.value))}
@@ -433,7 +433,7 @@ export default function ProviderCatalog({
             />
             <div className="range-bounds">
               <span>5 km</span>
-              <span>50 km</span>
+              <span>Island-wide</span>
             </div>
           </div>
         </div>

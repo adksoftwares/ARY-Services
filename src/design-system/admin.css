@@ -702,12 +702,38 @@
 
 @media (max-width: 768px) {
   .admin-topbar {
-    padding: 0 16px;
+    padding: 8px 12px;
+    height: auto;
+    min-height: 58px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .admin-topbar-left {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .admin-breadcrumbs {
+    font-size: 0.82rem;
+    gap: 5px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .admin-topbar-actions {
+    gap: 6px;
+    flex-wrap: wrap;
+    max-width: 100%;
+    margin-left: auto;
   }
 
   .admin-page-container {
-    padding: 16px;
-    gap: 16px;
+    padding: 12px;
+    gap: 14px;
+    overflow-x: hidden;
   }
 
   .admin-search-wrapper {

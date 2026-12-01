@@ -244,8 +244,34 @@ export default function AdminWorkspace({
         throw new Error(data.error || 'Failed to update user status.');
       }
 
-      setAdminUsers(prev => prev.map(u => (u.id === userId ? { ...u, status: newStatus } : u)));
+      setAdminUsers(prev => prev.map(u => (u.id === userId ? {
+        ...u,
+        status: newStatus,
+        ...(newStatus === 'active' && ['provider', 'driver'].includes(u.accountType) ? { kycStatus: 'verified' } : {})
+      } : u)));
+      fetchAdminUsers?.();
       onNotice?.(newStatus === 'active' ? `Approved: "${userName}" is now active.` : `Status updated to ${newStatus}.`);
+    } catch (e) {
+      onNotice?.(`Error: ${e.message}`);
+    }
+  }
+
+  // Action: Purge all non-admin accounts
+  async function handlePurgeNonAdminUsers() {
+    if (!currentUser?.token) return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/users/purge-non-admin`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${currentUser.token}`
+        }
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to purge non-admin accounts.');
+      }
+      await fetchAdminUsers?.();
+      onNotice?.(data.message || 'All non-admin accounts removed.');
     } catch (e) {
       onNotice?.(`Error: ${e.message}`);
     }
@@ -273,7 +299,7 @@ export default function AdminWorkspace({
   }
 
   // Action: Reset User Password
-  async function handleResetPassword(userId, password) {
+  async function handleResetPassword(userId, newPassword) {
     if (!currentUser?.token) return;
     const res = await fetch(`${API_BASE}/admin/users/${userId}/reset-password`, {
       method: 'POST',
@@ -281,7 +307,7 @@ export default function AdminWorkspace({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${currentUser.token}`
       },
-      body: JSON.stringify({ password })
+      body: JSON.stringify({ newPassword })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -636,6 +662,7 @@ export default function AdminWorkspace({
               onRefresh={fetchAdminUsers}
               onUpdateStatus={handleUpdateUserStatus}
               onDeleteUser={handleDeleteUser}
+              onPurgeNonAdmin={handlePurgeNonAdminUsers}
               onResetPassword={handleResetPassword}
             />
           )}

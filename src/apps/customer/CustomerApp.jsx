@@ -399,6 +399,7 @@ function CustomerWorkspace() {
         params.set('lat', String(location.lat));
         params.set('lng', String(location.lng));
       }
+      params.set('radiusKm', 'all');
       const response = await fetch(`${API_BASE}/providers?${params.toString()}`);
       if (!response.ok) throw new Error('Could not load service providers.');
       const data = await response.json().catch(() => ({}));
@@ -489,6 +490,21 @@ function CustomerWorkspace() {
     fetchProviders();
   }, [fetchProviders]);
 
+  // Auto-refresh providers list when user returns to tab/app (picks up newly Admin-approved providers immediately)
+  useEffect(() => {
+    const refreshCatalogOnReturn = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchProviders();
+      }
+    };
+    window.addEventListener('focus', refreshCatalogOnReturn);
+    document.addEventListener('visibilitychange', refreshCatalogOnReturn);
+    return () => {
+      window.removeEventListener('focus', refreshCatalogOnReturn);
+      document.removeEventListener('visibilitychange', refreshCatalogOnReturn);
+    };
+  }, [fetchProviders]);
+
   useEffect(() => {
     fetchBookings();
     return () => { bookingRequestRef.current += 1; };
@@ -497,6 +513,7 @@ function CustomerWorkspace() {
   useEffect(() => {
     if (!currentUser?.token) return undefined;
     const refresh = () => fetchBookings();
+    const refreshProviders = () => fetchProviders();
     return subscribeToAppEvents(currentUser.token, {
       'booking:created': refresh,
       'booking:status_updated': refresh,
@@ -505,9 +522,13 @@ function CustomerWorkspace() {
       'booking:quote_decided': refresh,
       'booking:reschedule_requested': refresh,
       'booking:reschedule_decided': refresh,
-      'review:submitted': refresh
+      'review:submitted': refresh,
+      'user:status_changed': refreshProviders,
+      'user:registered': refreshProviders,
+      'user:role_application_reviewed': refreshProviders,
+      'provider:service_request_reviewed': refreshProviders
     });
-  }, [currentUser?.token, fetchBookings]);
+  }, [currentUser?.token, fetchBookings, fetchProviders]);
 
   const handleCategorySelect = (category, searchTerm = query) => {
     setSelectedCategory(category);

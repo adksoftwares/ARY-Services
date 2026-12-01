@@ -10,6 +10,7 @@ import { summarizeMarketplaceOperations } from './marketplaceOperations.js';
 
 import {
   getUsers,
+  saveUsers,
   addUser,
   updateUser,
   deleteUser,
@@ -41,7 +42,7 @@ import { sendOtp, verifyOtp, normalizePhone, setOtpStoragePool } from './otpServ
 import { subscribeToEvents, broadcastEvent } from './eventHub.js';
 import { calculateDistanceKm, estimateEtaMinutes, resolveCoordinatesFromLocation, searchSriLankaLocations, reverseGeocodeLocation } from './geoService.js';
 import { issueSecurityChallenge, verifySecurityChallenge, setSecurityChallengeStoragePool } from './securityShield.js';
-import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob } from './driverServiceRoutes.js';
+import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, syncDriverApplicationsForUser, removeDriverRecordsForUser } from './driverServiceRoutes.js';
 import { registerGroceryRoutes } from './groceryRoutes.js';
 import { registerRoleAccessRoutes } from './roleAccessRoutes.js';
 import { registerDedicatedAccountRoutes } from './dedicatedAccountRoutes.js';
@@ -344,7 +345,7 @@ app.patch('/api/notifications/:id/read', requireAuth, async (req, res) => {
 });
 
 registerDriverServiceRoutes(app, { requireAuth, requireAdmin, broadcastEvent: publishEvent, getBookings, getUsers, updateUser, recordAdminAudit });
-registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent: publishEvent, recordAdminAudit });
+registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent: publishEvent, recordAdminAudit, syncDriverApplicationsForUser });
 registerGroceryRoutes(app, { requireAuth, broadcastEvent: publishEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, isAdminAuthorized: isDesignatedSuperAdmin });
 registerDedicatedAccountRoutes(app, {
   requireAuth,
@@ -1019,6 +1020,9 @@ app.get('/api/providers', async (req, res) => {
           result = result.map(p => ({ ...p, isIslandWideFallback: true }));
         }
       }
+    } else {
+      // Show newest verified providers before older seed/fallback entries
+      result.reverse();
     }
 
     res.json({
@@ -2423,7 +2427,7 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
 app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body || {}; // 'active' | 'pending' | 'rejected'
+    const { status, reason } = req.body || {}; // 'active' | 'pending' | 'rejected'
 
     if (!['active', 'pending', 'rejected'].includes(status)) {
       return res.status(400).json({ error: 'Invalid status value. Must be active, pending, or rejected.' });
@@ -2431,16 +2435,40 @@ app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
 
     const updated = await updateUser(id, u => {
       u.status = status;
+      const now = new Date().toISOString();
       if (status === 'active' && ['provider', 'driver'].includes(u.accountType)) {
         u.kycStatus = 'verified';
+        if (u.accountType === 'provider') u.providerStatus = 'active';
+        if (u.accountType === 'driver') {
+          u.driverStatus = 'active';
+          u.driverApplicationStatus = 'approved';
+          u.driverReviewedAt = now;
+          if (Array.isArray(u.driverServices) && u.driverServices.length) {
+            u.driverApprovedServices = [...u.driverServices];
+          }
+        }
         if (u.roleApplications?.[u.accountType]) {
           u.roleApplications[u.accountType].status = 'approved';
-          u.roleApplications[u.accountType].reviewedAt = new Date().toISOString();
+          u.roleApplications[u.accountType].reviewedAt = now;
         }
+        delete u.rejectionReason;
       } else if (status === 'rejected' && ['provider', 'driver'].includes(u.accountType)) {
+        if (u.accountType === 'provider') u.providerStatus = 'rejected';
+        if (u.accountType === 'driver') {
+          u.driverStatus = 'rejected';
+          u.driverApplicationStatus = 'rejected';
+          u.driverApprovedServices = [];
+          u.driverReviewedAt = now;
+        }
         if (u.roleApplications?.[u.accountType]) {
           u.roleApplications[u.accountType].status = 'rejected';
-          u.roleApplications[u.accountType].reviewedAt = new Date().toISOString();
+          u.roleApplications[u.accountType].reviewedAt = now;
+          if (typeof reason === 'string' && reason.trim()) {
+            u.roleApplications[u.accountType].reason = reason.trim().slice(0, 400);
+          }
+        }
+        if (typeof reason === 'string' && reason.trim()) {
+          u.rejectionReason = reason.trim().slice(0, 400);
         }
       }
       return u;
@@ -2448,6 +2476,12 @@ app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
 
     if (!updated) {
       return res.status(404).json({ error: 'User not found.' });
+    }
+
+    if (updated.accountType === 'driver') {
+      const driverDecision = status === 'active' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending';
+      await syncDriverApplicationsForUser(updated, driverDecision, req.user.id);
+      publishEvent('driver:application_reviewed', { userId: id, status: driverDecision });
     }
 
     await recordAdminAudit(req, 'account.status_changed', 'user', id, { accountType: updated.accountType, to: status });
@@ -2481,6 +2515,34 @@ app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
   }
 });
 
+// Admin: Purge all non-admin (demo/customer/provider/driver) accounts cleanly
+app.post('/api/admin/users/purge-non-admin', requireAdmin, async (req, res) => {
+  try {
+    const users = await getUsers();
+    const adminsOnly = users.filter(u =>
+      u && (u.accountType === 'admin' || u.email === 'arikarran14@gmail.com' || u.id === 'ary-bootstrap-admin')
+    );
+    const removedUsers = users.filter(u => !adminsOnly.includes(u));
+    await saveUsers(adminsOnly);
+    for (const removed of removedUsers) {
+      if (removed?.id) {
+        await removeDriverRecordsForUser(removed.id).catch(() => {});
+      }
+    }
+    await recordAdminAudit(req, 'account.purge_non_admin', 'system', 'users', { removedCount: removedUsers.length });
+    publishEvent('user:status_changed', { purgedCount: removedUsers.length });
+    res.json({
+      status: 'ok',
+      removedCount: removedUsers.length,
+      remainingUsers: adminsOnly.length,
+      message: `Removed ${removedUsers.length} non-admin account(s).`
+    });
+  } catch (err) {
+    console.error('Purge non-admin accounts error:', err);
+    res.status(500).json({ error: 'Could not purge non-admin accounts.' });
+  }
+});
+
 // Admin: Delete user (PROTECTED BY REQUIRE_ADMIN)
 app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
   try {
@@ -2492,11 +2554,14 @@ app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
       return res.status(404).json({ error: 'User not found.' });
     }
 
-    if (target.email === 'arikarran14@gmail.com' || target.id === 'user-admin-arikarran') {
+    if (target.email === 'arikarran14@gmail.com' || target.id === 'user-admin-arikarran' || target.accountType === 'admin') {
       return res.status(403).json({ error: 'Super Admin account cannot be deleted.' });
     }
 
     await deleteUser(id);
+    await removeDriverRecordsForUser(id).catch(() => {});
+    await recordAdminAudit(req, 'account.deleted', 'user', id, { accountType: target.accountType });
+    publishEvent('user:status_changed', { userId: id, status: 'deleted' });
 
     res.json({ status: 'ok', message: 'Account removed successfully.' });
   } catch (err) {
@@ -2508,13 +2573,14 @@ app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
 app.post('/api/admin/users/:id/reset-password', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { newPassword } = req.body || {};
+    const { newPassword, password } = req.body || {};
+    const effectiveNewPassword = typeof newPassword === 'string' && newPassword.trim() ? newPassword : password;
 
-    if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 6) {
+    if (!effectiveNewPassword || typeof effectiveNewPassword !== 'string' || effectiveNewPassword.trim().length < 6) {
       return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
     }
 
-    const trimmedPassword = newPassword.trim();
+    const trimmedPassword = effectiveNewPassword.trim();
     const newPasswordHash = hashPassword(trimmedPassword);
 
     const users = await getUsers();

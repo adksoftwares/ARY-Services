@@ -36,6 +36,7 @@ export default function AdminUsers({
   onRefresh,
   onUpdateStatus,
   onDeleteUser,
+  onPurgeNonAdmin,
   onResetPassword
 }) {
   const users = Array.isArray(adminUsers) ? adminUsers.filter(user => user && typeof user === 'object') : [];
@@ -57,6 +58,9 @@ export default function AdminUsers({
   const [resetUser, setResetUser] = useState(null);
   const [deleteUser, setDeleteUser] = useState(null);
   const [suspendConfirmUser, setSuspendConfirmUser] = useState(null);
+  const [purgeConfirmOpen, setPurgeConfirmOpen] = useState(false);
+
+  const nonAdminCount = users.filter(u => u.accountType !== 'admin').length;
 
   // Filter and sort logic
   const filteredUsers = useMemo(() => {
@@ -152,8 +156,8 @@ export default function AdminUsers({
             />
           </div>
 
-          {/* Quick Stats Pill & Refresh */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {/* Quick Stats Pill, Refresh & Purge */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span role="status" aria-live="polite" style={{ fontSize: '0.82rem', color: 'var(--color-neutral-500, #64748b)' }}>
               Showing <b>{filteredUsers.length}</b> of <b>{users.length}</b> accounts
             </span>
@@ -161,6 +165,11 @@ export default function AdminUsers({
             <Button variant="ghost" size="sm" onClick={onRefresh} loading={isLoadingUsers}>
               <RefreshCw size={14} /> Refresh
             </Button>
+            {typeof onPurgeNonAdmin === 'function' && nonAdminCount > 0 && (
+              <Button variant="danger" size="sm" onClick={() => setPurgeConfirmOpen(true)}>
+                <Trash2 size={14} /> Remove All ({nonAdminCount})
+              </Button>
+            )}
           </div>
         </div>
 
@@ -292,7 +301,7 @@ export default function AdminUsers({
                           variant={user.accountType === 'admin' ? 'warning' : user.accountType === 'provider' ? 'brand' : user.accountType === 'driver' ? 'accent' : 'neutral'}
                           dot={false}
                         >
-                          {[...new Set([user.accountType, ...(Array.isArray(user.roles) ? user.roles : [])])].filter(Boolean).map(role => String(role).toUpperCase()).join(' / ')}
+                          {String(user.accountType || 'customer').toUpperCase()}
                         </Badge>
                       </td>
 
@@ -524,6 +533,20 @@ export default function AdminUsers({
         title="Suspend Platform Account?"
         message={`Are you sure you want to suspend access for "${suspendConfirmUser?.fullName}"? Their account will be deactivated immediately.`}
         confirmLabel="Suspend Account"
+        isDanger={true}
+      />
+
+      {/* Purge All Non-Admin Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={purgeConfirmOpen}
+        onClose={() => setPurgeConfirmOpen(false)}
+        onConfirm={async () => {
+          setPurgeConfirmOpen(false);
+          await onPurgeNonAdmin?.();
+        }}
+        title="Remove All Non-Admin Accounts?"
+        message={`This will permanently delete all ${nonAdminCount} non-admin account(s) (Customer, Service Provider, Driver, and demo accounts) while preserving Super Admin.`}
+        confirmLabel="Delete All Non-Admin"
         isDanger={true}
       />
     </div>
