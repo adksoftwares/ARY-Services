@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   X,
@@ -153,6 +153,13 @@ export default function AuthModal({ onNotice, portal = null }) {
   // Loading States
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [regCoords, setRegCoords] = useState(null);
+  const modalBodyRef = useRef(null);
+
+  useEffect(() => {
+    if (modalBodyRef.current) {
+      modalBodyRef.current.scrollTop = 0;
+    }
+  }, [authMode, isAuthModalOpen]);
 
   if (!isAuthModalOpen) return null;
 
@@ -326,9 +333,10 @@ export default function AuthModal({ onNotice, portal = null }) {
           </div>
         )}
 
-        {authError && <div className="auth-error-msg">{authError}</div>}
+        <div ref={modalBodyRef} className="auth-modal-body">
+          {authError && <div className="auth-error-msg" style={{ margin: '12px 16px 0' }}>{authError}</div>}
 
-        {authMode === 'login' || authMode === 'admin' ? (
+          {authMode === 'login' || authMode === 'admin' ? (
           <div>
             {authMode === 'admin' && (
               <div style={{
@@ -419,7 +427,7 @@ export default function AuthModal({ onNotice, portal = null }) {
                       style={{
                         background: 'none',
                         border: 0,
-                        color: 'var(--brand-primary, #ffffff)',
+                        color: 'var(--ary-brand-strong, #15803d)',
                         fontWeight: 700,
                         cursor: 'pointer',
                         textDecoration: 'underline',
@@ -526,7 +534,7 @@ export default function AuthModal({ onNotice, portal = null }) {
                     style={{
                       background: 'none',
                       border: 0,
-                      color: 'var(--brand-primary, #ffffff)',
+                      color: 'var(--ary-brand-strong, #15803d)',
                       fontWeight: 700,
                       cursor: 'pointer',
                       textDecoration: 'underline',
@@ -556,6 +564,8 @@ export default function AuthModal({ onNotice, portal = null }) {
                   <input
                     required
                     type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
                     value={regPhone}
                     onChange={e => setRegPhone(e.target.value)}
                     placeholder="e.g. 077 765 4321"
@@ -778,7 +788,7 @@ export default function AuthModal({ onNotice, portal = null }) {
                     style={{
                       background: 'none',
                       border: 0,
-                      color: 'var(--brand-primary, #ffffff)',
+                      color: 'var(--ary-brand-strong, #15803d)',
                       fontWeight: 700,
                       cursor: 'pointer',
                       textDecoration: 'underline',
@@ -793,6 +803,7 @@ export default function AuthModal({ onNotice, portal = null }) {
             )}
           </form>
         ) : null}
+        </div>
       </div>
     </div>
   );
