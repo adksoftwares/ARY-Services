@@ -77,14 +77,79 @@ export default function AuthModal({ onNotice, portal = null }) {
     }
   }, [currentPortal, isAuthModalOpen, setAuthMode]);
 
-  function handleFileUpload(e, setter) {
-    const file = e.target.files?.[0];
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = event => resolve(event.target.result);
+      reader.onerror = () => reject(new Error('Could not read the selected file.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function compressImageDataUrl(dataUrl, maxDimension = 1280, maxChars = 420000) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDimension / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        for (const quality of [0.8, 0.65, 0.5, 0.35]) {
+          const compressed = canvas.toDataURL('image/jpeg', quality);
+          if (compressed.length <= maxChars || quality === 0.35) {
+            resolve(compressed);
+            return;
+          }
+        }
+      };
+      img.onerror = () => reject(new Error('Selected image could not be processed.'));
+      img.src = dataUrl;
+    });
+  }
+
+  async function handleFileUpload(e, setter) {
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setter(event.target.result);
-    };
-    reader.readAsDataURL(file);
+    setAuthError('');
+
+    const isImage = typeof file.type === 'string' && file.type.startsWith('image/');
+    const maxRawNonImageBytes = 700 * 1024;
+    if (!isImage && file.size > maxRawNonImageBytes) {
+      input.value = '';
+      setter('');
+      setAuthError('PDF document is too large. Please upload a PDF under 700 KB or a photo image.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      input.value = '';
+      setter('');
+      setAuthError('Selected file is over 10 MB. Please choose a smaller photo or PDF.');
+      return;
+    }
+
+    try {
+      const rawDataUrl = await readFileAsDataUrl(file);
+      const finalDataUrl = isImage ? await compressImageDataUrl(rawDataUrl) : rawDataUrl;
+      if (typeof finalDataUrl === 'string' && finalDataUrl.length > 1024 * 1024) {
+        input.value = '';
+        setter('');
+        setAuthError('Document stays too large after compression. Please upload a smaller image.');
+        return;
+      }
+      setter(finalDataUrl);
+    } catch (err) {
+      input.value = '';
+      setAuthError(getFriendlyErrorMessage(err, 'Could not process the uploaded document.'));
+    }
   }
 
   // Loading States

@@ -168,7 +168,7 @@ export function AuthProvider({ children, defaultPortal = null }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone, shieldToken: token })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || 'Failed to send OTP code.');
     }
@@ -197,7 +197,7 @@ export function AuthProvider({ children, defaultPortal = null }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone, otp, fullName, location, registrationToken })
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || 'Verification failed.');
     }
@@ -216,7 +216,7 @@ export function AuthProvider({ children, defaultPortal = null }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier, password })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         if (data.accountStatus === 'pending' || (data.error && data.error.includes('pending'))) {
@@ -256,9 +256,12 @@ export function AuthProvider({ children, defaultPortal = null }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
+      if (res.status === 413) {
+        throw new Error(data.error || 'Uploaded document is too large. Please use a smaller photo or PDF under 700 KB.');
+      }
       throw new Error(data.error || 'Registration failed.');
     }
 

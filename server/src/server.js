@@ -109,7 +109,7 @@ app.use(cors({
   },
   credentials: true
 }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '4mb' }));
 
 // Path normalizer: ensures Express routes with /api prefix match even if Vercel Services rewrite strips /api
 app.use((req, _res, next) => {
@@ -636,18 +636,19 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       nicDocument,
       tradeCertificate,
       driverServices = []
-    } = req.body;
+    } = req.body || {};
 
     if (String(accountType).toLowerCase() === 'admin') {
       return res.status(403).json({ error: 'Admin accounts can only be provisioned by an existing authorized administrator.' });
     }
     const role = ['customer', 'provider', 'driver'].includes(accountType) ? accountType : 'customer';
-    const cleanEmail = email ? email.trim().toLowerCase() : null;
-    const cleanPhone = phone ? phone.trim() : (cleanEmail ? cleanEmail.split('@')[0] : '');
-    const cleanLocation = (location || '').trim();
+    const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
+    const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
+    const cleanPhone = typeof phone === 'string' && phone.trim() ? phone.trim() : (cleanEmail ? cleanEmail.split('@')[0] : '');
+    const cleanLocation = typeof location === 'string' ? location.trim() : '';
     const effectivePassword = password ? String(password) : null;
 
-    if (!fullName || (role === 'customer' && !cleanPhone) || !effectivePassword || effectivePassword.length < 6) {
+    if (!cleanFullName || (role === 'customer' && !cleanPhone) || !effectivePassword || effectivePassword.length < 6) {
       return res.status(400).json({
         error: role === 'customer'
           ? 'Name, mobile number and a password of at least 6 characters are required.'
@@ -748,7 +749,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
 
     const newUser = {
       id: 'user-' + Date.now(),
-      fullName: fullName.trim(),
+      fullName: cleanFullName,
       phone: cleanPhone,
       email: cleanEmail,
       location: cleanLocation || null,
@@ -2546,6 +2547,20 @@ app.post('/api/admin/users/:id/reset-password', requireAdmin, async (req, res) =
 });
 
 app.use((err, _req, res, _next) => {
+  if (!err) return res.status(500).json({ error: 'Internal server error.' });
+  const status = Number(err.status || err.statusCode);
+  if (err.type === 'entity.too.large' || status === 413) {
+    return res.status(413).json({ error: 'Uploaded verification document is too large. Please upload a smaller image or PDF.' });
+  }
+  if (err.type === 'entity.parse.failed' || (err instanceof SyntaxError && status === 400)) {
+    return res.status(400).json({ error: 'Invalid JSON request body.' });
+  }
+  if (err.message === 'Origin is not allowed by CORS.') {
+    return res.status(403).json({ error: 'Origin is not allowed by CORS.' });
+  }
+  if (Number.isInteger(status) && status >= 400 && status < 500) {
+    return res.status(status).json({ error: err.message || 'Bad request.' });
+  }
   console.error(err);
   res.status(500).json({ error: 'Internal server error.' });
 });
