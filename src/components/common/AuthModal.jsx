@@ -53,7 +53,6 @@ export default function AuthModal({ onNotice, portal = null }) {
     currentPortal === 'driver' ? 'driver' : currentPortal === 'provider' ? 'provider' : 'customer'
   ));
   const [regCategory, setRegCategory] = useState('electrical-repair');
-  const [regBaseCharge, setRegBaseCharge] = useState('');
   const [regNsnNumber, setRegNsnNumber] = useState('');
   const [regOperatingMode, setRegOperatingMode] = useState('mobile');
   const [regNicNumber, setRegNicNumber] = useState('');
@@ -217,7 +216,7 @@ export default function AuthModal({ onNotice, portal = null }) {
           regCategory === 'food-shops' ? 'Food Shops' :
           regCategory === 'grocery-products' ? 'Grocery Products / Mini Mart' : 'Other Services'
         ) : null,
-        baseCharge: regAccountType === 'provider' ? regBaseCharge : null,
+        baseCharge: null,
         nsnNumber: regAccountType === 'provider' ? regNsnNumber.trim() : null,
         operatingMode: regAccountType === 'provider' ? regOperatingMode : null,
         nicNumber: ['provider', 'driver'].includes(regAccountType) ? regNicNumber.trim() : null,
@@ -646,15 +645,24 @@ export default function AuthModal({ onNotice, portal = null }) {
                   </label>
                 </>}
 
-                {regAccountType === 'provider' && <label>
-                  <span>Base Service / Inspection Charge</span>
-                  <input
-                    type="text"
-                    value={regBaseCharge}
-                    onChange={e => setRegBaseCharge(e.target.value)}
-                    placeholder="e.g. LKR 1,500"
-                  />
-                </label>}
+                {regAccountType === 'provider' && (
+                  <div style={{
+                    background: '#f0fdf4',
+                    border: '1px solid #bbf7d0',
+                    borderRadius: 10,
+                    padding: '10px 12px',
+                    fontSize: '12px',
+                    color: '#166534',
+                    lineHeight: 1.45
+                  }}>
+                    Pricing is set <b>after Admin approval</b> inside your Provider app — add individual prices for each{' '}
+                    {regCategory === 'grocery-products'
+                      ? 'grocery product in Product Inventory.'
+                      : regCategory === 'food-shops'
+                        ? 'food & menu item in Menu & Rates.'
+                        : 'service you offer in Services & Rates.'}
+                  </div>
+                )}
 
                 {regAccountType === 'driver' && <section style={{background:'#f0f7f3',border:'1px solid #cfe3d6',borderRadius:10,padding:12,margin:'8px 0 12px'}}>
                   <b style={{fontSize:13,color: 'var(--brand-primary, #ffffff)'}}>Choose your driver services *</b>

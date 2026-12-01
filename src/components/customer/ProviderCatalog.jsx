@@ -244,16 +244,23 @@ export default function ProviderCatalog({
           <>
             <div className="providers-grid">
               {displayedProviders.map(provider => {
-                const selectedService = (Array.isArray(provider.approvedServices) ? provider.approvedServices : []).find(
-                  service => service && service.categorySlug === selectedCategory?.slug
-                );
+                const approvedList = Array.isArray(provider.approvedServices) ? provider.approvedServices.filter(Boolean) : [];
+                const selectedService = approvedList.find(
+                  service => selectedCategory?.slug && service.categorySlug === selectedCategory.slug
+                ) || approvedList[0] || null;
                 const serviceTitle = selectedService?.serviceName || provider.categoryName || selectedCategory?.name || 'General Services';
                 const operatingModeLabel = provider.operatingMode === 'shop' ? 'Shop-based' : provider.operatingMode === 'online' ? 'Online service' : provider.operatingMode === 'mobile' ? 'Mobile / on-location' : '';
+                const approvedPrices = approvedList
+                  .map(s => Number(String(s?.baseCharge ?? '').replace(/[^\d.]/g, '')))
+                  .filter(n => Number.isFinite(n) && n > 0);
                 const servicePrice = selectedService?.baseCharge;
                 const parsedServicePrice = servicePrice == null || servicePrice === '' ? NaN : Number(String(servicePrice).replace(/[^\d.]/g, ''));
-                const startingPrice = Number.isFinite(parsedServicePrice) && parsedServicePrice >= 0
+                const lowestApprovedPrice = approvedPrices.length > 0 ? Math.min(...approvedPrices) : NaN;
+                const startingPrice = Number.isFinite(parsedServicePrice) && parsedServicePrice > 0
                   ? `LKR ${parsedServicePrice.toLocaleString('en-LK')}`
-                  : provider.baseCharge || 'Contact for rate';
+                  : Number.isFinite(lowestApprovedPrice) && lowestApprovedPrice > 0
+                    ? `LKR ${lowestApprovedPrice.toLocaleString('en-LK')}`
+                    : provider.baseCharge || (provider.category === 'grocery-products' ? 'See store catalog' : 'Per-service rates');
                 const numericRating = Number(provider.rating);
                 const numericReviewCount = Number(provider.reviewCount);
                 const hasPublishedRating = Number.isFinite(numericRating) && numericRating >= 0 && numericRating <= 5 && Number.isFinite(numericReviewCount) && numericReviewCount > 0;

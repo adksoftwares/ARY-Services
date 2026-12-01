@@ -271,6 +271,10 @@ export default function ProviderDashboard({
     ? (providerReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / providerReviews.length).toFixed(1)
     : (currentUser?.reviewCount > 0 && currentUser?.rating != null ? Number(currentUser.rating).toFixed(1) : '—');
 
+  const isFoodShop = currentUser?.category === 'food-shops' ||
+    (Array.isArray(currentUser?.approvedServices) && currentUser.approvedServices.some(s => s?.categorySlug === 'food-shops'));
+  const servicesTabLabel = isFoodShop && !isGrocery ? 'Menu & Rates' : 'Services & Rates';
+
   // Navigation Items Definition
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -278,7 +282,7 @@ export default function ProviderDashboard({
     { id: 'schedule', label: 'Schedule', icon: Calendar },
     { id: 'wallet', label: 'Earnings & Wallet', icon: Wallet },
     { id: 'reviews', label: 'Client Reviews', icon: Star },
-    { id: 'services', label: 'Services Catalog', icon: Layers }
+    { id: 'services', label: servicesTabLabel, icon: Layers }
   ];
 
   if (isGrocery) {

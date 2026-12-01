@@ -24,16 +24,20 @@ export default function ProviderDetailModal({
   useEffect(() => { setSelectedServiceId(''); }, [provider?.id]);
   if (!isOpen || !provider) return null;
 
+  const approvedList = Array.isArray(provider.approvedServices)
+    ? provider.approvedServices.filter(service => service && typeof service === 'object' && !Array.isArray(service))
+    : [];
+  const hasPrimaryRate = provider.baseCharge !== null && provider.baseCharge !== undefined && String(provider.baseCharge).trim() !== '';
   const services = [
-    {
+    ...(hasPrimaryRate || approvedList.length === 0 ? [{
       id: 'primary',
       categorySlug: provider.category,
       categoryName: provider.categoryName || selectedCategory?.name || 'Primary Service',
       serviceName: provider.categoryName || selectedCategory?.name || 'Primary Service',
       baseCharge: provider.baseCharge ?? null,
       description: ''
-    },
-    ...(Array.isArray(provider.approvedServices) ? provider.approvedServices.filter(service => service && typeof service === 'object' && !Array.isArray(service)) : [])
+    }] : []),
+    ...approvedList
   ];
   const serviceKey = (service, index) => service.id !== null && service.id !== undefined && String(service.id).trim() !== '' ? String(service.id) : `service-${index}`;
   const selectedService = services.find((service, index) => serviceKey(service, index) === selectedServiceId) || services[0];

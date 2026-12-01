@@ -138,16 +138,22 @@ export default function ProviderServicesManager() {
 
   const available = categories;
 
+  const primarySlug = data.primaryCategory?.categorySlug || currentUser?.category || '';
+  const isFoodShop = primarySlug === 'food-shops' || categorySlug === 'food-shops';
+  const isGroceryShop = primarySlug === 'grocery-products';
+
   return (
     <div className="provider-services-manager-view ary-services-manager" data-workspace="provider-services" style={{ display: 'grid', gap: '20px' }}>
       {/* 1. Header Toolbar */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h2 style={{ margin: 0, fontSize: '1.25rem', color: 'var(--text-primary, #0f172a)', fontWeight: 800 }}>
-            Services & Trade Offerings
+            {primarySlug === 'food-shops' ? 'Food Menu & Item Rates' : 'Services & Individual Rates'}
           </h2>
           <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--text-secondary, #64748b)' }}>
-            Add individual services within any trade category. Each offering is reviewed by Admin before customers can book it.
+            {primarySlug === 'food-shops'
+              ? 'Add each food item or meal pack with its exact LKR price. Customers can see and order after Admin review.'
+              : 'Set your own individual service names and LKR rates after approval. Customers see your exact prices before booking.'}
           </p>
         </div>
 
@@ -156,13 +162,30 @@ export default function ProviderServicesManager() {
             variant="primary"
             onClick={() => setIsAddModalOpen(true)}
           >
-            <Plus size={16} /> Add Service Offering
+            <Plus size={16} /> {primarySlug === 'food-shops' ? 'Add Food Item & Rate' : 'Add Service & Rate'}
           </Button>
           <Button variant="ghost" onClick={load} loading={isLoading} disabled={isLoading}>
             <RefreshCw size={14} /> Refresh
           </Button>
         </div>
       </div>
+
+      {isGroceryShop && (
+        <div role="note" style={{
+          background: 'var(--color-brand-50, #f0fdf4)',
+          border: '1px solid var(--color-brand-200, #bbf7d0)',
+          color: 'var(--color-brand-800, #166534)',
+          padding: '12px 16px',
+          borderRadius: 'var(--radius-md, 10px)',
+          fontSize: '0.84rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10
+        }}>
+          <Info size={16} style={{ flexShrink: 0 }} />
+          <span><b>Grocery Store Pricing:</b> Add individual grocery products, weights, and exact LKR prices inside the <b>Product Inventory</b> tab (or More menu).</span>
+        </div>
+      )}
 
       {notice && (
         <div role="status" aria-live="polite" style={{
@@ -220,7 +243,11 @@ export default function ProviderServicesManager() {
               </Badge>
             </div>
             <p style={{ margin: '6px 0 0', fontSize: '0.82rem', color: 'var(--text-secondary, #475569)' }}>
-              Base charge: <b>{currentUser?.baseCharge ? formatLkr(currentUser.baseCharge) : 'Quote-based pricing'}</b>
+              {currentUser?.baseCharge
+                ? <>Base charge: <b>{formatLkr(currentUser.baseCharge)}</b></>
+                : (isGroceryShop
+                    ? 'Set prices per product in Product Inventory.'
+                    : 'Set individual rates per item/service below.')}
             </p>
             <div style={{ marginTop: 8, fontSize: '0.75rem', color: 'var(--brand-primary, #16a34a)', display: 'flex', alignItems: 'center', gap: 4 }}>
               <ShieldCheck size={14} /> Active in public customer search
@@ -333,16 +360,16 @@ export default function ProviderServicesManager() {
       </>
       )}
 
-      {/* 4. Add Service BottomSheet / Modal */}
+      {/* 4. Add Service / Food Item BottomSheet / Modal */}
       <Modal
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        title="Add New Service Category"
+        title={isFoodShop ? 'Add Food Item & Rate' : 'Add Service & Rate'}
         isBottomSheet={true}
       >
         <form onSubmit={submit} style={{ display: 'grid', gap: '14px', padding: '4px 0' }}>
           <div className="provider-form-group">
-            <label className="provider-form-label" htmlFor="provider-service-category">Service Category *</label>
+            <label className="provider-form-label" htmlFor="provider-service-category">Category *</label>
             <select
               id="provider-service-category"
               required
@@ -358,13 +385,21 @@ export default function ProviderServicesManager() {
           </div>
 
           <div className="provider-form-group">
-            <label className="provider-form-label" htmlFor="provider-service-title">Service Title *</label>
+            <label className="provider-form-label" htmlFor="provider-service-title">
+              {isFoodShop ? 'Food / Menu Item Name *' : 'Service Name *'}
+            </label>
             <input
               id="provider-service-title"
               required
               minLength={2}
               maxLength={120}
-              placeholder="e.g. Air Conditioner Servicing & Gas Top-up"
+              placeholder={
+                isFoodShop
+                  ? 'e.g. Chicken Fried Rice / Special Kottu / Hoppers Pack'
+                  : categorySlug === 'electrical-repair'
+                    ? 'e.g. Ceiling Fan Installation / MCB Trip Repair'
+                    : 'e.g. Pipe Leak Repair / Deep House Cleaning'
+              }
               value={serviceName}
               onChange={e => setServiceName(e.target.value)}
               className="provider-form-input"
@@ -372,7 +407,9 @@ export default function ProviderServicesManager() {
           </div>
 
           <div className="provider-form-group">
-            <label className="provider-form-label" htmlFor="provider-service-base-charge">Base Charge (LKR) *</label>
+            <label className="provider-form-label" htmlFor="provider-service-base-charge">
+              {isFoodShop ? 'Item Price (LKR) *' : 'Service Rate (LKR) *'}
+            </label>
             <input
               id="provider-service-base-charge"
               required
@@ -380,24 +417,31 @@ export default function ProviderServicesManager() {
               min="1"
               max="10000000"
               step="1"
+              placeholder="e.g. 1500"
               value={baseCharge}
               onChange={e => setBaseCharge(e.target.value)}
               className="provider-form-input"
             />
             <small style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #64748b)' }}>
-              Starting price before on-site inspection or custom quoting.
+              Exact price in LKR shown to customers for this {isFoodShop ? 'menu item' : 'service'}.
             </small>
           </div>
 
           <div className="provider-form-group">
-            <label className="provider-form-label" htmlFor="provider-service-description">Service Scope & Qualifications *</label>
+            <label className="provider-form-label" htmlFor="provider-service-description">
+              {isFoodShop ? 'Portion / Ingredients Details (min 10 chars) *' : 'Service Scope & Details (min 10 chars) *'}
+            </label>
             <textarea
               id="provider-service-description"
               required
               minLength={10}
               maxLength={1000}
               rows={3}
-              placeholder="Describe the trade equipment you bring, coverage area, and proof of experience or NVQ certification."
+              placeholder={
+                isFoodShop
+                  ? 'e.g. Serves 1-2 people with chilli paste, gravy, and fresh ingredients.'
+                  : 'Describe what is included in this service rate, tools brought, or area covered.'
+              }
               value={description}
               onChange={e => setDescription(e.target.value)}
               className="provider-form-textarea"

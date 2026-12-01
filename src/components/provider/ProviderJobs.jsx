@@ -41,6 +41,7 @@ export default function ProviderJobs({
   const [filterTab, setFilterTab] = useState('all'); // 'all' | 'pending' | 'active' | 'completed' | 'broadcast'
   const [jobSearch, setJobSearch] = useState('');
   const [confirmDeclineId, setConfirmDeclineId] = useState(null);
+  const [cashAmounts, setCashAmounts] = useState({});
   const [actionBusyId, setActionBusyId] = useState('');
   const [actionError, setActionError] = useState({});
 
@@ -458,14 +459,42 @@ export default function ProviderJobs({
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 9, background: 'var(--color-warning-50, #fffbeb)', border: '1px solid var(--color-warning-200, #fde68a)' }}>
                               <div>
                                 <b style={{ display: 'block', fontSize: '0.82rem', color: 'var(--color-warning-900, #78350f)' }}>Cash collection pending</b>
-                                <span style={{ fontSize: '0.78rem', color: 'var(--color-warning-800, #92400e)' }}>Agreed amount: LKR {Number(b.baseAmount || 0).toLocaleString('en-LK')}</span>
+                                <span style={{ fontSize: '0.78rem', color: 'var(--color-warning-800, #92400e)' }}>
+                                  {Number(b.baseAmount) > 0
+                                    ? `Agreed amount: LKR ${Number(b.baseAmount).toLocaleString('en-LK')}`
+                                    : 'Enter the agreed cash amount received from the customer'}
+                                </span>
                               </div>
-                              <Button size="sm" variant="primary" disabled={actionBusyId === b.id || typeof onConfirmCashPayment !== 'function' || !(Number(b.baseAmount) > 0)} onClick={async () => {
-                                if (typeof onConfirmCashPayment !== 'function') return;
-                                setActionBusyId(b.id);
-                                try { await onConfirmCashPayment(b.id, Number(b.baseAmount)); }
-                                finally { setActionBusyId(''); }
-                              }}><CheckCheck size={14} /> Confirm Cash Received</Button>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                {!(Number(b.baseAmount) > 0) && (
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    max="10000000"
+                                    step="1"
+                                    placeholder="LKR amount"
+                                    value={cashAmounts[b.id] ?? ''}
+                                    onChange={e => setCashAmounts(prev => ({ ...prev, [b.id]: e.target.value }))}
+                                    aria-label="Agreed cash amount in LKR"
+                                    style={{ width: 120, minHeight: 36, padding: '6px 10px', borderRadius: 8, border: '1px solid #d97706', background: '#fff', color: '#0f172a', fontWeight: 700, fontSize: '0.84rem' }}
+                                  />
+                                )}
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  disabled={actionBusyId === b.id || typeof onConfirmCashPayment !== 'function' || !(Number(b.baseAmount) > 0 || Number(cashAmounts[b.id]) > 0)}
+                                  onClick={async () => {
+                                    if (typeof onConfirmCashPayment !== 'function') return;
+                                    const amountToConfirm = Number(b.baseAmount) > 0 ? Number(b.baseAmount) : Number(cashAmounts[b.id]);
+                                    if (!Number.isFinite(amountToConfirm) || amountToConfirm <= 0) return;
+                                    setActionBusyId(b.id);
+                                    try { await onConfirmCashPayment(b.id, amountToConfirm); }
+                                    finally { setActionBusyId(''); }
+                                  }}
+                                >
+                                  <CheckCheck size={14} /> Confirm Cash Received
+                                </Button>
+                              </div>
                             </div>
                           )}
                         </div>

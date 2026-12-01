@@ -1587,10 +1587,14 @@ app.post('/api/bookings/:id/cash-payment', requireAuth, async (req, res) => {
     const isAdmin = isDesignatedSuperAdmin(req.user);
     if (!isProvider && !isAdmin) return res.status(403).json({ error: 'Only the assigned provider or Admin can record cash received.' });
     if (booking.status !== 'completed') return res.status(409).json({ error: 'Complete the service before recording cash received.' });
-    const expectedAmount = Number(booking.baseAmount);
+    const expectedAmount = Number(booking.baseAmount || 0);
     const receivedAmount = Number(req.body?.amount);
-    if (!Number.isSafeInteger(expectedAmount) || expectedAmount <= 0 || receivedAmount !== expectedAmount) {
-      return res.status(400).json({ error: 'Enter the exact agreed booking amount in LKR before confirming cash received.' });
+    if (expectedAmount > 0) {
+      if (!Number.isSafeInteger(expectedAmount) || receivedAmount !== expectedAmount) {
+        return res.status(400).json({ error: 'Enter the exact agreed booking amount in LKR before confirming cash received.' });
+      }
+    } else if (!Number.isSafeInteger(receivedAmount) || receivedAmount <= 0 || receivedAmount > 10000000) {
+      return res.status(400).json({ error: 'Enter a valid cash amount in LKR (1 - 10,000,000) before confirming cash received.' });
     }
     if (booking.paymentStatus === 'cash_collected') {
       return res.json({ booking, message: 'Cash payment was already recorded for this booking.' });
@@ -1609,12 +1613,19 @@ app.post('/api/bookings/:id/cash-payment', requireAuth, async (req, res) => {
         error.status = 403;
         throw error;
       }
-      if (Number(current.baseAmount) !== expectedAmount || Number(current.baseAmount) !== receivedAmount) {
+      const currentExpected = Number(current.baseAmount || 0);
+      if (currentExpected !== expectedAmount || (currentExpected > 0 && currentExpected !== receivedAmount)) {
         const error = new Error('The agreed booking amount changed. Refresh the booking before recording cash.');
         error.status = 409;
         throw error;
       }
       if (current.paymentStatus === 'cash_collected') return current;
+      if (currentExpected <= 0) {
+        current.baseAmount = receivedAmount;
+        current.baseCharge = `LKR ${receivedAmount.toLocaleString('en-LK')}`;
+        current.platformFee = Math.round(receivedAmount * 0.10);
+        current.providerPayout = receivedAmount - current.platformFee;
+      }
       current.paymentMethod = 'cash';
       current.paymentStatus = 'cash_collected';
       current.cashCollectionStatus = 'collected';

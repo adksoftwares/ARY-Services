@@ -340,7 +340,12 @@ export default function HeroSection({
                   </div>
                   <div className="ary-card-price">
                     <span>Starting:</span>
-                    <b>{p.baseCharge || 'Standard rate'}</b>
+                    <b>{(() => {
+                      const approved = Array.isArray(p.approvedServices) ? p.approvedServices.filter(Boolean) : [];
+                      const prices = approved.map(s => Number(String(s?.baseCharge ?? '').replace(/[^\d.]/g, ''))).filter(n => Number.isFinite(n) && n > 0);
+                      if (prices.length > 0) return `LKR ${Math.min(...prices).toLocaleString('en-LK')}`;
+                      return p.baseCharge || (p.category === 'grocery-products' ? 'Store catalog' : 'Per-service rates');
+                    })()}</b>
                   </div>
                 </div>
 
