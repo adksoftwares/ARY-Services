@@ -100,8 +100,6 @@ function ProviderWorkspace() {
     return subscribeToAppEvents(currentUser?.token, {
       'booking:created': refresh,
       'booking:status_updated': refresh,
-      'booking:quote_sent': refresh,
-      'booking:quote_decided': refresh,
       'booking:reschedule_requested': refresh,
       'booking:reschedule_decided': refresh,
       'grocery:order_created': refresh,

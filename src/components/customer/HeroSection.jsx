@@ -340,7 +340,7 @@ export default function HeroSection({
                   </div>
                   <div className="ary-card-price">
                     <span>Starting:</span>
-                    <b>{p.baseCharge || 'Quote required'}</b>
+                    <b>{p.baseCharge || 'Standard rate'}</b>
                   </div>
                 </div>
 

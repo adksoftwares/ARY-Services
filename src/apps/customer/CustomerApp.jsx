@@ -523,8 +523,6 @@ function CustomerWorkspace() {
       'booking:created': refresh,
       'booking:status_updated': refresh,
       'booking:cash_collected': refresh,
-      'booking:quote_sent': refresh,
-      'booking:quote_decided': refresh,
       'booking:reschedule_requested': refresh,
       'booking:reschedule_decided': refresh,
       'review:submitted': refresh,
@@ -541,26 +539,6 @@ function CustomerWorkspace() {
     const catalogEl = document.getElementById('providers-catalog') || document.querySelector('.providers-section');
     if (catalogEl) {
       catalogEl.scrollIntoView({ behavior: 'smooth' });
-    }
-  };
-
-  const handleQuoteDecision = async (bookingId, decision) => {
-    if (!currentUser?.token) return;
-    const normalizedDecision = (decision === 'accepted' || decision === 'accept') ? 'accept' : 'reject';
-    try {
-      const response = await fetch(`${API_BASE}/bookings/${bookingId}/quote`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ decision: normalizedDecision })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Failed to update quote decision.');
-      setNotice(data.message || `Quote ${normalizedDecision === 'accept' ? 'accepted' : 'declined'}.`);
-      fetchBookings();
-    } catch (error) {
-      const msg = getFriendlyErrorMessage(error, 'Failed to update quote.');
-      setNotice(msg);
-      throw new Error(msg);
     }
   };
 
@@ -696,7 +674,6 @@ function CustomerWorkspace() {
                 onOpenDisputeModal={setDisputeBookingItem}
                 onOpenReviewModal={setReviewBooking}
                 onRescheduleBooking={handleRescheduleBooking}
-                onQuoteDecision={handleQuoteDecision}
                 onExploreServices={() => navigate('/')}
               />
             </Suspense>

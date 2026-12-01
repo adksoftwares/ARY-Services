@@ -236,7 +236,7 @@ export default function BookingModal({
           <div className="wizard-step-pane">
             <div className="provider-quick-card">
               <b>{provider.fullName}</b>
-              <span>{provider.selectedService?.serviceName || selectedCategory?.name || provider.categoryName || 'Trades Specialist'} • Starting at {provider.selectedService?.baseCharge !== null && provider.selectedService?.baseCharge !== undefined && Number.isFinite(Number(provider.selectedService.baseCharge)) && Number(provider.selectedService.baseCharge) >= 0 ? `LKR ${Number(provider.selectedService.baseCharge).toLocaleString('en-LK')}` : provider.baseCharge || 'Quote required'}</span>
+              <span>{provider.selectedService?.serviceName || selectedCategory?.name || provider.categoryName || 'Trades Specialist'} • Starting at {provider.selectedService?.baseCharge !== null && provider.selectedService?.baseCharge !== undefined && Number.isFinite(Number(provider.selectedService.baseCharge)) && Number(provider.selectedService.baseCharge) >= 0 ? `LKR ${Number(provider.selectedService.baseCharge).toLocaleString('en-LK')}` : provider.baseCharge || 'Agreed on site'}</span>
             </div>
 
             <label className="wizard-form-label">
@@ -334,7 +334,7 @@ export default function BookingModal({
               </div>
               <div className="summary-row">
                 <span className="sum-label">Starting Rate</span>
-                <b className="sum-val" style={{ color: 'var(--brand-primary)' }}>{provider.baseCharge || 'Quote required'}</b>
+                <b className="sum-val" style={{ color: 'var(--brand-primary)' }}>{provider.baseCharge || 'Agreed on site'}</b>
               </div>
             </div>
 
@@ -353,7 +353,7 @@ export default function BookingModal({
 
             <div className="trust-guarantee-note">
               <ShieldCheck size={16} />
-              <span>Review the provider's quote and agree on any changes before work begins.</span>
+              <span>Confirm the final cash amount directly with the provider before work begins.</span>
             </div>
           </div>
         )}
@@ -377,8 +377,8 @@ export default function BookingModal({
               <b>What happens next?</b>
               <ol className="next-steps-list">
                 <li>The provider can review your requested service, date and time.</li>
-                <li>If more detail or a custom price is needed, the provider can contact you with a quote.</li>
-                <li>Track the request and respond to any quote in <b>My Bookings</b>.</li>
+                <li>Once accepted, confirm the final cash amount with the provider on arrival.</li>
+                <li>Track your booking progress anytime in <b>My Bookings</b>.</li>
               </ol>
             </div>
 

@@ -3,7 +3,6 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   Briefcase,
-  FileText,
   Calendar,
   Wallet,
   Star,
@@ -31,7 +30,6 @@ import { Button, Badge, Modal } from '../../design-system';
 // Feature Views
 import ProviderOverview from './ProviderOverview';
 import ProviderJobs from './ProviderJobs';
-import ProviderQuotes from './ProviderQuotes';
 import ProviderSchedule from './ProviderSchedule';
 import ProviderWallet from './ProviderWallet';
 import ProviderReviews from './ProviderReviews';
@@ -269,27 +267,6 @@ export default function ProviderDashboard({
     }
   }
 
-  // Quote submit handler
-  async function handleSendQuote(booking, amount, description) {
-    try {
-      const response = await fetch(`${API_BASE}/bookings/${encodeURIComponent(booking.id)}/quote`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${currentUser.token}`
-        },
-        body: JSON.stringify({ amount, description })
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Could not send quote.');
-      onSetNotice?.(`Quote of LKR ${Number(amount).toLocaleString()} sent to client.`);
-      onRefresh?.();
-    } catch (error) {
-      onSetNotice?.(error.message || 'Could not send quote.');
-      throw error;
-    }
-  }
-
   const averageRating = providerReviews.length > 0
     ? (providerReviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / providerReviews.length).toFixed(1)
     : (currentUser?.reviewCount > 0 && currentUser?.rating != null ? Number(currentUser.rating).toFixed(1) : '—');
@@ -298,7 +275,6 @@ export default function ProviderDashboard({
   const navItems = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'jobs', label: 'Jobs', icon: Briefcase, badge: pendingRequests.length > 0 ? pendingRequests.length : null },
-    { id: 'quotes', label: 'Quotes', icon: FileText },
     { id: 'schedule', label: 'Schedule', icon: Calendar },
     { id: 'wallet', label: 'Earnings & Wallet', icon: Wallet },
     { id: 'reviews', label: 'Client Reviews', icon: Star },
@@ -397,15 +373,7 @@ export default function ProviderDashboard({
             onConfirmCashPayment={onConfirmCashPayment}
             onDecideReschedule={onDecideReschedule}
             onClaimJob={handleClaimJob}
-            onSendQuote={handleSendQuote}
             claimingJobId={claimingJobId}
-          />
-        )}
-
-        {activeTab === 'quotes' && (
-          <ProviderQuotes
-            bookings={bookings}
-            onNavigateTab={handleNavigateTab}
           />
         )}
 
@@ -517,7 +485,7 @@ export default function ProviderDashboard({
 
         <button
           type="button"
-          className={`provider-bottom-tab ${isMobileMenuOpen || ['quotes', 'schedule', 'reviews', 'inventory', 'profile'].includes(activeTab) ? 'active' : ''}`}
+          className={`provider-bottom-tab ${isMobileMenuOpen || ['schedule', 'reviews', 'inventory', 'profile'].includes(activeTab) ? 'active' : ''}`}
           aria-haspopup="dialog"
           aria-expanded={isMobileMenuOpen}
           onClick={() => setIsMobileMenuOpen(true)}
@@ -535,17 +503,6 @@ export default function ProviderDashboard({
         isBottomSheet={true}
       >
         <div style={{ display: 'grid', gap: 10, padding: '4px 0 16px' }}>
-          <button
-            type="button"
-            className="provider-nav-item"
-            onClick={() => handleNavigateTab('quotes')}
-            style={{ padding: '14px 16px', background: activeTab === 'quotes' ? 'var(--color-brand-50, #edf7f2)' : '#fff' }}
-          >
-            <FileText size={18} color="var(--color-brand-600, #174d3d)" />
-            <span>Quotes & Estimates</span>
-            <ArrowRight size={14} style={{ marginLeft: 'auto' }} />
-          </button>
-
           <button
             type="button"
             className="provider-nav-item"

@@ -141,7 +141,7 @@ export default function ProviderDetailModal({
         <div className="warranty-callout-card">
           <div>
             <b>Before confirming your booking</b>
-            <p>Review the service scope, final quote, timing and payment arrangement with the provider before work begins.</p>
+            <p>Review the service scope, final amount, timing and cash payment arrangement with the provider before work begins.</p>
           </div>
         </div>
 
@@ -182,7 +182,7 @@ export default function ProviderDetailModal({
               if (typeof onBook === 'function') onBook(provider, selectedService);
             }}
           >
-            Book Now / Request Quote
+            Book Now
           </Button>
         </div>
       </div>

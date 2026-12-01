@@ -11,9 +11,7 @@ import {
   Calendar,
   AlertTriangle,
   User,
-  Send,
   Star,
-  FileText,
   Filter,
   ExternalLink,
   Info
@@ -38,15 +36,10 @@ export default function ProviderJobs({
   onConfirmCashPayment,
   onDecideReschedule,
   onClaimJob,
-  onSendQuote,
   claimingJobId = null
 }) {
   const [filterTab, setFilterTab] = useState('all'); // 'all' | 'pending' | 'active' | 'completed' | 'broadcast'
   const [jobSearch, setJobSearch] = useState('');
-  const [quoteDrafts, setQuoteDrafts] = useState({});
-  const [quoteNotes, setQuoteNotes] = useState({});
-  const [quoteBusy, setQuoteBusy] = useState('');
-  const [quoteError, setQuoteError] = useState({});
   const [confirmDeclineId, setConfirmDeclineId] = useState(null);
   const [actionBusyId, setActionBusyId] = useState('');
   const [actionError, setActionError] = useState({});
@@ -104,42 +97,6 @@ export default function ProviderJobs({
       return false;
     } finally {
       setActionBusyId('');
-    }
-  }
-
-  async function handleQuoteSubmit(booking, e) {
-    e.preventDefault();
-    if (!booking || booking.id === null || booking.id === undefined || String(booking.id).trim() === '') {
-      setQuoteError(prev => ({ ...prev, [booking?.id ?? 'unknown']: 'This booking is missing a valid reference. Refresh the job list before quoting.' }));
-      return;
-    }
-    if (typeof onSendQuote !== 'function') {
-      setQuoteError(prev => ({ ...prev, [booking.id]: 'Quote submission is unavailable right now. Refresh the page and try again.' }));
-      return;
-    }
-    const amountVal = quoteDrafts[booking.id] ?? booking.quote?.amount ?? booking.baseAmount;
-    const amount = Number(amountVal);
-    const description = String(quoteNotes[booking.id] ?? booking.quote?.description ?? '').trim();
-
-    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000000) {
-      setQuoteError(prev => ({ ...prev, [booking.id]: 'Enter a valid quote between LKR 1 and 10,000,000' }));
-      return;
-    }
-    if (description.length < 5) {
-      setQuoteError(prev => ({ ...prev, [booking.id]: 'Please enter a description (at least 5 characters)' }));
-      return;
-    }
-
-    setQuoteError(prev => ({ ...prev, [booking.id]: '' }));
-    if (quoteBusy === booking.id) return;
-    setQuoteBusy(booking.id);
-    try {
-      await onSendQuote(booking, amount, description);
-      setQuoteError(prev => ({ ...prev, [booking.id]: '' }));
-    } catch (error) {
-      setQuoteError(prev => ({ ...prev, [booking.id]: error?.message || 'Could not send the quote. Please try again.' }));
-    } finally {
-      setQuoteBusy('');
     }
   }
 
@@ -229,7 +186,7 @@ export default function ProviderJobs({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
                     <b style={{ color: '#0f172a', fontSize: '0.95rem' }}>{b.categoryName || 'Service Job'}</b>
                     <span style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #64748b)' }}>#{String(b.id || '—').slice(-6)}</span>
-                    <Badge variant="success" dot={false}>{b.baseCharge || 'Quote required'}</Badge>
+                    <Badge variant="success" dot={false}>{b.baseCharge || 'Standard rate'}</Badge>
                   </div>
                   <div style={{ fontSize: '0.82rem', color: 'var(--color-neutral-600, #475569)', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
                     <span><MapPin size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />{b.serviceAddress}</span>
@@ -291,7 +248,7 @@ export default function ProviderJobs({
                         #{String(b.id).slice(-6)}
                       </span>
                       <Badge variant="brand" dot={false}>
-                        {b.baseCharge || 'Quote required'}
+                        {b.baseCharge || 'Standard rate'}
                       </Badge>
                     </div>
                     <div style={{ fontSize: '0.8rem', color: 'var(--color-neutral-500, #64748b)', marginTop: 2 }}>
@@ -425,107 +382,6 @@ export default function ProviderJobs({
                 )}
 
                 {actionError[b.id] && <div role="alert" aria-live="assertive" style={{ marginTop: 10, color: 'var(--color-danger-700, #b91c1c)', fontSize: '0.82rem' }}>{actionError[b.id]}</div>}
-
-                {/* Quote Status Display */}
-                {b.quote?.status === 'pending' && (
-                  <div style={{
-                    marginTop: 14,
-                    padding: '12px 16px',
-                    border: '1px solid #bfdbfe',
-                    background: '#eff6ff',
-                    borderRadius: 'var(--radius-md, 8px)'
-                  }}>
-                    <b style={{ fontSize: '0.85rem', color: '#1e40af' }}>
-                      Quote Awaiting Customer Decision{b.quote.validUntil && Number.isFinite(Date.parse(b.quote.validUntil)) && Date.parse(b.quote.validUntil) <= Date.now() ? ' (Expired)' : ''}
-                    </b>
-                    <p style={{ fontSize: '0.82rem', color: '#334155', margin: '4px 0' }}>
-                      <b>{Number.isFinite(Number(b.quote.amount)) && Number(b.quote.amount) >= 0 ? `LKR ${Number(b.quote.amount).toLocaleString('en-LK')}` : 'Amount unavailable'}</b> · {b.quote.description || 'Quote details unavailable'}
-                    </p>
-                    {b.quote.validUntil && Number.isFinite(Date.parse(b.quote.validUntil)) && (
-                      <small style={{ color: '#64748b', fontSize: '0.75rem' }}>
-                        Valid until {new Date(b.quote.validUntil).toLocaleDateString()}
-                      </small>
-                    )}
-                  </div>
-                )}
-
-                {b.quote?.status === 'accepted' && (
-                  <div style={{
-                    marginTop: 12,
-                    padding: '8px 12px',
-                    background: 'var(--color-brand-50, #edf7f2)',
-                    border: '1px solid var(--color-brand-200, #b7decb)',
-                    borderRadius: 'var(--radius-md, 8px)',
-                    fontSize: '0.85rem',
-                    color: 'var(--color-brand-800, #154636)'
-                  }}>
-                    ✓ Customer accepted quote: <b>{Number.isFinite(Number(b.quote.amount)) && Number(b.quote.amount) >= 0 ? `LKR ${Number(b.quote.amount).toLocaleString('en-LK')}` : 'Amount unavailable'}</b>
-                  </div>
-                )}
-
-                {/* Quote Composer Form (Available on requested/accepted before in_progress) */}
-                {['requested', 'accepted'].includes(b.status) &&
-                  (b.quote?.status !== 'pending' || (b.quote.validUntil && Number.isFinite(Date.parse(b.quote.validUntil)) && Date.parse(b.quote.validUntil) <= Date.now())) &&
-                  b.quote?.status !== 'accepted' && (
-                    <form
-                      onSubmit={(e) => handleQuoteSubmit(b, e)}
-                      className="quote-composer-card"
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-                        <FileText size={15} color="var(--color-brand-600, #174d3d)" />
-                        <b style={{ fontSize: '0.85rem', color: 'var(--color-neutral-800, #1e293b)' }}>
-                          Send Custom Service Quote
-                        </b>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 170px) 1fr', gap: 10 }}>
-                        <div className="provider-form-group">
-                          <label className="provider-form-label">
-                            Quote Amount (LKR)
-                          </label>
-                          <input
-                            type="number"
-                            min="1"
-                            max="10000000"
-                            step="1"
-                            required
-                            value={quoteDrafts[b.id] ?? b.quote?.amount ?? b.baseAmount ?? ''}
-                            onChange={(e) => setQuoteDrafts(prev => ({ ...prev, [b.id]: e.target.value }))}
-                            className="provider-form-input"
-                          />
-                        </div>
-                        <div className="provider-form-group">
-                          <label className="provider-form-label">
-                            Work Included & Scope
-                          </label>
-                          <input
-                            type="text"
-                            minLength={5}
-                            required
-                            placeholder="e.g. Labour, spare parts, and warranty scope"
-                            value={quoteNotes[b.id] ?? b.quote?.description ?? ''}
-                            onChange={(e) => setQuoteNotes(prev => ({ ...prev, [b.id]: e.target.value }))}
-                            className="provider-form-input"
-                          />
-                        </div>
-                      </div>
-
-                      {quoteError[b.id] && (
-                        <div style={{ color: 'var(--color-danger-600, #dc2626)', fontSize: '0.75rem', marginTop: 6 }}>
-                          {quoteError[b.id]}
-                        </div>
-                      )}
-                      <Button
-                        type="submit"
-                        variant="secondary"
-                        size="sm"
-                        loading={quoteBusy === b.id}
-                        disabled={quoteBusy === b.id}
-                        style={{ marginTop: 10 }}
-                      >
-                        <Send size={13} /> Send Official Quote to Customer
-                      </Button>
-                    </form>
-                  )}
 
                 {/* Allowed Transitions Action Row */}
                 <div className="job-actions-row">

@@ -12,8 +12,6 @@ import {
   Clock,
   Phone,
   MapPin,
-  Check,
-  X,
   FileText,
   AlertCircle,
   ChevronRight
@@ -47,8 +45,7 @@ export default function MyBookingsList({
   onOpenDisputeModal,
   onExploreServices,
   onOpenReviewModal,
-  onRescheduleBooking,
-  onQuoteDecision
+  onRescheduleBooking
 }) {
   const [activeTab, setActiveTab] = useState('upcoming');
   const [bookingSearch, setBookingSearch] = useState('');
@@ -275,40 +272,6 @@ export default function MyBookingsList({
                   <div className="booking-problem-note">
                     <FileText size={14} className="note-icon" />
                     <span><b>Issue:</b> {b.problemDescription}</span>
-                  </div>
-                )}
-
-                {/* Pending Quote Decision Card */}
-                {b.quote?.status === 'pending' && (
-                  <div className="booking-quote-card" role="region" aria-label="Quote received">
-                    <div className="quote-header">
-                      <div>
-                        <span className="quote-badge">New Quote Received</span>
-                        <h4 className="quote-price">{formatLkr(b.quote.amount)}</h4>
-                      </div>
-                      <p className="quote-scope"><b>Scope:</b> {b.quote.description || b.quote.scope || 'Scope details provided by provider'}</p>
-                    </div>
-                    <div className="quote-actions">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={Check}
-                        onClick={() => runBookingAction(b.id, onQuoteDecision, 'accepted')}
-                        loading={actionBusyId === b.id}
-                        disabled={actionBusyId === b.id}
-                      >
-                        Accept Quote
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        icon={X}
-                        onClick={() => runBookingAction(b.id, onQuoteDecision, 'declined')}
-                        disabled={actionBusyId === b.id}
-                      >
-                        Decline
-                      </Button>
-                    </div>
                   </div>
                 )}
 
