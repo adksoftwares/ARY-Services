@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ShieldCheck, Scale } from 'lucide-react';
 import { API_BASE } from '../../config';
 import { useAuth } from '../../context/AuthContext';
@@ -20,6 +20,15 @@ export default function DisputeModal({ isOpen, onClose, booking, onSuccess, onDi
   const [evidenceNotes, setEvidenceNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setCategoryReason(PRESET_DISPUTE_REASONS[0]);
+      setDetails('');
+      setEvidenceNotes('');
+      setError('');
+    }
+  }, [isOpen, booking?.id]);
 
   if (!isOpen || !booking) return null;
 

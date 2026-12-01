@@ -42,14 +42,16 @@ export default function BookingModal({
   const { currentUser, openAuthModal } = useAuth();
   const navigate = useNavigate();
 
-  const [step, setStep] = useState(1); // 1: Service/Problem -> 2: Date/Time -> 3: Address -> 4: Review -> 5: Success
-  const [bookingAddress, setBookingAddress] = useState(() => initialAddress || currentUser?.location || '');
-  const [bookingCoords, setBookingCoords] = useState(null);
-  const [bookingDate, setBookingDate] = useState(() => {
+  const getDefaultBookingDate = () => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
     return toLocalDateInputValue(tomorrow);
-  });
+  };
+
+  const [step, setStep] = useState(1); // 1: Service/Problem -> 2: Date/Time -> 3: Address -> 4: Review -> 5: Success
+  const [bookingAddress, setBookingAddress] = useState(() => initialAddress || currentUser?.location || '');
+  const [bookingCoords, setBookingCoords] = useState(null);
+  const [bookingDate, setBookingDate] = useState(getDefaultBookingDate);
   const [bookingTimeSlot, setBookingTimeSlot] = useState('Morning (9 AM - 12 PM)');
   const [bookingProblem, setBookingProblem] = useState('');
   const paymentMethod = 'cash';
@@ -62,13 +64,13 @@ export default function BookingModal({
       setStep(1);
       setError('');
       setCreatedBooking(null);
-      if (initialAddress) {
-        setBookingAddress(initialAddress);
-      } else if (currentUser?.location) {
-        setBookingAddress(currentUser.location);
-      }
+      setBookingProblem('');
+      setBookingDate(getDefaultBookingDate());
+      setBookingTimeSlot('Morning (9 AM - 12 PM)');
+      setBookingCoords(null);
+      setBookingAddress(initialAddress || currentUser?.location || '');
     }
-  }, [isOpen, initialAddress, currentUser]);
+  }, [isOpen, provider?.id, provider?.selectedService?.id]);
 
   if (!isOpen || !provider) return null;
 
@@ -101,6 +103,9 @@ export default function BookingModal({
   function handleClose() {
     setStep(1);
     setError('');
+    setBookingProblem('');
+    setBookingCoords(null);
+    setCreatedBooking(null);
     if (onClose) onClose();
   }
 
@@ -150,6 +155,7 @@ export default function BookingModal({
         throw new Error('The server did not confirm a booking reference. Check My Bookings before submitting again.');
       }
       setCreatedBooking(data.booking);
+      setBookingProblem('');
       setStep(5);
     } catch (err) {
       setError(err.message || 'Could not submit booking.');

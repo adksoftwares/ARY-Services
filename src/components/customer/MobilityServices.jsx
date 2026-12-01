@@ -156,7 +156,19 @@ export default function MobilityServices({ onNotice }) {
       if (!data.job || data.job.id === null || data.job.id === undefined) throw new Error('The server did not confirm the request. Refresh your requests before trying again.');
 
       setMessage(`Request created successfully (ID: #${String(data.job.id).slice(0, 8)})`);
-      setForm(old => ({ ...old, orderReference: '', notes: '' }));
+      setForm(old => ({
+        ...old,
+        orderReference: '',
+        restaurantName: '',
+        pickupAddress: '',
+        dropoffAddress: '',
+        pickup: '',
+        destination: '',
+        notes: ''
+      }));
+      setPickupCoords(null);
+      setDropoffCoords(null);
+      setGps(null);
       await refreshJobs();
       onNotice?.('Your mobility request was created. Driver assignment status is shown in your requests.');
     } catch (err) {

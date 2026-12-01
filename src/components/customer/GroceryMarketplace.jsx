@@ -234,6 +234,8 @@ export default function GroceryMarketplace() {
         ? 'Order placed. A delivery driver has been requested; check My Orders for the latest status and any handoff details.'
         : 'Order placed. Check My Orders for the latest status. Payment is cash on delivery.');
       setCart({});
+      setNotes('');
+      setDeliveryCoords(null);
       setIsCheckoutModalOpen(false);
       await load();
       await loadOrders();

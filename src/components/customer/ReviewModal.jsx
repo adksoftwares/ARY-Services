@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Star, ShieldCheck, CheckCircle2 } from 'lucide-react';
 import { API_BASE } from '../../config';
 import { useAuth } from '../../context/AuthContext';
@@ -18,6 +18,14 @@ export default function ReviewModal({ isOpen, onClose, booking, onSuccess, onRev
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (isOpen) {
+      setRating(5);
+      setComment('');
+      setError('');
+    }
+  }, [isOpen, booking?.id]);
 
   if (!isOpen || !booking) return null;
 
