@@ -7,8 +7,6 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
-  MapPin,
-  Navigation,
   KeyRound,
   CheckCircle2,
   RefreshCw,
@@ -19,8 +17,8 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { fetchCurrentLocationAddress } from '../../utils/location';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
+import AddressAutocompleteField from './AddressAutocompleteField';
 
 export default function AuthModal({ onNotice, portal = null }) {
   const navigate = useNavigate();
@@ -154,7 +152,7 @@ export default function AuthModal({ onNotice, portal = null }) {
 
   // Loading States
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isLocatingReg, setIsLocatingReg] = useState(false);
+  const [regCoords, setRegCoords] = useState(null);
 
   if (!isAuthModalOpen) return null;
 
@@ -200,6 +198,8 @@ export default function AuthModal({ onNotice, portal = null }) {
         phone: regPhone.trim(),
         email: regAccountType === 'customer' ? null : (regEmail.trim() || null),
         location: regLocation.trim(),
+        lat: regCoords?.lat,
+        lng: regCoords?.lng,
         password: regPassword,
         accountType: regAccountType,
         driverServices: regAccountType === 'driver' ? regDriverServices : [],
@@ -236,19 +236,6 @@ export default function AuthModal({ onNotice, portal = null }) {
     }
   }
 
-  async function handleDetectRegLocation() {
-    setIsLocatingReg(true);
-    setAuthError('');
-    try {
-      const loc = await fetchCurrentLocationAddress();
-      setRegLocation(loc);
-    } catch (err) {
-      setAuthError(getFriendlyErrorMessage(err, 'Could not retrieve your current location.'));
-    } finally {
-      setIsLocatingReg(false);
-    }
-  }
-
   function resetForms() {
     setLoginIdentifier('');
     setLoginPassword('');
@@ -256,6 +243,7 @@ export default function AuthModal({ onNotice, portal = null }) {
     setRegPhone('');
     setRegEmail('');
     setRegLocation('');
+    setRegCoords(null);
     setRegPassword('');
     setRegAccountType(currentPortal === 'driver' ? 'driver' : currentPortal === 'provider' ? 'provider' : 'customer');
     setRegNicNumber('');
@@ -504,31 +492,20 @@ export default function AuthModal({ onNotice, portal = null }) {
                   </div>
                 </label>
 
-                <label>
-                  <div className="label-with-btn">
-                    <span>Address / Area *</span>
-                    <button
-                      type="button"
-                      className="locate-inline-btn"
-                      onClick={handleDetectRegLocation}
-                      disabled={isLocatingReg}
-                      title="Auto-detect current location"
-                    >
-                      <Navigation size={12} className={isLocatingReg ? 'spin' : ''} />
-                      {isLocatingReg ? 'Detecting...' : 'Get Current Location'}
-                    </button>
-                  </div>
-                  <div className="input-with-icon">
-                    <MapPin size={16} className="field-inner-icon" />
-                    <input
-                      required
-                      type="text"
-                      value={regLocation}
-                      onChange={e => setRegLocation(e.target.value)}
-                      placeholder="e.g. Colombo 03, Western Province (or click detect)"
-                    />
-                  </div>
-                </label>
+                <div>
+                  <AddressAutocompleteField
+                    label="Address / Area"
+                    required={true}
+                    value={regLocation}
+                    initialCoords={regCoords}
+                    onChange={val => setRegLocation(val)}
+                    onSelectLocation={({ address, coords }) => {
+                      setRegLocation(address);
+                      setRegCoords(coords);
+                    }}
+                    placeholder="e.g. Colombo 03, Western Province (or pick on map)"
+                  />
+                </div>
 
                 <button type="submit" className="modal-submit-btn" disabled={isSubmitting}>
                   {isSubmitting ? 'Registering Customer...' : 'Register as Customer'} <ArrowRight size={16} />
@@ -596,31 +573,20 @@ export default function AuthModal({ onNotice, portal = null }) {
                   />
                 </label>
 
-                <label>
-                  <div className="label-with-btn">
-                    <span>Business Address / Service Area *</span>
-                    <button
-                      type="button"
-                      className="locate-inline-btn"
-                      onClick={handleDetectRegLocation}
-                      disabled={isLocatingReg}
-                      title="Auto-detect current location"
-                    >
-                      <Navigation size={12} className={isLocatingReg ? 'spin' : ''} />
-                      {isLocatingReg ? 'Detecting...' : 'Get Current Location'}
-                    </button>
-                  </div>
-                  <div className="input-with-icon">
-                    <MapPin size={16} className="field-inner-icon" />
-                    <input
-                      required
-                      type="text"
-                      value={regLocation}
-                      onChange={e => setRegLocation(e.target.value)}
-                      placeholder="e.g. Wellawatte, Colombo (or click detect)"
-                    />
-                  </div>
-                </label>
+                <div>
+                  <AddressAutocompleteField
+                    label="Business Address / Service Area"
+                    required={true}
+                    value={regLocation}
+                    initialCoords={regCoords}
+                    onChange={val => setRegLocation(val)}
+                    onSelectLocation={({ address, coords }) => {
+                      setRegLocation(address);
+                      setRegCoords(coords);
+                    }}
+                    placeholder="e.g. Wellawatte, Colombo (or pick on map)"
+                  />
+                </div>
 
                 {regAccountType === 'provider' && <label>
                   <span>Primary Service Category *</span>

@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   CheckCircle2,
-  Navigation,
   MapPin,
   ArrowRight,
   ArrowLeft,
@@ -14,10 +13,10 @@ import {
   Check,
   AlertCircle,
 } from 'lucide-react';
-import { fetchCurrentLocationAddress } from '../../utils/location';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { Button, Input, Textarea, Stepper, Modal } from '../../design-system';
+import AddressAutocompleteField from '../common/AddressAutocompleteField';
 
 function toLocalDateInputValue(date) {
   const localDate = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -45,6 +44,7 @@ export default function BookingModal({
 
   const [step, setStep] = useState(1); // 1: Service/Problem -> 2: Date/Time -> 3: Address -> 4: Review -> 5: Success
   const [bookingAddress, setBookingAddress] = useState(() => initialAddress || currentUser?.location || '');
+  const [bookingCoords, setBookingCoords] = useState(null);
   const [bookingDate, setBookingDate] = useState(() => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -54,7 +54,6 @@ export default function BookingModal({
   const [bookingProblem, setBookingProblem] = useState('');
   const paymentMethod = 'cash';
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isLocating, setIsLocating] = useState(false);
   const [error, setError] = useState('');
   const [createdBooking, setCreatedBooking] = useState(null);
 
@@ -72,19 +71,6 @@ export default function BookingModal({
   }, [isOpen, initialAddress, currentUser]);
 
   if (!isOpen || !provider) return null;
-
-  async function handleDetectLocation() {
-    setIsLocating(true);
-    setError('');
-    try {
-      const loc = await fetchCurrentLocationAddress();
-      setBookingAddress(loc);
-    } catch (err) {
-      setError(err.message || 'Could not detect location. Please type your address manually.');
-    } finally {
-      setIsLocating(false);
-    }
-  }
 
   // Inline Validation for Each Step
   function canProceedNext() {
@@ -139,6 +125,8 @@ export default function BookingModal({
         categoryName: provider.selectedService?.categoryName || selectedCategory?.name || provider.categoryName || 'General Service',
         serviceId: provider.selectedService?.id && provider.selectedService.id !== 'primary' ? provider.selectedService.id : undefined,
         serviceAddress: bookingAddress.trim(),
+        serviceLat: bookingCoords?.lat,
+        serviceLng: bookingCoords?.lng,
         bookingDate,
         bookingTime: bookingTimeSlot,
         problemDescription: bookingProblem.trim(),
@@ -302,34 +290,25 @@ export default function BookingModal({
           </div>
         )}
 
-        {/* Step 3: Service Address with GPS */}
+        {/* Step 3: Service Address with Map Search & Pin Picker */}
         {step === 3 && (
           <div className="wizard-step-pane">
-            <div className="address-detect-header">
-              <span className="wizard-label-text">Where should the provider visit? *</span>
-              <button
-                type="button"
-                className="use-gps-pill"
-                onClick={handleDetectLocation}
-                disabled={isLocating}
-                aria-label="Use current GPS location"
-              >
-                <Navigation size={13} className={isLocating ? 'spin' : ''} />
-                <span>{isLocating ? 'Locating...' : 'Use my current location'}</span>
-              </button>
-            </div>
-
-            <Textarea
-              rows={3}
-              value={bookingAddress}
-              onChange={e => { setBookingAddress(e.target.value); setError(''); }}
-              placeholder="House/Apartment #, Street, Landmark, Town"
+            <AddressAutocompleteField
+              label="Where should the provider visit?"
               required={true}
-              className="wizard-textarea"
+              multiline={true}
+              rows={2}
+              value={bookingAddress}
+              initialCoords={bookingCoords}
+              onChange={val => { setBookingAddress(val); setError(''); }}
+              onSelectLocation={({ address, coords }) => {
+                setBookingAddress(address);
+                setBookingCoords(coords);
+                setError('');
+              }}
+              placeholder="Search street, town, or pick location on map..."
+              hint="Add a nearby landmark or access instructions if they will help the provider find the location."
             />
-            <small className="wizard-input-hint">
-              Add a nearby landmark or access instructions if they will help the provider find the location.
-            </small>
           </div>
         )}
 

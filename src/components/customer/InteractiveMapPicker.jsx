@@ -10,7 +10,9 @@ import {
   Compass,
   Loader2,
   ZoomIn,
-  ZoomOut
+  ZoomOut,
+  ExternalLink,
+  Layers
 } from 'lucide-react';
 import {
   reverseGeocodeCoordsApi,
@@ -27,11 +29,13 @@ export default function InteractiveMapPicker({
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
   const markerRef = useRef(null);
+  const tileLayerRef = useRef(null);
 
   const [coords, setCoords] = useState(initialCoords);
   const [address, setAddress] = useState(initialAddress || 'Resolving location on map...');
   const [isReverseGeocoding, setIsReverseGeocoding] = useState(false);
   const [isLocatingGps, setIsLocatingGps] = useState(false);
+  const [mapStyle, setMapStyle] = useState('streets'); // 'streets' | 'satellite'
 
   // Map search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -71,11 +75,17 @@ export default function InteractiveMapPicker({
     });
     mapInstanceRef.current = map;
 
-    // Fast, crisp OpenStreetMap Tile Layer
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
+    // Fast, crisp OpenStreetMap / Esri Satellite Tile Layer
+    const layer = L.tileLayer(
+      mapStyle === 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        maxZoom: 19,
+        attribution: mapStyle === 'satellite' ? '&copy; Esri' : '&copy; OpenStreetMap'
+      }
+    ).addTo(map);
+    tileLayerRef.current = layer;
 
     // Custom pulse map pin
     const pinIcon = L.divIcon({
@@ -121,9 +131,28 @@ export default function InteractiveMapPicker({
 
     return () => {
       clearTimeout(timer);
+      tileLayerRef.current = null;
       map.remove();
     };
   }, []);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    const nextLayer = L.tileLayer(
+      mapStyle === 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      {
+        maxZoom: 19,
+        attribution: mapStyle === 'satellite' ? '&copy; Esri' : '&copy; OpenStreetMap'
+      }
+    ).addTo(map);
+    tileLayerRef.current = nextLayer;
+  }, [mapStyle]);
 
   // Handle GPS detection on map
   async function handleMapGpsDetect() {
@@ -315,7 +344,7 @@ export default function InteractiveMapPicker({
           <span>Click map or drag pin to position</span>
         </div>
 
-        {/* Custom Map Zoom Controls */}
+        {/* Custom Map Controls: Satellite/Street Toggle & Zoom */}
         <div style={{
           position: 'absolute',
           bottom: 12,
@@ -325,6 +354,27 @@ export default function InteractiveMapPicker({
           flexDirection: 'column',
           gap: 4
         }}>
+          <button
+            type="button"
+            onClick={() => setMapStyle(s => s === 'streets' ? 'satellite' : 'streets')}
+            style={{
+              width: 32,
+              height: 32,
+              borderRadius: '8px',
+              border: 'none',
+              background: mapStyle === 'satellite' ? '#15803d' : 'white',
+              color: mapStyle === 'satellite' ? 'white' : '#0f172a',
+              boxShadow: '0 2px 6px rgba(0,0,0,0.2)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+            title={mapStyle === 'satellite' ? 'Switch to Street Map' : 'Switch to Satellite View'}
+            aria-label="Toggle map view"
+          >
+            <Layers size={16} />
+          </button>
           <button
             type="button"
             onClick={() => mapInstanceRef.current?.zoomIn()}
@@ -383,12 +433,22 @@ export default function InteractiveMapPicker({
               <span style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted, #64748b)', fontWeight: 700, display: 'block' }}>
                 PINNED LOCATION
               </span>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-primary, #0f172a)', display: 'block', lineHeight: 1.3 }}>
+              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--color-text, #0f172a)', display: 'block', lineHeight: 1.3 }}>
                 {isReverseGeocoding ? 'Reverse geocoding address...' : address}
               </span>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)', marginTop: 2, display: 'block' }}>
-                Coordinates: {coords.lat.toFixed(4)}° N, {coords.lng.toFixed(4)}° E
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 2 }}>
+                <span style={{ fontSize: '11px', color: 'var(--color-neutral-500, #64748b)' }}>
+                  Coordinates: {coords.lat.toFixed(4)}° N, {coords.lng.toFixed(4)}° E
+                </span>
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${coords.lat},${coords.lng}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: '11px', fontWeight: 700, color: '#15803d', display: 'inline-flex', alignItems: 'center', gap: 3, textDecoration: 'none' }}
+                >
+                  <ExternalLink size={11} /> Google Maps
+                </a>
+              </div>
             </div>
           </div>
           {isReverseGeocoding && <Loader2 size={16} className="spin" color="#15803d" />}

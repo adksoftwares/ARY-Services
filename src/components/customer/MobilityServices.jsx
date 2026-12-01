@@ -22,6 +22,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { subscribeToAppEvents } from '../../utils/events';
 import { Button, Input, Select, Badge, SegmentedControl, Card, Stepper, ConfirmDialog, EmptyState } from '../../design-system';
+import AddressAutocompleteField from '../common/AddressAutocompleteField';
 
 export default function MobilityServices({ onNotice }) {
   const { currentUser, openAuthModal } = useAuth();
@@ -44,6 +45,8 @@ export default function MobilityServices({ onNotice }) {
   const [message, setMessage] = useState('');
   const [copiedPin, setCopiedPin] = useState(null);
   const [gps, setGps] = useState(null);
+  const [pickupCoords, setPickupCoords] = useState(null);
+  const [dropoffCoords, setDropoffCoords] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [myJobs, setMyJobs] = useState([]);
   const [jobsError, setJobsError] = useState('');
@@ -134,11 +137,13 @@ export default function MobilityServices({ onNotice }) {
     setMessage('');
 
     const endpoint = mode === 'food' ? '/food-deliveries' : mode === 'parcel' ? '/parcels' : '/ride-trips';
+    const effectivePickup = pickupCoords || gps;
+    const effectiveDropoff = dropoffCoords || gps;
     const payload = mode === 'food'
-      ? { orderReference: form.orderReference.trim(), restaurantName: form.restaurantName.trim(), pickupAddress: form.pickupAddress.trim(), dropoffAddress: form.dropoffAddress.trim(), destinationLat: gps?.lat, destinationLng: gps?.lng, notes: form.notes.trim() }
+      ? { orderReference: form.orderReference.trim(), restaurantName: form.restaurantName.trim(), pickupAddress: form.pickupAddress.trim(), dropoffAddress: form.dropoffAddress.trim(), pickupLat: effectivePickup?.lat, pickupLng: effectivePickup?.lng, destinationLat: effectiveDropoff?.lat, destinationLng: effectiveDropoff?.lng, notes: form.notes.trim() }
       : mode === 'parcel'
-      ? { pickupAddress: form.pickup.trim(), destinationAddress: form.destination.trim(), pickupContact: form.pickupContact.trim(), recipientContact: form.recipientContact.trim(), parcelType: form.parcelType, weightKg: Number(form.weightKg), pickupLat: gps?.lat, pickupLng: gps?.lng, notes: form.notes.trim() }
-      : { pickupAddress: form.pickup.trim(), destinationAddress: form.destination.trim(), pickupLat: gps?.lat, pickupLng: gps?.lng, passengerCount: Number(form.passengerCount), notes: form.notes.trim() };
+      ? { pickupAddress: form.pickup.trim(), destinationAddress: form.destination.trim(), pickupContact: form.pickupContact.trim(), recipientContact: form.recipientContact.trim(), parcelType: form.parcelType, weightKg: Number(form.weightKg), pickupLat: effectivePickup?.lat, pickupLng: effectivePickup?.lng, destinationLat: effectiveDropoff?.lat, destinationLng: effectiveDropoff?.lng, notes: form.notes.trim() }
+      : { pickupAddress: form.pickup.trim(), destinationAddress: form.destination.trim(), pickupLat: effectivePickup?.lat, pickupLng: effectivePickup?.lng, destinationLat: effectiveDropoff?.lat, destinationLng: effectiveDropoff?.lng, passengerCount: Number(form.passengerCount), notes: form.notes.trim() };
 
     try {
       const res = await fetch(API_BASE + endpoint, {
@@ -228,42 +233,58 @@ export default function MobilityServices({ onNotice }) {
                 onChange={e => change('restaurantName', e.target.value)}
                 placeholder="Restaurant name"
               />
-              <Input
+              <AddressAutocompleteField
                 label="Pickup Address"
                 required={true}
                 value={form.pickupAddress}
-                onChange={e => change('pickupAddress', e.target.value)}
-                placeholder="Restaurant location"
-                icon={MapPin}
+                initialCoords={pickupCoords || gps}
+                onChange={val => change('pickupAddress', val)}
+                onSelectLocation={({ address, coords }) => {
+                  change('pickupAddress', address);
+                  setPickupCoords(coords);
+                }}
+                placeholder="Search restaurant location or pick on map"
               />
-              <Input
+              <AddressAutocompleteField
                 label="Delivery Address"
                 required={true}
                 value={form.dropoffAddress}
-                onChange={e => change('dropoffAddress', e.target.value)}
-                placeholder="Where should food be delivered?"
-                icon={MapPin}
+                initialCoords={dropoffCoords || gps}
+                onChange={val => change('dropoffAddress', val)}
+                onSelectLocation={({ address, coords }) => {
+                  change('dropoffAddress', address);
+                  setDropoffCoords(coords);
+                }}
+                placeholder="Search delivery address or pick on map"
               />
             </>
           )}
 
           {mode === 'parcel' && (
             <>
-              <Input
+              <AddressAutocompleteField
                 label="Pickup Address"
                 required={true}
                 value={form.pickup}
-                onChange={e => change('pickup', e.target.value)}
-                placeholder="Sender pickup address"
-                icon={MapPin}
+                initialCoords={pickupCoords || gps}
+                onChange={val => change('pickup', val)}
+                onSelectLocation={({ address, coords }) => {
+                  change('pickup', address);
+                  setPickupCoords(coords);
+                }}
+                placeholder="Search sender pickup address or pick on map"
               />
-              <Input
+              <AddressAutocompleteField
                 label="Drop-off Address"
                 required={true}
                 value={form.destination}
-                onChange={e => change('destination', e.target.value)}
-                placeholder="Recipient delivery address"
-                icon={MapPin}
+                initialCoords={dropoffCoords || gps}
+                onChange={val => change('destination', val)}
+                onSelectLocation={({ address, coords }) => {
+                  change('destination', address);
+                  setDropoffCoords(coords);
+                }}
+                placeholder="Search recipient address or pick on map"
               />
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
                 <Input
@@ -310,21 +331,29 @@ export default function MobilityServices({ onNotice }) {
 
           {mode === 'ride' && (
             <>
-              <Input
+              <AddressAutocompleteField
                 label="Pickup Location"
                 required={true}
                 value={form.pickup}
-                onChange={e => change('pickup', e.target.value)}
-                placeholder="Where should driver pick you up?"
-                icon={MapPin}
+                initialCoords={pickupCoords || gps}
+                onChange={val => change('pickup', val)}
+                onSelectLocation={({ address, coords }) => {
+                  change('pickup', address);
+                  setPickupCoords(coords);
+                }}
+                placeholder="Search pickup spot or pick on map"
               />
-              <Input
+              <AddressAutocompleteField
                 label="Destination Location"
                 required={true}
                 value={form.destination}
-                onChange={e => change('destination', e.target.value)}
-                placeholder="Where are you heading?"
-                icon={MapPin}
+                initialCoords={dropoffCoords || gps}
+                onChange={val => change('destination', val)}
+                onSelectLocation={({ address, coords }) => {
+                  change('destination', address);
+                  setDropoffCoords(coords);
+                }}
+                placeholder="Search destination or pick on map"
               />
               <Select
                 label="Number of Passengers"

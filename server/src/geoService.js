@@ -148,9 +148,91 @@ export async function getRoadRoute(origin, destination) {
 }
 
 
-// In-memory caches for fast autocomplete & reverse geocoding
+// In-memory caches for fast autocomplete & reverse geocoding (bounded to prevent unbounded growth)
 const geoSearchCache = new Map();
 const geoReverseCache = new Map();
+
+function setBoundedCache(cache, key, value, maxEntries = 400) {
+  if (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(key, value);
+}
+
+async function searchGooglePlaces(cleanQuery, limit = 8) {
+  const apiKey = String(process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  if (!apiKey) return [];
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const acUrl = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(cleanQuery)}&components=country:lk&key=${encodeURIComponent(apiKey)}`;
+    const acRes = await fetch(acUrl, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!acRes.ok) return [];
+    const acData = await acRes.json();
+    const predictions = Array.isArray(acData.predictions) ? acData.predictions.slice(0, limit) : [];
+    if (!predictions.length) return [];
+
+    const detailed = await Promise.all(predictions.map(async (pred) => {
+      try {
+        const detController = new AbortController();
+        const detTimeout = setTimeout(() => detController.abort(), 2500);
+        const detUrl = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${encodeURIComponent(pred.place_id)}&fields=name,formatted_address,geometry&key=${encodeURIComponent(apiKey)}`;
+        const detRes = await fetch(detUrl, { signal: detController.signal });
+        clearTimeout(detTimeout);
+        if (!detRes.ok) return null;
+        const detData = await detRes.json();
+        const loc = detData?.result?.geometry?.location;
+        if (!loc || !Number.isFinite(Number(loc.lat)) || !Number.isFinite(Number(loc.lng))) return null;
+        return {
+          id: `gmaps-${pred.place_id}`,
+          name: detData.result?.name || pred.structured_formatting?.main_text || pred.description,
+          displayName: detData.result?.formatted_address || pred.description,
+          suburb: '',
+          city: pred.structured_formatting?.secondary_text || '',
+          district: '',
+          province: '',
+          lat: Number(loc.lat),
+          lng: Number(loc.lng),
+          source: 'google_maps',
+          type: 'place'
+        };
+      } catch {
+        return null;
+      }
+    }));
+    return detailed.filter(Boolean);
+  } catch (err) {
+    console.warn('Google Places search warning:', err.message);
+    return [];
+  }
+}
+
+async function reverseGoogleGeocode(latitude, longitude) {
+  const apiKey = String(process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  if (!apiKey) return null;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const first = Array.isArray(data.results) ? data.results[0] : null;
+    if (!first?.formatted_address) return null;
+    return {
+      address: first.formatted_address,
+      fullAddress: first.formatted_address,
+      coords: { lat: latitude, lng: longitude },
+      source: 'google_maps'
+    };
+  } catch (err) {
+    console.warn('Google reverse geocode warning:', err.message);
+    return null;
+  }
+}
 
 export async function searchSriLankaLocations(query, limit = 8) {
   const clean = String(query || '').trim();
@@ -159,6 +241,13 @@ export async function searchSriLankaLocations(query, limit = 8) {
   const cacheKey = clean.toLowerCase();
   if (geoSearchCache.has(cacheKey)) {
     return geoSearchCache.get(cacheKey);
+  }
+
+  // 0. If GOOGLE_MAPS_API_KEY is configured, use Google Maps Places Autocomplete first
+  const googleResults = await searchGooglePlaces(clean, limit);
+  if (googleResults.length > 0) {
+    setBoundedCache(geoSearchCache, cacheKey, googleResults);
+    return googleResults;
   }
 
   // 1. Search OpenStreetMap Nominatim with Sri Lanka boundary & country filter
@@ -198,16 +287,66 @@ export async function searchSriLankaLocations(query, limit = 8) {
             postcode,
             lat: parseFloat(item.lat),
             lng: parseFloat(item.lon),
+            source: 'map_search',
             type: item.type || 'place'
           };
         });
 
-        geoSearchCache.set(cacheKey, results);
+        setBoundedCache(geoSearchCache, cacheKey, results);
         return results;
       }
     }
   } catch (err) {
     console.warn('Nominatim search warning:', err.message);
+  }
+
+  // 1b. Photon (OSM prefix-autocomplete) fallback scoped around Sri Lanka
+  try {
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&lat=7.8731&lon=80.7718&limit=${limit}&lang=en`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(photonUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'ARY-Services-Platform/2.0' }
+    });
+    clearTimeout(timeout);
+    if (res.ok) {
+      const payload = await res.json();
+      const features = Array.isArray(payload?.features) ? payload.features : [];
+      const lkFeatures = features.filter(f => {
+        const cc = String(f?.properties?.countrycode || '').toUpperCase();
+        const coords = f?.geometry?.coordinates;
+        if (cc === 'LK') return true;
+        if (!Array.isArray(coords) || coords.length < 2) return false;
+        const [lng, lat] = coords;
+        return lat >= 5.8 && lat <= 10.1 && lng >= 79.4 && lng <= 82.1;
+      });
+      if (lkFeatures.length > 0) {
+        const results = lkFeatures.slice(0, limit).map((f, idx) => {
+          const p = f.properties || {};
+          const [lng, lat] = f.geometry.coordinates;
+          const primaryName = p.name || p.street || p.locality || p.city || clean;
+          const parts = [primaryName, p.street && p.street !== primaryName ? p.street : '', p.district || p.locality || '', p.city || '', p.state || ''].filter(Boolean);
+          return {
+            id: `photon-${p.osm_id || idx}`,
+            name: primaryName,
+            displayName: [...new Set(parts)].join(', '),
+            suburb: p.district || p.locality || '',
+            city: p.city || p.county || '',
+            district: p.county || '',
+            province: p.state || '',
+            lat: Number(lat),
+            lng: Number(lng),
+            source: 'map_search',
+            type: p.osm_value || 'place'
+          };
+        });
+        setBoundedCache(geoSearchCache, cacheKey, results);
+        return results;
+      }
+    }
+  } catch (err) {
+    console.warn('Photon search warning:', err.message);
   }
 
   // 2. Fallback to regional coordinates database
@@ -226,6 +365,7 @@ export async function searchSriLankaLocations(query, limit = 8) {
         province: '',
         lat: coords.lat,
         lng: coords.lng,
+        source: 'preset',
         type: 'preset'
       });
       if (fallback.length >= limit) break;
@@ -245,6 +385,12 @@ export async function reverseGeocodeLocation(lat, lng) {
   const cacheKey = latitude.toFixed(4) + ',' + longitude.toFixed(4);
   if (geoReverseCache.has(cacheKey)) {
     return geoReverseCache.get(cacheKey);
+  }
+
+  const googleResult = await reverseGoogleGeocode(latitude, longitude);
+  if (googleResult) {
+    setBoundedCache(geoReverseCache, cacheKey, googleResult);
+    return googleResult;
   }
 
   try {
@@ -274,7 +420,7 @@ export async function reverseGeocodeLocation(lat, lng) {
         coords: { lat: latitude, lng: longitude },
         details: addr
       };
-      geoReverseCache.set(cacheKey, result);
+      setBoundedCache(geoReverseCache, cacheKey, result);
       return result;
     }
   } catch (err) {

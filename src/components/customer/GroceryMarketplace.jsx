@@ -21,6 +21,7 @@ import {
 import { API_BASE } from '../../config';
 import { useAuth } from '../../context/AuthContext';
 import { Button, Input, Badge, ConfirmDialog, Skeleton, EmptyState, Stepper, Modal } from '../../design-system';
+import AddressAutocompleteField from '../common/AddressAutocompleteField';
 
 const money = value => {
   if (value === null || value === undefined || value === '') return 'Amount unavailable';
@@ -38,6 +39,7 @@ export default function GroceryMarketplace() {
   const [category, setCategory] = useState('All');
   const [cart, setCart] = useState({});
   const [address, setAddress] = useState('');
+  const [deliveryCoords, setDeliveryCoords] = useState(null);
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
   const [orders, setOrders] = useState([]);
@@ -216,6 +218,8 @@ export default function GroceryMarketplace() {
         body: JSON.stringify({
           items: cartLines.map(x => ({ productId: x.product.id, quantity: x.quantity })),
           deliveryAddress: address,
+          destinationLat: deliveryCoords?.lat,
+          destinationLng: deliveryCoords?.lng,
           phone,
           notes
         })
@@ -589,12 +593,17 @@ export default function GroceryMarketplace() {
           </div>
 
           <div className="cart-form-grid">
-            <Input
-              label="Delivery Address *"
+            <AddressAutocompleteField
+              label="Delivery Address"
               required={true}
               value={address}
-              onChange={e => setAddress(e.target.value)}
-              placeholder="House/Apartment #, Street, Town"
+              initialCoords={deliveryCoords}
+              onChange={val => setAddress(val)}
+              onSelectLocation={({ address: pickedAddress, coords }) => {
+                setAddress(pickedAddress);
+                setDeliveryCoords(coords);
+              }}
+              placeholder="Search street, town, or pick location on map"
             />
             <Input
               label="Contact Phone *"

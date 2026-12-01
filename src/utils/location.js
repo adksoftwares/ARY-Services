@@ -129,9 +129,13 @@ export const SRI_LANKA_PRESET_LOCATIONS = [
   { city: 'Jaffna', name: 'Jaffna Town / Nallur', query: 'jaffna', coords: { lat: 9.6615, lng: 80.0255 } },
   { city: 'Negombo', name: 'Negombo Beach & Town', query: 'negombo', coords: { lat: 7.2008, lng: 79.8736 } },
   { city: 'Batticaloa', name: 'Batticaloa Town', query: 'batticaloa', coords: { lat: 7.7102, lng: 81.6924 } },
+  { city: 'Arayampathy', name: 'Arayampathy, Batticaloa', query: 'arayampathy', coords: { lat: 7.6789, lng: 81.7345 } },
+  { city: 'Kattankudy', name: 'Kattankudy Town', query: 'kattankudy', coords: { lat: 7.6890, lng: 81.7220 } },
+  { city: 'Kalmunai', name: 'Kalmunai Town', query: 'kalmunai', coords: { lat: 7.4116, lng: 81.8315 } },
   { city: 'Trincomalee', name: 'Trincomalee Town', query: 'trincomalee', coords: { lat: 8.5874, lng: 81.2152 } },
   { city: 'Matara', name: 'Matara City', query: 'matara', coords: { lat: 5.9549, lng: 80.5550 } },
-  { city: 'Kurunegala', name: 'Kurunegala Town', query: 'kurunegala', coords: { lat: 7.4818, lng: 80.3609 } }
+  { city: 'Kurunegala', name: 'Kurunegala Town', query: 'kurunegala', coords: { lat: 7.4818, lng: 80.3609 } },
+  { city: 'Anuradhapura', name: 'Anuradhapura Town', query: 'anuradhapura', coords: { lat: 8.3114, lng: 80.4037 } }
 ];
 
 export function resolveCoordinates(locationString) {
@@ -162,7 +166,45 @@ export async function searchSriLankaLocationsApi(query) {
     // Backend API unavailable or network issue, fallback to direct OSM
   }
 
-  // 2. Direct OpenStreetMap Nominatim fallback
+  // 2. Direct Photon & OpenStreetMap Nominatim fallbacks
+  try {
+    const res = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&lat=7.8731&lon=80.7718&limit=8&lang=en`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const features = Array.isArray(data?.features) ? data.features.filter(f => {
+        const cc = String(f?.properties?.countrycode || '').toUpperCase();
+        const coords = f?.geometry?.coordinates;
+        if (cc === 'LK') return true;
+        if (!Array.isArray(coords) || coords.length < 2) return false;
+        const [lng, lat] = coords;
+        return lat >= 5.8 && lat <= 10.1 && lng >= 79.4 && lng <= 82.1;
+      }) : [];
+      if (features.length > 0) {
+        return features.map((f, idx) => {
+          const p = f.properties || {};
+          const [lng, lat] = f.geometry.coordinates;
+          const name = p.name || p.street || p.locality || p.city || clean;
+          const parts = [name, p.street && p.street !== name ? p.street : '', p.district || p.locality || '', p.city || '', p.state || ''].filter(Boolean);
+          return {
+            id: `photon-${p.osm_id || idx}`,
+            name,
+            displayName: [...new Set(parts)].join(', '),
+            suburb: p.district || p.locality || '',
+            city: p.city || p.county || '',
+            district: p.county || '',
+            province: p.state || '',
+            lat: Number(lat),
+            lng: Number(lng)
+          };
+        });
+      }
+    }
+  } catch (e) {
+    // fallback below
+  }
+
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(clean)}&countrycodes=lk&limit=8&addressdetails=1`,

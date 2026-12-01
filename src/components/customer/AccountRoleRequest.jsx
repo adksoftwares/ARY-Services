@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BriefcaseBusiness, Bike, ArrowRight, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import AddressAutocompleteField from '../common/AddressAutocompleteField';
 
 export default function AccountRoleRequest({ onNotice }) {
   const { currentUser, applyForRole, switchRole } = useAuth();
@@ -68,7 +69,14 @@ export default function AccountRoleRequest({ onNotice }) {
       <label style={{display:'grid',gap:5,fontSize:13}}>Role to request<select value={role} onChange={e=>setRole(e.target.value)} style={{padding:10,border:'1px solid #dce2d9',borderRadius:8}}><option value="provider" disabled={roles.includes('provider')}>Service Provider</option><option value="driver" disabled={roles.includes('driver')}>Driver</option></select></label>
       {role==='provider' ? <>
         <label style={{display:'grid',gap:5,fontSize:13}}>Service category<select value={category} onChange={e=>{setCategory(e.target.value);setCategoryName(e.target.selectedOptions[0].text);}} style={{padding:10,border:'1px solid #dce2d9',borderRadius:8}}><option value="electrical-repair">Electrical Repair</option><option value="plumbing">Plumbing</option><option value="food-shops">Food Shops</option><option value="grocery-products">Grocery Products</option><option value="other-services">Other Services</option></select></label>
-        <label style={{display:'grid',gap:5,fontSize:13}}>Business / service address<input required value={location} onChange={e=>setLocation(e.target.value)} placeholder="Town, district" style={{padding:10,border:'1px solid #dce2d9',borderRadius:8}}/></label>
+        <AddressAutocompleteField
+          label="Business / service address"
+          required={true}
+          value={location}
+          onChange={setLocation}
+          onSelectLocation={({ address }) => setLocation(address)}
+          placeholder="Search town, district, or pick on map"
+        />
         <label style={{display:'grid',gap:5,fontSize:13}}>NIC number<input required value={nicNumber} onChange={e=>setNicNumber(e.target.value)} placeholder="951234567V or 199512345678" style={{padding:10,border:'1px solid #dce2d9',borderRadius:8}}/></label>
         <label style={{display:'grid',gap:5,fontSize:13}}>Operating mode<select value={operatingMode} onChange={e=>setOperatingMode(e.target.value)} style={{padding:10,border:'1px solid #dce2d9',borderRadius:8}}><option value="shop">Shop-based</option><option value="online">Online</option><option value="mobile">Mobile / On-location</option></select></label>
         <label style={{display:'grid',gap:5,fontSize:13}}>Business Reg (BRN) / National Skills / Trade License (NSN) *<input required value={nsnNumber} onChange={e=>setNsnNumber(e.target.value)} placeholder="e.g. BRN-12345 or NVQ-Level-4 or Trade Reg No" style={{padding:10,border:'1px solid #dce2d9',borderRadius:8}}/></label>
