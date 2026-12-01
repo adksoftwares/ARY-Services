@@ -16,8 +16,9 @@ export default function DriverPinKeypadModal({
   const [pin, setPin] = useState('');
   const [cashAmount, setCashAmount] = useState(expectedCashAmount === null ? '' : String(expectedCashAmount));
   const [cashConfirmed, setCashConfirmed] = useState(false);
+  const [localError, setLocalError] = useState('');
   const isLockedOut = false;
-  useEffect(() => { if (isOpen) { setPin(''); setCashAmount(expectedCashAmount === null ? '' : String(expectedCashAmount)); setCashConfirmed(false); } }, [isOpen, expectedCashAmount]);
+  useEffect(() => { if (isOpen) { setPin(''); setCashAmount(expectedCashAmount === null ? '' : String(expectedCashAmount)); setCashConfirmed(false); setLocalError(''); } }, [isOpen, expectedCashAmount]);
 
   if (!isOpen) return null;
 
@@ -44,7 +45,18 @@ export default function DriverPinKeypadModal({
 
   async function handleVerify() {
     if (pin.length !== 6 || isVerifying || typeof onSubmit !== 'function') return;
-    if (requireCashReceipt && (!cashConfirmed || !Number.isFinite(Number(cashAmount)) || Number(cashAmount) <= 0)) return;
+    if (requireCashReceipt) {
+      const parsedCash = Number(cashAmount);
+      if (!Number.isFinite(parsedCash) || parsedCash <= 0) {
+        setLocalError('Enter the exact cash amount received in LKR before verifying.');
+        return;
+      }
+      if (!cashConfirmed) {
+        setLocalError('Tick the confirmation box to confirm you physically received the cash.');
+        return;
+      }
+    }
+    setLocalError('');
     try {
       await onSubmit(pin, requireCashReceipt ? { cashReceived: true, cashAmount: Number(cashAmount) } : null);
       setPin('');
@@ -114,7 +126,7 @@ export default function DriverPinKeypadModal({
         )}
 
         {/* Error message & Lockout State */}
-        {error && (
+        {(localError || error) && (
           <div style={{
             background: 'var(--color-danger-50, #fef2f2)',
             border: '1px solid var(--color-danger-200, #fecaca)',
@@ -129,7 +141,7 @@ export default function DriverPinKeypadModal({
             gap: 6
           }}>
             <AlertCircle size={15} />
-            <span>{error}</span>
+            <span>{localError || error}</span>
           </div>
         )}
 

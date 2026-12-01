@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, useNavigate } from 'react-router-dom';
-import { LogIn, ShieldCheck, ShieldAlert, UserCheck, Radio, Scale, ArrowLeftRight, LogOut, UserRound } from 'lucide-react';
+import { LogIn, ShieldCheck, ShieldAlert, UserCheck, Radio, Scale, LogOut, UserRound } from 'lucide-react';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import AdminWorkspace from '../../components/admin/AdminWorkspace';

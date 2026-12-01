@@ -136,7 +136,8 @@ export default function ProviderDashboard({
   const [vibrationEnabled, setVibrationEnabled] = useState(() => readLocalPreference('ary_provider_vibration'));
   const [isAvailable, setIsAvailable] = useState(() => readLocalPreference('ary_provider_available'));
 
-  const isGrocery = currentUser?.category === 'grocery-products';
+  const isGrocery = currentUser?.category === 'grocery-products' ||
+    (Array.isArray(currentUser?.approvedServices) && currentUser.approvedServices.some(s => s?.categorySlug === 'grocery-products'));
   const safeBookings = useMemo(() => (Array.isArray(bookings) ? bookings : []).filter(Boolean), [bookings]);
   const pendingRequests = useMemo(() => safeBookings.filter(b => b.status === 'requested'), [safeBookings]);
 

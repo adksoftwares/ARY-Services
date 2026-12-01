@@ -292,14 +292,14 @@ export default function AdminApplications({
             />
           </div>
 
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', width: '100%' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', width: '100%', maxWidth: '100%' }}>
             {['pending', 'all', 'approved', 'rejected'].map(st => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
                 style={{
-                  padding: '5px 12px',
+                  padding: '5px 10px',
                   borderRadius: 'var(--radius-full, 9999px)',
                   border: statusFilter === st ? '1.5px solid var(--color-brand-600, #174d3d)' : '1px solid var(--color-border-subtle, #e2e8f0)',
                   background: statusFilter === st ? 'var(--color-brand-50, #edf7f2)' : 'var(--color-surface, #ffffff)',

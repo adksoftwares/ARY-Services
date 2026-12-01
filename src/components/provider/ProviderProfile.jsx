@@ -11,7 +11,6 @@ import {
   Globe,
   Sun,
   Moon,
-  ArrowLeftRight,
   LogOut,
   CheckCircle2,
   Briefcase

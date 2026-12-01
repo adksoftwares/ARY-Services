@@ -240,12 +240,12 @@ export default function GroceryMarketplace() {
     }
   }
 
-  const getOrderStatusStep = (status) => {
-    switch (status) {
+  const getOrderStatusStep = (order) => {
+    if (order?.deliveryStatus === 'picked_up' || ['ready_for_pickup', 'in_transit', 'out_for_delivery'].includes(order?.status)) return 2;
+    switch (order?.status) {
       case 'pending': return 0;
       case 'preparing': case 'accepted': return 1;
-      case 'in_transit': case 'out_for_delivery': return 2;
-      case 'completed': return 3;
+      case 'delivered': case 'completed': return 3;
       default: return 0;
     }
   };
@@ -318,8 +318,8 @@ export default function GroceryMarketplace() {
           ) : (
             <div className="grocery-orders-feed">
               {safeOrders.map(o => {
-                const stepIndex = getOrderStatusStep(o.status);
-                const isTerminal = ['completed', 'cancelled'].includes(o.status);
+                const stepIndex = getOrderStatusStep(o);
+                const isTerminal = ['delivered', 'completed', 'cancelled'].includes(o.status);
 
                 return (
                   <div key={o.id} className="grocery-order-card">
@@ -328,8 +328,8 @@ export default function GroceryMarketplace() {
                         <b>{o.providerName}</b>
                         <span className="order-id">Ref #{String(o.id).slice(0, 8)}</span>
                       </div>
-                      <Badge variant={o.status === 'completed' ? 'success' : o.status === 'cancelled' ? 'danger' : 'warning'}>
-                        {o.status?.replace('_', ' ')}
+                      <Badge variant={['delivered', 'completed'].includes(o.status) ? 'success' : o.status === 'cancelled' ? 'danger' : 'warning'}>
+                        {o.status?.replaceAll('_', ' ')}
                       </Badge>
                     </div>
 

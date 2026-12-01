@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Link, useNavigate } from 'react-router-dom';
-import { BriefcaseBusiness, LogIn, LogOut, RefreshCw, ShieldCheck, UserRound, ArrowLeftRight, Banknote, Wifi, WifiOff } from 'lucide-react';
+import { BriefcaseBusiness, LogIn, LogOut, RefreshCw, ShieldCheck, UserRound, Banknote, Wifi, WifiOff } from 'lucide-react';
 import { AuthProvider, useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';

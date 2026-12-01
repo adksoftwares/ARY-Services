@@ -125,13 +125,14 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
     const seen = new Set();
 
     for (const user of users) {
-      // 1. Direct registrations with status === 'pending'
-      if (['provider', 'driver'].includes(user.accountType) && user.status === 'pending') {
+      // 1. Direct provider/driver registrations (pending, approved/active, or rejected)
+      if (['provider', 'driver'].includes(user.accountType) && ['pending', 'active', 'rejected'].includes(user.status)) {
         const key = `${user.id}:${user.accountType}`;
         seen.add(key);
         const existingApp = user.roleApplications?.[user.accountType];
+        const mappedStatus = existingApp?.status || (user.status === 'active' ? 'approved' : user.status);
         const effectiveApp = existingApp || {
-          status: 'pending',
+          status: mappedStatus,
           requestedAt: user.createdAt || new Date().toISOString(),
           details: {
             category: user.category,
@@ -150,16 +151,16 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
           phone: user.phone,
           email: user.email,
           role: user.accountType,
-          status: effectiveApp.status || 'pending',
+          status: mappedStatus,
           requestedAt: effectiveApp.requestedAt || user.createdAt || new Date().toISOString(),
-          application: effectiveApp
+          application: { ...effectiveApp, status: mappedStatus }
         });
       }
 
-      // 2. Existing users who applied for an additional role
+      // 2. Existing users who applied for an additional role (pending, approved, or rejected)
       for (const [role, application] of Object.entries(user.roleApplications || {})) {
         const key = `${user.id}:${role}`;
-        if (!seen.has(key) && application?.status === 'pending') {
+        if (!seen.has(key) && ['pending', 'approved', 'rejected'].includes(application?.status)) {
           seen.add(key);
           applications.push({
             userId: user.id,

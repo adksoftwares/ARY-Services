@@ -20,7 +20,6 @@ import {
   Radio,
   UserRound,
   LogOut,
-  ArrowLeftRight,
   Headphones,
   Search
 } from 'lucide-react';
@@ -178,27 +177,34 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
   async function executeGoOnlineWithGps() {
     setPresenceBusy(true);
     setError('');
-    setGpsModalOpen(false);
     try {
-      let coords = null;
-      if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
-        coords = await new Promise((resolve) => {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => resolve({
-              lat: pos.coords.latitude,
-              lng: pos.coords.longitude,
-              accuracyM: pos.coords.accuracy
-            }),
-            () => resolve(null),
-            { enableHighAccuracy: true, timeout: 8000 }
-          );
-        });
+      if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+        throw new Error('Location services are not available on this device.');
       }
+      const coords = await new Promise((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => resolve({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracyM: pos.coords.accuracy
+          }),
+          (err) => {
+            let msg = 'Could not connect GPS location.';
+            if (err?.code === 1) msg = 'Location access was denied. Please allow GPS permission in your phone or browser settings.';
+            else if (err?.code === 2) msg = 'GPS signal is unavailable. Check your device location settings.';
+            else if (err?.code === 3) msg = 'GPS request timed out. Move to an open area and retry.';
+            reject(new Error(msg));
+          },
+          { enableHighAccuracy: true, timeout: 10000 }
+        );
+      });
+      setGpsModalOpen(false);
       await savePresence(true, coords);
       onNotice?.('You are now Online! Receiving nearby dispatches.');
       refresh();
     } catch (err) {
       setError(getFriendlyErrorMessage(err, 'Could not go online.'));
+      setGpsModalOpen(true);
     } finally {
       setPresenceBusy(false);
     }
@@ -272,8 +278,8 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
   async function handleConfirmRelease(reason) {
     setReleaseModal(prev => ({ ...prev, isReleasing: true }));
     try {
-      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(releaseModal.jobId)}/release`, {
-        method: 'POST',
+      const response = await fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(releaseModal.jobId)}/cancel`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
         body: JSON.stringify({ reason })
       });
@@ -283,8 +289,10 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
       setReleaseModal({ isOpen: false, jobId: null, isReleasing: false });
       await refresh();
     } catch (err) {
-      setError(getFriendlyErrorMessage(err, 'Failed to release job.'));
+      const msg = getFriendlyErrorMessage(err, 'Failed to release job.');
+      setError(msg);
       setReleaseModal(prev => ({ ...prev, isReleasing: false }));
+      throw new Error(msg);
     }
   }
 

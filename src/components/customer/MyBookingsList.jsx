@@ -286,7 +286,7 @@ export default function MyBookingsList({
                         <span className="quote-badge">New Quote Received</span>
                         <h4 className="quote-price">{formatLkr(b.quote.amount)}</h4>
                       </div>
-                      <p className="quote-scope"><b>Scope:</b> {b.quote.scope}</p>
+                      <p className="quote-scope"><b>Scope:</b> {b.quote.description || b.quote.scope || 'Scope details provided by provider'}</p>
                     </div>
                     <div className="quote-actions">
                       <Button

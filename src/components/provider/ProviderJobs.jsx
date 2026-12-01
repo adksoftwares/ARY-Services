@@ -225,9 +225,9 @@ export default function ProviderJobs({
                   gap: 12
                 }}
               >
-                <div style={{ flex: 1, minWidth: 260 }}>
+                <div style={{ flex: 1, minWidth: 220 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                    <b style={{ color: 'var(--text-primary, #f8fafc)', fontSize: '0.95rem' }}>{b.categoryName || 'Service Job'}</b>
+                    <b style={{ color: '#0f172a', fontSize: '0.95rem' }}>{b.categoryName || 'Service Job'}</b>
                     <span style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #64748b)' }}>#{String(b.id || '—').slice(-6)}</span>
                     <Badge variant="success" dot={false}>{b.baseCharge || 'Quote required'}</Badge>
                   </div>

@@ -558,7 +558,9 @@ function CustomerWorkspace() {
       setNotice(data.message || `Quote ${normalizedDecision === 'accept' ? 'accepted' : 'declined'}.`);
       fetchBookings();
     } catch (error) {
-      setNotice(getFriendlyErrorMessage(error, 'Failed to update quote.'));
+      const msg = getFriendlyErrorMessage(error, 'Failed to update quote.');
+      setNotice(msg);
+      throw new Error(msg);
     }
   };
 
@@ -575,7 +577,9 @@ function CustomerWorkspace() {
       setNotice(data.message || 'Reschedule request submitted.');
       fetchBookings();
     } catch (error) {
-      setNotice(getFriendlyErrorMessage(error, 'Failed to reschedule.'));
+      const msg = getFriendlyErrorMessage(error, 'Failed to reschedule.');
+      setNotice(msg);
+      throw new Error(msg);
     }
   };
 
@@ -592,7 +596,9 @@ function CustomerWorkspace() {
       setNotice(data.message || 'Booking cancelled successfully.');
       fetchBookings();
     } catch (error) {
-      setNotice(getFriendlyErrorMessage(error, 'Failed to cancel booking.'));
+      const msg = getFriendlyErrorMessage(error, 'Failed to cancel booking.');
+      setNotice(msg);
+      throw new Error(msg);
     }
   };
 

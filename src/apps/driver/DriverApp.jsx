@@ -6,7 +6,6 @@ import {
   LogOut,
   ShieldCheck,
   UserRound,
-  ArrowLeftRight,
   Sun,
   Navigation,
   Radio,

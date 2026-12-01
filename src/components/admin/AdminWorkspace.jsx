@@ -584,8 +584,10 @@ export default function AdminWorkspace({
               }}
               loading={isLoadingUsers || isLoadingBookings || dispatchLoading || cashPaymentsLoading}
               title="Refresh Platform Data"
+              aria-label="Refresh platform data"
+              style={{ color: 'var(--color-text, #1e293b)', border: '1px solid var(--color-border-subtle, #e2e8f0)' }}
             >
-              <RefreshCw size={13} />
+              <RefreshCw size={14} />
             </Button>
 
             {/* Notification Bell */}
