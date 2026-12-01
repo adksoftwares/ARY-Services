@@ -948,11 +948,24 @@ app.get('/api/providers', async (req, res) => {
 
     if (queryText) {
       const q = queryText.toLowerCase();
+      const querySlugHints = new Set();
+      if (/electric|wiring|fan|ac\b|air\s*con|appliance|light/.test(q)) querySlugHints.add('electrical-repair');
+      if (/plumb|pipe|tap|leak|sink|drain|water/.test(q)) querySlugHints.add('plumbing');
+      if (/clean|carpent|paint|mason|repair|other|handyman/.test(q)) querySlugHints.add('other-services');
+      if (/grocer|mart|fruit|veg|provision/.test(q)) querySlugHints.add('grocery-products');
+      if (/food|meal|cater|bak|restaurant|shop/.test(q)) querySlugHints.add('food-shops');
+
       providers = providers.filter(p =>
         (p.fullName && p.fullName.toLowerCase().includes(q)) ||
         (p.location && p.location.toLowerCase().includes(q)) ||
+        (p.category && p.category.toLowerCase().includes(q)) ||
+        (p.category && querySlugHints.has(p.category)) ||
         (p.categoryName && p.categoryName.toLowerCase().includes(q)) ||
-        (Array.isArray(p.approvedServices) && p.approvedServices.some(service => (service.serviceName || '').toLowerCase().includes(q) || (service.description || '').toLowerCase().includes(q)))
+        (Array.isArray(p.approvedServices) && p.approvedServices.some(service =>
+          (service.serviceName || '').toLowerCase().includes(q) ||
+          (service.description || '').toLowerCase().includes(q) ||
+          (service.categorySlug && querySlugHints.has(service.categorySlug))
+        ))
       );
     }
 

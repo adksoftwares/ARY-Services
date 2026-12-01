@@ -293,6 +293,7 @@ function CustomerWorkspace() {
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(null);
   const [providers, setProviders] = useState([]);
+  const [popularProviders, setPopularProviders] = useState([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [bookings, setBookings] = useState([]);
   const [loadingBookings, setLoadingBookings] = useState(false);
@@ -404,7 +405,11 @@ function CustomerWorkspace() {
       if (!response.ok) throw new Error('Could not load service providers.');
       const data = await response.json().catch(() => ({}));
       if (requestId === providerRequestRef.current) {
-        setProviders(Array.isArray(data.providers) ? data.providers.filter(provider => provider && typeof provider === 'object') : []);
+        const list = Array.isArray(data.providers) ? data.providers.filter(provider => provider && typeof provider === 'object') : [];
+        setProviders(list);
+        if ((!category || category === 'all') && !search) {
+          setPopularProviders(list);
+        }
       }
     } catch (err) {
       if (requestId === providerRequestRef.current) {
@@ -530,9 +535,9 @@ function CustomerWorkspace() {
     });
   }, [currentUser?.token, fetchBookings, fetchProviders]);
 
-  const handleCategorySelect = (category, searchTerm = query) => {
+  const handleCategorySelect = (category, searchTerm = '') => {
     setSelectedCategory(category);
-    fetchProviders(category.slug, searchTerm, coords);
+    fetchProviders(category?.slug || 'all', searchTerm, coords);
     const catalogEl = document.getElementById('providers-catalog') || document.querySelector('.providers-section');
     if (catalogEl) {
       catalogEl.scrollIntoView({ behavior: 'smooth' });
@@ -615,7 +620,8 @@ function CustomerWorkspace() {
                 onNotice={setNotice}
                 onOpenLocationModal={() => setLocationModalOpen(true)}
                 onSearch={() => {
-                  fetchProviders(selectedCategory?.slug, query, coords);
+                  setSelectedCategory(null);
+                  fetchProviders('all', query, coords);
                   const catalogEl = document.getElementById('providers-catalog') || document.querySelector('.providers-section');
                   if (catalogEl) {
                     catalogEl.scrollIntoView({ behavior: 'smooth' });
@@ -626,7 +632,7 @@ function CustomerWorkspace() {
                   setCoords(newCoords);
                   fetchProviders(selectedCategory?.slug, query, newCoords);
                 }}
-                popularProviders={providers}
+                popularProviders={popularProviders.length > 0 ? popularProviders : providers}
                 onBookProvider={(provider, service) => {
                   if (!currentUser) {
                     setNotice('Please sign in or create an account to book a service.');
@@ -643,6 +649,11 @@ function CustomerWorkspace() {
                 providers={providers}
                 isLoading={loadingProviders}
                 onRefresh={() => fetchProviders(selectedCategory?.slug, query, coords)}
+                onResetSearch={() => {
+                  setSelectedCategory(null);
+                  setQuery('');
+                  fetchProviders('all', '', coords);
+                }}
                 onSelectCategory={handleCategorySelect}
                 onBookProvider={(provider) => {
                   if (!currentUser) {

@@ -140,7 +140,6 @@ export default function HeroSection({
   ];
 
   function handleCategoryClick(cat) {
-    setQuery(cat.label);
     if (['parcel', 'ride', 'food'].includes(cat.slug)) {
       const mobEl = document.getElementById('mobility-section');
       if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
@@ -148,8 +147,9 @@ export default function HeroSection({
       const grocEl = document.getElementById('grocery-section');
       if (grocEl) grocEl.scrollIntoView({ behavior: 'smooth' });
     } else {
+      setQuery('');
       if (onSelectCategory) {
-        onSelectCategory({ slug: cat.slug, name: cat.label }, cat.label);
+        onSelectCategory({ slug: cat.slug, name: cat.label }, '');
       }
       const catEl = document.getElementById('providers-catalog') || document.querySelector('.providers-section');
       if (catEl) catEl.scrollIntoView({ behavior: 'smooth' });

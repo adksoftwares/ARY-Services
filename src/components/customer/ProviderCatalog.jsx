@@ -26,6 +26,7 @@ export default function ProviderCatalog({
   providers = [],
   isLoading,
   onRefresh,
+  onResetSearch,
   onBookProvider,
   onSelectCategory
 }) {
@@ -122,6 +123,7 @@ export default function ProviderCatalog({
     setMaxPrice(10000);
     setMaxDistance(500);
     setSortBy('recommended');
+    onResetSearch?.();
   }
 
   return (
