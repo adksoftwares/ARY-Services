@@ -1134,3 +1134,29 @@
   white-space: nowrap;
 }
 
+.driver-guest-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+[data-theme="dark"] .driver-guest-pill {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+@media (max-width: 540px) {
+  .driver-main-header {
+    padding: 8px 12px !important;
+  }
+  .driver-lang-desktop-wrap {
+    display: none;
+  }
+}
+

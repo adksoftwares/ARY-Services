@@ -292,22 +292,26 @@ export default function RideLiveMap({
     <div className={`ary-ride-map-shell ${fullScreen ? 'fullscreen-ride-map' : ''}`}>
       <div className="ary-ride-map-topbar">
         <div className="ary-ride-map-chips">
-          <button
-            type="button"
-            className={`ary-map-mode-chip ${pinMode === 'pickup' ? 'active pickup' : ''}`}
-            onClick={() => onChangePinMode?.('pickup')}
-          >
-            <MapPin size={13} />
-            <span>Pickup</span>
-          </button>
-          <button
-            type="button"
-            className={`ary-map-mode-chip ${pinMode === 'dropoff' ? 'active dropoff' : ''}`}
-            onClick={() => onChangePinMode?.('dropoff')}
-          >
-            <Navigation size={13} />
-            <span>Drop-off</span>
-          </button>
+          {!fullScreen && (
+            <>
+              <button
+                type="button"
+                className={`ary-map-mode-chip ${pinMode === 'pickup' ? 'active pickup' : ''}`}
+                onClick={() => onChangePinMode?.('pickup')}
+              >
+                <MapPin size={13} />
+                <span>Pickup</span>
+              </button>
+              <button
+                type="button"
+                className={`ary-map-mode-chip ${pinMode === 'dropoff' ? 'active dropoff' : ''}`}
+                onClick={() => onChangePinMode?.('dropoff')}
+              >
+                <Navigation size={13} />
+                <span>Drop-off</span>
+              </button>
+            </>
+          )}
         </div>
 
         <div className="ary-ride-map-actions">
@@ -315,7 +319,7 @@ export default function RideLiveMap({
             type="button"
             className={`ary-map-icon-btn ${crosshairActive ? 'active' : ''}`}
             onClick={() => setCrosshairActive(v => !v)}
-            title="Toggle center crosshair pin"
+            title="Pin at map center"
             aria-label="Toggle center crosshair"
           >
             <Crosshair size={15} />
@@ -353,34 +357,32 @@ export default function RideLiveMap({
 
       <div ref={containerRef} className="ary-ride-leaflet-canvas" aria-label="Interactive Sri Lanka live ride map" />
 
-      <div className="ary-ride-map-bottom-bar">
-        {crosshairActive && !isValidCoord(driverLocation) && (
-          <button
-            type="button"
-            className={`ary-set-center-pin-btn ${pinMode}`}
-            onClick={handleConfirmCenterPin}
-          >
-            <Crosshair size={13} />
-            <span>Set {pinMode === 'pickup' ? 'Pickup' : 'Drop-off'} at Map Pin</span>
-          </button>
-        )}
+      {(crosshairActive || isValidCoord(driverLocation) || distanceKm) && (
+        <div className="ary-ride-map-bottom-bar">
+          {crosshairActive && !isValidCoord(driverLocation) && (
+            <button
+              type="button"
+              className={`ary-set-center-pin-btn ${pinMode}`}
+              onClick={handleConfirmCenterPin}
+            >
+              <Crosshair size={13} />
+              <span>Set {pinMode === 'pickup' ? 'Pickup' : 'Drop-off'} Here</span>
+            </button>
+          )}
 
-        <div className="ary-ride-map-bottom-pill">
-          {isValidCoord(driverLocation) ? (
-            <span className="ary-map-pill-live">● Driver Live GPS Tracking Active</span>
-          ) : distanceKm ? (
-            <span>
-              <b>{distanceKm} km</b> · ~{etaMinutes || 5} min trip
-            </span>
-          ) : (
-            <span>
-              {Array.isArray(nearbyDrivers) && nearbyDrivers.length > 0
-                ? `${nearbyDrivers.length} drivers nearby`
-                : 'Drag map or tap to set pin'}
-            </span>
+          {(isValidCoord(driverLocation) || distanceKm) && (
+            <div className="ary-ride-map-bottom-pill">
+              {isValidCoord(driverLocation) ? (
+                <span className="ary-map-pill-live">● Driver Live Tracking</span>
+              ) : (
+                <span>
+                  <b>{distanceKm} km</b> · ~{etaMinutes || 5} min
+                </span>
+              )}
+            </div>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

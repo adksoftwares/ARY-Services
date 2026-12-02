@@ -452,6 +452,7 @@ export default function MobilityServices({
 
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(!fullScreenRide);
   const [showRideOptions, setShowRideOptions] = useState(false);
+  const [editingPickup, setEditingPickup] = useState(false);
   const quickDestinations = useMemo(
     () =>
       ['kollupitiya', 'kandy', 'batticaloa', 'galle', 'jaffna']
@@ -459,6 +460,8 @@ export default function MobilityServices({
         .filter(Boolean),
     []
   );
+  const hasDestination = Boolean((dropoffCoords?.lat && dropoffCoords?.lng) || String(form.destination || '').trim());
+  const isInitialWhereToStep = fullScreenRide && mode === 'ride' && !hasDestination && !activeOngoingJob && !editingPickup;
 
   useEffect(() => {
     const modeParam = searchParams.get('mode');
@@ -539,7 +542,7 @@ export default function MobilityServices({
       )}
 
       {/* PickMe / Uber Split Workspace: Full Interactive Map + Bottom-Sheet Ride Panel */}
-      <div className={`ary-pickme-stage ${fullScreenRide ? 'is-fullscreen' : ''}`}>
+      <div className={`ary-pickme-stage ${fullScreenRide ? 'is-fullscreen' : ''} ${isInitialWhereToStep ? 'is-step1-whereto' : ''}`}>
         <div className="ary-pickme-map-pane">
           <RideLiveMap
             pickupCoords={mapPickup}
@@ -671,7 +674,9 @@ export default function MobilityServices({
                   ? 'Shop / Restaurant Delivery'
                   : mode === 'parcel'
                     ? 'Express Parcel Courier'
-                    : 'Where are you going?'}
+                    : isInitialWhereToStep
+                      ? 'Where to?'
+                      : 'Confirm Your Ride'}
               </span>
             </b>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -680,9 +685,11 @@ export default function MobilityServices({
                   <button type="button" className="ary-swap-btn" onClick={useCurrentLocation} disabled={gpsBusy}>
                     <Navigation size={12} className={gpsBusy ? 'spin' : ''} /> {gpsBusy ? '...' : 'GPS'}
                   </button>
-                  <button type="button" className="ary-swap-btn" onClick={swapLocations} title="Swap pickup and drop-off">
-                    <ArrowUpDown size={12} />
-                  </button>
+                  {!isInitialWhereToStep && (
+                    <button type="button" className="ary-swap-btn" onClick={swapLocations} title="Swap pickup and drop-off">
+                      <ArrowUpDown size={12} />
+                    </button>
+                  )}
                 </>
               )}
               {fareEstimate ? (
@@ -739,71 +746,105 @@ export default function MobilityServices({
                 placeholder="Search delivery location or tap map"
               />
             </div>
-          ) : (
-            <div className="ary-pickme-route-stack">
-              <div className="ary-route-connector-bar compact">
-                <div className="ary-route-inputs">
-                  <div className="ary-route-input-row">
-                    <span className="ary-dot pickup" />
-                    <div style={{ flex: 1 }}>
-                      <AddressAutocompleteField
-                        label=""
-                        enableGps={false}
-                        enableMapPicker={false}
-                        required={true}
-                        value={form.pickup}
-                        initialCoords={pickupCoords || gps}
-                        onChange={val => change('pickup', val)}
-                        onSelectLocation={({ address, coords }) => {
-                          change('pickup', address);
-                          setPickupCoords(coords);
-                        }}
-                        placeholder="Pickup location (or tap GPS)"
-                      />
-                    </div>
-                  </div>
+          ) : isInitialWhereToStep ? (
+            <div className="ary-step1-sheet">
+              <button
+                type="button"
+                className="ary-step1-pickup-pill"
+                onClick={() => setEditingPickup(true)}
+              >
+                <span className="ary-inline-dot pickup" />
+                <span className="ary-step1-pickup-text">
+                  From: <b>{form.pickup || 'Tap GPS or edit pickup'}</b>
+                </span>
+                <small>Edit</small>
+              </button>
 
-                  <div className="ary-route-input-row">
-                    <span className="ary-dot dropoff" />
-                    <div style={{ flex: 1 }}>
-                      <AddressAutocompleteField
-                        label=""
-                        enableGps={false}
-                        enableMapPicker={false}
-                        required={true}
-                        value={form.destination}
-                        initialCoords={dropoffCoords || gps}
-                        onChange={val => change('destination', val)}
-                        onSelectLocation={({ address, coords }) => {
-                          change('destination', address);
-                          setDropoffCoords(coords);
-                        }}
-                        placeholder={mode === 'parcel' ? 'Drop-off destination' : 'Where to? (Search or tap map)'}
-                      />
-                    </div>
-                  </div>
-                </div>
+              <div className="ary-step1-whereto-input">
+                <AddressAutocompleteField
+                  label=""
+                  flat={true}
+                  hideIcon={true}
+                  enableGps={false}
+                  enableMapPicker={false}
+                  required={true}
+                  value={form.destination}
+                  initialCoords={dropoffCoords || gps}
+                  onChange={val => change('destination', val)}
+                  onSelectLocation={({ address, coords }) => {
+                    change('destination', address);
+                    setDropoffCoords(coords);
+                  }}
+                  placeholder="🔍  Where to? Search town or street"
+                />
               </div>
 
-              {/* One-tap Quick Destinations */}
-              {!form.destination && (
-                <div className="ary-quick-dest-strip" aria-label="Quick Sri Lanka destinations">
-                  {quickDestinations.map(loc => (
-                    <button
-                      key={loc.query}
-                      type="button"
-                      className="ary-quick-dest-chip"
-                      onClick={() => {
-                        change('destination', `${loc.name}, ${loc.city}`);
-                        setDropoffCoords(loc.coords);
-                      }}
-                    >
-                      <MapPin size={12} />
-                      <span>{loc.city}</span>
-                    </button>
-                  ))}
+              <div className="ary-step1-places-list" aria-label="Popular Sri Lanka destinations">
+                {quickDestinations.slice(0, 4).map(loc => (
+                  <button
+                    key={loc.query}
+                    type="button"
+                    className="ary-place-row-btn"
+                    onClick={() => {
+                      change('destination', `${loc.name}, ${loc.city}`);
+                      setDropoffCoords(loc.coords);
+                    }}
+                  >
+                    <span className="ary-place-row-icon"><MapPin size={15} /></span>
+                    <span className="ary-place-row-copy">
+                      <b>{loc.name}</b>
+                      <small>{loc.city}, Sri Lanka</small>
+                    </span>
+                    <ArrowRight size={15} className="ary-place-row-arrow" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="ary-pickme-route-stack">
+              <div className="ary-route-connector-bar minimal">
+                <div className="ary-route-timeline" aria-hidden="true">
+                  <span className="ary-tl-dot pickup" />
+                  <span className="ary-tl-line" />
+                  <span className="ary-tl-dot dropoff" />
                 </div>
-              )}
+                <div className="ary-route-inputs">
+                  <AddressAutocompleteField
+                    label=""
+                    flat={true}
+                    hideIcon={true}
+                    enableGps={false}
+                    enableMapPicker={false}
+                    required={true}
+                    value={form.pickup}
+                    initialCoords={pickupCoords || gps}
+                    onChange={val => change('pickup', val)}
+                    onSelectLocation={({ address, coords }) => {
+                      change('pickup', address);
+                      setPickupCoords(coords);
+                      setEditingPickup(false);
+                    }}
+                    placeholder="Pickup location"
+                  />
+
+                  <AddressAutocompleteField
+                    label=""
+                    flat={true}
+                    hideIcon={true}
+                    enableGps={false}
+                    enableMapPicker={false}
+                    required={true}
+                    value={form.destination}
+                    initialCoords={dropoffCoords || gps}
+                    onChange={val => change('destination', val)}
+                    onSelectLocation={({ address, coords }) => {
+                      change('destination', address);
+                      setDropoffCoords(coords);
+                    }}
+                    placeholder={mode === 'parcel' ? 'Drop-off destination' : 'Where to?'}
+                  />
+                </div>
+              </div>
 
               {/* PickMe-style Horizontal Vehicle Selector */}
               {mode === 'ride' && (
@@ -899,7 +940,7 @@ export default function MobilityServices({
             </div>
           )}
 
-          {mode === 'ride' && (
+          {mode === 'ride' && !isInitialWhereToStep && (
             <div className="ary-ride-meta-toggle">
               <button
                 type="button"
@@ -915,7 +956,7 @@ export default function MobilityServices({
             </div>
           )}
 
-          {mode === 'ride' && showRideOptions && (
+          {mode === 'ride' && !isInitialWhereToStep && showRideOptions && (
             <div className="ary-ride-extras-row">
               <Select
                 label="Passengers"
@@ -958,24 +999,26 @@ export default function MobilityServices({
             </div>
           )}
 
-          <Button
-            variant="primary"
-            size="lg"
-            type="submit"
-            fullWidth={true}
-            loading={busy}
-            iconRight={ArrowRight}
-          >
-            {busy
-              ? 'Finding Nearby Drivers...'
-              : mode === 'food'
-                ? 'Find Delivery Driver'
-                : mode === 'parcel'
-                  ? (fareEstimate ? `Book Courier · LKR ${Number(fareEstimate.total).toLocaleString()} (Cash)` : 'Dispatch Parcel Driver')
-                  : selectedTierInfo.fareLkr
-                    ? `Book ${selectedTierInfo.label} · LKR ${Number(selectedTierInfo.fareLkr).toLocaleString()} (Cash)`
-                    : `Request ${selectedTierInfo.label} Now`}
-          </Button>
+          {!isInitialWhereToStep && (
+            <Button
+              variant="primary"
+              size="lg"
+              type="submit"
+              fullWidth={true}
+              loading={busy}
+              iconRight={ArrowRight}
+            >
+              {busy
+                ? 'Finding Nearby Drivers...'
+                : mode === 'food'
+                  ? 'Find Delivery Driver'
+                  : mode === 'parcel'
+                    ? (fareEstimate ? `Book Courier · LKR ${Number(fareEstimate.total).toLocaleString()} (Cash)` : 'Dispatch Parcel Driver')
+                    : selectedTierInfo.fareLkr
+                      ? `Book ${selectedTierInfo.label} · LKR ${Number(selectedTierInfo.fareLkr).toLocaleString()} (Cash)`
+                      : `Request ${selectedTierInfo.label} Now`}
+            </Button>
+          )}
         </form>
       </div>
 

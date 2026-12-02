@@ -166,9 +166,8 @@ export default function HeroSection({
 
   return (
     <section className="ary-mobile-hub-container" aria-labelledby="hero-main-title">
-      {/* 1. Sleek Search & Location Hub */}
-      <div className="ary-search-hub-card">
-        {/* Location Row inside Search Hub */}
+      {/* 1. PickMe / Uber Super-App Launcher Hub */}
+      <div className="ary-search-hub-card ary-pickme-home-hub">
         <div className="ary-location-subrow">
           <button
             type="button"
@@ -178,7 +177,7 @@ export default function HeroSection({
           >
             <div className="ary-pulse-dot" />
             <MapPin size={15} className="ary-loc-icon" />
-            <span className="ary-loc-text">{address || 'Select Service Location'}</span>
+            <span className="ary-loc-text">{address || 'Set Pickup & Service Area'}</span>
             <ChevronRight size={14} className="ary-loc-chevron" />
           </button>
           <button
@@ -189,51 +188,26 @@ export default function HeroSection({
             title="Use current GPS"
           >
             <Navigation size={13} className={isLocating ? 'spin' : ''} />
-            <span>{isLocating ? 'GPS...' : 'Auto GPS'}</span>
+            <span>{isLocating ? 'GPS...' : 'GPS'}</span>
           </button>
         </div>
 
-        {/* Primary Unified Search Bar */}
-        <div className="ary-unified-search-bar">
-          <Search size={18} className="ary-search-icon" />
-          <input
-            type="text"
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && onSearch) onSearch(); }}
-            placeholder={t('searchPlaceholder', 'Search services, shops...')}
-            className="ary-search-input"
-            aria-label="Search services"
-          />
-          <button
-            type="button"
-            className="ary-search-action-btn"
-            onClick={() => onSearch && onSearch()}
-            aria-label="Search"
-          >
-            Find
-          </button>
-        </div>
-
-        {/* PickMe / Uber Quick Ride Launcher */}
+        {/* Big Bold Uber/PickMe "Where to?" Bar */}
         <button
           type="button"
-          className="ary-quick-ride-launcher"
+          className="ary-uber-whereto-bar"
           onClick={() => {
             if (onOpenRides) { onOpenRides('mode=ride'); return; }
             const mobEl = document.getElementById('mobility-section');
             if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
           }}
         >
-          <span className="ary-quick-ride-emoji" aria-hidden="true">🛺</span>
-          <span className="ary-quick-ride-copy">
-            <b>Where are you going?</b>
-            <small>Tap for Live Map · Tuk, Bike, Mini, Car or Van</small>
-          </span>
-          <ArrowRight size={16} />
+          <Search size={18} className="ary-whereto-search-icon" />
+          <span className="ary-whereto-label">Where to?</span>
+          <span className="ary-whereto-now-pill">🛺 Book Ride</span>
         </button>
 
-        {/* One-Tap Quick Destinations straight into Live Ride Map */}
+        {/* Quick Destination Shortcuts straight into Map */}
         <div className="ary-home-quick-places" aria-label="Quick ride destinations">
           {['kollupitiya', 'kandy', 'batticaloa', 'galle']
             .map(key => SRI_LANKA_PRESET_LOCATIONS.find(loc => loc.query === key))
@@ -262,17 +236,62 @@ export default function HeroSection({
         </div>
       </div>
 
-      {/* 2. Visual 8-Category Native App Grid */}
+      {/* 2. Super-App Primary 4-Tile Strip + Local Service Search */}
       <div className="ary-categories-hub">
-        <div className="ary-hub-header">
+        <div className="ary-superapp-quad-grid">
+          <button type="button" className="ary-super-tile ride" onClick={() => onOpenRides && onOpenRides('mode=ride')}>
+            <span className="ary-super-emoji" aria-hidden="true">🛺</span>
+            <b>Rides</b>
+            <small>Tuk · Bike · Car</small>
+          </button>
+          <button type="button" className="ary-super-tile parcel" onClick={() => onOpenRides && onOpenRides('mode=parcel')}>
+            <span className="ary-super-emoji" aria-hidden="true">📦</span>
+            <b>Courier</b>
+            <small>Same-day parcel</small>
+          </button>
+          <button type="button" className="ary-super-tile food" onClick={() => onOpenRides && onOpenRides('mode=food')}>
+            <span className="ary-super-emoji" aria-hidden="true">🍔</span>
+            <b>Food</b>
+            <small>Express delivery</small>
+          </button>
+          <button type="button" className="ary-super-tile mart" onClick={() => onOpenGrocery && onOpenGrocery()}>
+            <span className="ary-super-emoji" aria-hidden="true">🛒</span>
+            <b>Mart</b>
+            <small>Fresh groceries</small>
+          </button>
+        </div>
+
+        <div className="ary-hub-header" style={{ marginTop: 14 }}>
           <div>
-            <h2 id="hero-main-title" className="ary-hub-title">What do you need today?</h2>
-            <p className="ary-hub-subtitle">Instant booking with certified Sri Lankan professionals</p>
+            <h2 id="hero-main-title" className="ary-hub-title">Home Services Near You</h2>
+            <p className="ary-hub-subtitle">Verified technicians, electricians &amp; plumbers</p>
           </div>
         </div>
 
+        {/* Compact Local Technician Search */}
+        <div className="ary-unified-search-bar" style={{ marginBottom: 10 }}>
+          <Search size={16} className="ary-search-icon" />
+          <input
+            type="text"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && onSearch) onSearch(); }}
+            placeholder={t('searchPlaceholder', 'Search electrician, plumber, AC...')}
+            className="ary-search-input"
+            aria-label="Search services"
+          />
+          <button
+            type="button"
+            className="ary-search-action-btn"
+            onClick={() => onSearch && onSearch()}
+            aria-label="Search"
+          >
+            Find
+          </button>
+        </div>
+
         <div className="ary-native-category-grid">
-          {CORE_CATEGORIES.map(cat => {
+          {CORE_CATEGORIES.filter(cat => !['rides', 'food', 'courier', 'grocery'].includes(cat.id)).map(cat => {
             const Icon = cat.icon;
             const isMatch = query.toLowerCase().includes(cat.label.toLowerCase());
             return (

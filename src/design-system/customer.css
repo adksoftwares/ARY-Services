@@ -4641,6 +4641,282 @@
   filter: brightness(0.68) invert(1) contrast(1.08) hue-rotate(190deg) saturate(0.45);
 }
 
+/* Clean soft Uber/PickMe street map toning */
+.ary-ride-leaflet-canvas .leaflet-tile-pane {
+  filter: saturate(0.82) contrast(0.96) brightness(1.02);
+}
+
+/* Home PickMe Super-App Bar + 4 Primary Tiles */
+.ary-uber-whereto-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: #f1f5f9;
+  color: #0f172a;
+  cursor: pointer;
+  margin-top: 8px;
+}
+
+.ary-whereto-search-icon {
+  color: #0f172a;
+  flex-shrink: 0;
+}
+
+.ary-whereto-label {
+  flex: 1;
+  text-align: left;
+  font-size: 0.98rem;
+  font-weight: 800;
+}
+
+.ary-whereto-now-pill {
+  padding: 7px 13px;
+  border-radius: 9999px;
+  background: #15803d;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.ary-superapp-quad-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ary-super-tile {
+  padding: 12px 6px;
+  border-radius: 16px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: var(--surface-primary, #ffffff);
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 3px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+}
+
+.ary-super-tile.ride {
+  background: linear-gradient(180deg, rgba(22, 163, 74, 0.12), rgba(22, 163, 74, 0.03));
+  border-color: rgba(21, 128, 61, 0.25);
+}
+
+.ary-super-emoji {
+  font-size: 1.55rem;
+  line-height: 1.1;
+}
+
+.ary-super-tile b {
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+.ary-super-tile small {
+  font-size: 0.66rem;
+  opacity: 0.72;
+  line-height: 1.15;
+}
+
+/* Progressive Step 1 (60% Map / 40% Clean Where-to Sheet) */
+@media (max-width: 960px) {
+  .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-pickme-map-pane {
+    flex: 1 1 54dvh;
+    min-height: 48dvh;
+  }
+  .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-ride-map-shell.fullscreen-ride-map,
+  .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-ride-map-shell.fullscreen-ride-map .ary-ride-leaflet-canvas {
+    min-height: 48dvh !important;
+  }
+  .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-pickme-sheet {
+    max-height: 46dvh;
+  }
+}
+
+.ary-step1-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ary-step1-pickup-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: transparent;
+  color: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.ary-inline-dot.pickup {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #15803d;
+  flex-shrink: 0;
+}
+
+.ary-step1-pickup-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.ary-step1-pickup-pill small {
+  font-weight: 800;
+  color: #15803d;
+}
+
+.ary-step1-places-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ary-place-row-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle, #f1f5f9);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ary-place-row-btn:last-child {
+  border-bottom: none;
+}
+
+.ary-place-row-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  background: #f1f5f9;
+  color: #334155;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ary-place-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ary-place-row-copy b {
+  font-size: 0.84rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ary-place-row-copy small {
+  font-size: 0.72rem;
+  opacity: 0.7;
+}
+
+.ary-place-row-arrow {
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+/* Step 2 Minimal Timeline Connector */
+.ary-route-connector-bar.minimal {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.ary-route-timeline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 0;
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.ary-tl-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.ary-tl-dot.pickup {
+  background: #15803d;
+}
+
+.ary-tl-dot.dropoff {
+  border-radius: 2px;
+  background: #ea580c;
+}
+
+.ary-tl-line {
+  width: 2px;
+  flex: 1;
+  background: #cbd5e1;
+  margin: 4px 0;
+}
+
+.ary-route-connector-bar.minimal .ary-route-inputs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+[data-theme="dark"] .ary-uber-whereto-bar {
+  background: #1a2a20;
+  border-color: #304435;
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .ary-whereto-search-icon {
+  color: #f8fafc;
+}
+
+[data-theme="dark"] .ary-super-tile {
+  background: #142119;
+  border-color: #304435;
+}
+
+[data-theme="dark"] .ary-place-row-icon {
+  background: #1a2a20;
+  color: #86efac;
+}
+
+[data-theme="dark"] .ary-place-row-btn {
+  border-bottom-color: #24382c;
+}
+
+[data-theme="dark"] {
+  --ary-flat-input-bg: #1a2a20;
+}
+
 .ary-fullscreen-ride-nav {
   position: fixed;
   top: max(env(safe-area-inset-top, 12px), 12px);

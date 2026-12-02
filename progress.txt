@@ -137,3 +137,10 @@
 - Fixed duplicate Colombo quick-destination chips on HeroSection.jsx and MobilityServices.jsx to show distinct Sri Lankan cities (Colombo, Kandy, Batticaloa, Galle, Jaffna).
 - Compacted /rides bottom sheet (removed redundant inline GPS/Pick on Map pills, collapsed optional Passengers/Notes toggle) so Map + Route + Vehicle cards + Book CTA fit cleanly in 1 single 390x844 mobile viewport without outer page scrolling.
 - Verified via headless Chromium 390x844 screenshots, vitest (35/35), security regression, isolated server suite, all 5 Vite builds, smoke quality gate, and all 4 Android APK rebuilds.
+
+## 2026-12-02 True 2-Step PickMe/Uber UX Redesign & Curved Route Arc
+- Upgraded server/src/driverServiceRoutes.js with smooth Bezier curved route arc geometry when OSRM is not configured.
+- Decluttered RideLiveMap.jsx (removed overlapping top/bottom map pills, softened OSM street map palette) and added flat borderless AddressAutocompleteField variant.
+- Rebuilt /rides into progressive 2-step PickMe/Uber flow: Step 1 gives 405px wide Map + minimal Where-to sheet + saved city rows; Step 2 smoothly reveals timeline-connected flat inputs, vehicle tier LKR quotes, and Book CTA inside a single 844px mobile viewport.
+- Redesigned Customer Home (HeroSection.jsx) with sleek PickMe Where-to bar + 4-tile Super-App strip and streamlined Driver guest onboarding cockpit & mobile header (DriverApp.jsx, driver.css).
+- Verified via 390x844 mobile screenshots (Home, /rides Step 1 & Step 2, Driver), vitest (35/35), security regression, isolated server suite, all 5 Vite builds, smoke quality gate (184.5 KB <= 200 KB), and all 4 Android APKs.

@@ -83,17 +83,16 @@ function DriverPortal() {
         <div className="driver-header-brand-group">
           <Link to="." className="brand" aria-label="ARY Services Driver Home" style={{ textDecoration: 'none' }}>
             <span className="brand-mark">A</span>
-            <span style={{ fontSize: '1.1rem', fontWeight: 800, color: 'inherit' }}>
+            <span style={{ fontSize: '1.02rem', fontWeight: 800, color: 'inherit', whiteSpace: 'nowrap' }}>
               ARY <b style={{ color: '#15803d' }}>Driver</b>
             </span>
           </Link>
-          <span className="driver-brand-tag">
-            <Bike size={12} /> Partner
-          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <LanguageSwitcher />
+        <div className="driver-header-controls" style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          <div className="driver-lang-desktop-wrap">
+            <LanguageSwitcher />
+          </div>
           <ThemeToggle />
           {isDriver ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -136,86 +135,42 @@ function DriverPortal() {
           onNotice={setNotice}
         />
       ) : (
-        /* Driver Guest Onboarding Splash */
-        <main style={{ maxWidth: 540, margin: '24px auto', padding: '0 16px', boxSizing: 'border-box' }}>
+        /* Driver Partner Onboarding Cockpit */
+        <main style={{ maxWidth: 460, margin: '18px auto', padding: '0 14px', boxSizing: 'border-box' }}>
           <section style={{
             background: 'var(--color-surface, #ffffff)',
             border: '1px solid var(--color-border-subtle, #e2e8f0)',
-            borderRadius: 24,
-            padding: '32px 20px',
+            borderRadius: 22,
+            padding: '24px 18px',
             textAlign: 'center',
-            boxShadow: '0 8px 30px rgba(0,0,0,0.06)'
+            boxShadow: '0 10px 28px rgba(0,0,0,0.06)'
           }}>
             <div style={{
-              width: 64,
-              height: 64,
-              borderRadius: 18,
+              width: 56,
+              height: 56,
+              borderRadius: 16,
               background: '#dcfce7',
               color: '#15803d',
               display: 'grid',
               placeItems: 'center',
-              margin: '0 auto 16px'
+              margin: '0 auto 12px'
             }}>
-              <Bike size={32} />
+              <Bike size={28} />
             </div>
 
-            <div style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              background: '#f0fdf4',
-              color: '#15803d',
-              fontSize: '11px',
-              fontWeight: 800,
-              padding: '4px 10px',
-              borderRadius: 9999,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              marginBottom: 10
-            }}>
-              <ShieldCheck size={14} />
-              ARY Driver Cockpit
-            </div>
-
-            <h1 style={{ margin: '0 0 10px', fontSize: '1.65rem', fontWeight: 800, color: 'inherit', lineHeight: 1.25 }}>
-              Drive, Deliver & Earn on Your Terms
+            <h1 style={{ margin: '0 0 8px', fontSize: '1.4rem', fontWeight: 800, color: 'inherit', lineHeight: 1.25 }}>
+              Go Online. Drive &amp; Earn.
             </h1>
 
-            <p style={{ margin: '0 0 24px', fontSize: '0.92rem', color: '#64748b', lineHeight: 1.55 }}>
-              Sign in with your Driver Partner account to receive nearby passenger rides, fresh market grocery deliveries, and courier dispatches with instant cash collection.
+            <p style={{ margin: '0 0 18px', fontSize: '0.88rem', color: '#64748b', lineHeight: 1.5 }}>
+              Live radar dispatches, instant LKR cash fares, and 2-step PIN verification for Sri Lankan drivers.
             </p>
 
-            {/* Feature Highlights Grid */}
-            <div className="driver-guest-features" style={{ display: 'grid', gap: 10, textAlign: 'left', marginBottom: 24 }}>
-              <div className="driver-guest-feature-card">
-                <div className="driver-guest-feature-icon green">
-                  <DollarSign size={18} />
-                </div>
-                <div>
-                  <b className="driver-guest-feature-title">Instant Cash on Delivery</b>
-                  <span className="driver-guest-feature-desc">Collect full fares directly from customers upon PIN verification</span>
-                </div>
-              </div>
-
-              <div className="driver-guest-feature-card">
-                <div className="driver-guest-feature-icon blue">
-                  <Navigation size={18} />
-                </div>
-                <div>
-                  <b className="driver-guest-feature-title">Smart GPS Dispatch Radar</b>
-                  <span className="driver-guest-feature-desc">Nearby trips matched with Google Maps navigation and 1-tap claim</span>
-                </div>
-              </div>
-
-              <div className="driver-guest-feature-card">
-                <div className="driver-guest-feature-icon amber">
-                  <Zap size={18} />
-                </div>
-                <div>
-                  <b className="driver-guest-feature-title">Multi-Stream Freedom</b>
-                  <span className="driver-guest-feature-desc">Switch freely between Tuk passenger rides, grocery items & parcels</span>
-                </div>
-              </div>
+            <div className="driver-guest-chips" style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 20 }}>
+              <span className="driver-guest-pill">🛺 Rides</span>
+              <span className="driver-guest-pill">🛒 Grocery</span>
+              <span className="driver-guest-pill">📦 Courier</span>
+              <span className="driver-guest-pill">💵 Cash Fares</span>
             </div>
 
             <div style={{ display: 'grid', gap: 10, width: '100%' }}>

@@ -113,6 +113,29 @@ const VEHICLE_TIERS = {
   van: { id: 'van', label: 'Van', tagline: 'Family / Group · 7 seats', capacity: 7, baseFare: 500, perKmRate: 230, minimumFare: 600, etaBaseMin: 7, scale: 2.45 }
 };
 
+function buildSmoothArcPoints(pickup, destination, steps = 20) {
+  const lat1 = Number(pickup.lat);
+  const lng1 = Number(pickup.lng);
+  const lat2 = Number(destination.lat);
+  const lng2 = Number(destination.lng);
+  const midLat = (lat1 + lat2) / 2;
+  const midLng = (lng1 + lng2) / 2;
+  const dLat = lat2 - lat1;
+  const dLng = lng2 - lng1;
+  const ctrlLat = midLat - dLng * 0.14;
+  const ctrlLng = midLng + dLat * 0.14;
+  const pts = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const inv = 1 - t;
+    pts.push([
+      Number((inv * inv * lat1 + 2 * inv * t * ctrlLat + t * t * lat2).toFixed(6)),
+      Number((inv * inv * lng1 + 2 * inv * t * ctrlLng + t * t * lng2).toFixed(6))
+    ]);
+  }
+  return pts;
+}
+
 function rideEtaMinutes(distanceKm, offsetMinutes = 0) {
   if (distanceKm === null || distanceKm === undefined || !Number.isFinite(Number(distanceKm))) return Math.max(3, offsetMinutes + 3);
   const travelMinutes = Math.round((Number(distanceKm) / 26) * 60);
@@ -339,7 +362,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const straightKm=calculateDistanceKm(pickup.lat,pickup.lng,destination.lat,destination.lng);
     const distanceKm=road?.available&&Number.isFinite(road.distanceKm)?road.distanceKm:Math.max(0.5,Number((straightKm*1.18).toFixed(1)));
     const durationMinutes=road?.available&&Number.isFinite(road.durationMinutes)?road.durationMinutes:rideEtaMinutes(distanceKm,0);
-    const routeGeometry=road?.available&&Array.isArray(road.geometry)&&road.geometry.length>=2?road.geometry:[[pickup.lat,pickup.lng],[destination.lat,destination.lng]];
+    const routeGeometry=road?.available&&Array.isArray(road.geometry)&&road.geometry.length>=2?road.geometry:buildSmoothArcPoints(pickup,destination);
     const fare=configuredFare(distanceKm,serviceType,vehicleType);
     if(!fare)return res.status(503).json({error:'Fare pricing is not configured. ARY cannot show an estimate yet.'});
     const vehicleOptions=Object.values(VEHICLE_TIERS).map(tier=>{

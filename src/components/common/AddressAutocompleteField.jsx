@@ -27,6 +27,8 @@ export default function AddressAutocompleteField({
   initialCoords = null,
   enableGps = true,
   enableMapPicker = true,
+  hideIcon = false,
+  flat = false,
   disabled = false
 }) {
   const inputId = useId();
@@ -260,23 +262,26 @@ export default function AddressAutocompleteField({
 
       {/* Main Input Shell */}
       <div
+        className={flat ? 'ary-address-flat-shell' : undefined}
         style={{
           display: 'flex',
           alignItems: multiline ? 'flex-start' : 'center',
           gap: 8,
-          padding: multiline ? '10px 12px' : '0 12px',
-          minHeight: multiline ? 76 : 44,
-          borderRadius: 'var(--radius-md, 10px)',
-          border: '1.5px solid var(--color-border, #cbd5e1)',
-          background: 'var(--color-surface, #ffffff)',
+          padding: multiline ? '10px 12px' : flat ? '0 12px' : '0 12px',
+          minHeight: multiline ? 76 : flat ? 42 : 44,
+          borderRadius: flat ? 12 : 'var(--radius-md, 10px)',
+          border: flat ? '1px solid transparent' : '1.5px solid var(--color-border, #cbd5e1)',
+          background: flat ? 'var(--ary-flat-input-bg, #f1f5f9)' : 'var(--color-surface, #ffffff)',
           transition: 'border-color 0.15s ease'
         }}
       >
-        <MapPin
-          size={16}
-          color="#15803d"
-          style={{ flexShrink: 0, marginTop: multiline ? 3 : 0 }}
-        />
+        {!hideIcon && (
+          <MapPin
+            size={16}
+            color="#15803d"
+            style={{ flexShrink: 0, marginTop: multiline ? 3 : 0 }}
+          />
+        )}
 
         {multiline ? (
           <textarea
