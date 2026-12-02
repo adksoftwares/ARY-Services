@@ -95,13 +95,13 @@ export default function DriverPinKeypadModal({
                   height: '56px',
                   borderRadius: 'var(--radius-md, 8px)',
                   border: digit ? '2.5px solid var(--color-brand-600, #174d3d)' : '2px dashed var(--color-border, #cbd5e1)',
-                  background: digit ? 'var(--color-brand-50, #edf7f2)' : 'var(--color-surface, #fff)',
+                  background: digit ? 'var(--color-brand-50, #edf7f2)' : 'var(--surface-primary, #ffffff)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   fontSize: '2rem',
                   fontWeight: 800,
-                  color: 'var(--text-primary, #f8fafc)',
+                  color: digit ? '#0f172a' : 'var(--text-primary, #0f172a)',
                   boxShadow: digit ? '0 4px 12px rgba(23, 77, 61, 0.15)' : 'none',
                   transition: 'all 0.12s ease'
                 }}

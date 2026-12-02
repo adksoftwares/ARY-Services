@@ -816,6 +816,21 @@ button, input, select, textarea, .btn, .nav-link-btn {
   z-index: 100001 !important;
 }
 
+/* Native Capacitor Android SDK 35/36 edge-to-edge status & navigation bar clearances across all 4 apps */
+.ary-native-android :is(.customer-main-header, .provider-main-header, .driver-main-header, .admin-main-header, .admin-topbar, .topbar) {
+  padding-top: max(env(safe-area-inset-top, 0px), 34px) !important;
+}
+
+.ary-native-android :is(.modal-backdrop, .ds-modal-backdrop, .modal-overlay) {
+  padding-top: max(env(safe-area-inset-top, 0px), 36px) !important;
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px) !important;
+}
+
+.ary-native-android :is(.customer-mobile-bottom-nav, .mobile-bottom-nav, .provider-mobile-bottom-nav, .driver-mobile-bottom-nav, .admin-mobile-bottom-nav) {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 14px) !important;
+  height: calc(60px + max(env(safe-area-inset-bottom, 0px), 14px)) !important;
+}
+
 @media (max-width: 640px) {
   .ds-bottom-sheet.ds-modal-backdrop {
     padding: 0 !important;

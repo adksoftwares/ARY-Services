@@ -206,7 +206,11 @@ export default function ProviderOverview({
               <div key={b.id} className="provider-urgent-card">
                 <div className="provider-urgent-card-top">
                   <div className="provider-urgent-cat">{b.categoryName || 'Service Request'}</div>
-                  <div className="provider-urgent-fare">{b.baseCharge || 'Quote required'}</div>
+                  <div className="provider-urgent-fare">
+                    {b.baseCharge !== null && b.baseCharge !== undefined && String(b.baseCharge).trim() !== ''
+                      ? (Number.isFinite(Number(b.baseCharge)) ? `LKR ${Number(b.baseCharge).toLocaleString('en-LK')}` : b.baseCharge)
+                      : 'Per-service / on site'}
+                  </div>
                 </div>
 
                 <div className="provider-urgent-meta-row">
@@ -246,18 +250,18 @@ export default function ProviderOverview({
 
       {/* 4. Active & Upcoming Schedule Snapshot */}
       <section style={{
-        background: '#ffffff',
-        border: '1px solid #e2e8f0',
+        background: 'var(--surface-primary, #ffffff)',
+        border: '1px solid var(--border-subtle, #e2e8f0)',
         borderRadius: '16px',
         padding: '16px',
         boxSizing: 'border-box'
       }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: '#0f172a' }}>
+            <h2 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 800, color: 'var(--text-primary, #0f172a)' }}>
               Active & Pending Jobs Snapshot
             </h2>
-            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: '#64748b' }}>
+            <p style={{ margin: '2px 0 0', fontSize: '0.78rem', color: 'var(--text-muted, #64748b)' }}>
               Current client orders requiring your attention
             </p>
           </div>
@@ -276,8 +280,8 @@ export default function ProviderOverview({
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   padding: '12px 14px',
-                  background: '#f8fafc',
-                  border: '1px solid #e2e8f0',
+                  background: 'var(--surface-secondary, #f8fafc)',
+                  border: '1px solid var(--border-subtle, #e2e8f0)',
                   borderRadius: '12px',
                   flexWrap: 'wrap',
                   gap: '10px'
@@ -285,7 +289,7 @@ export default function ProviderOverview({
               >
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: 4 }}>
-                    <b style={{ color: '#0f172a', fontSize: '0.92rem' }}>
+                    <b style={{ color: 'var(--text-primary, #0f172a)', fontSize: '0.92rem' }}>
                       {b.categoryName || 'Service Job'}
                     </b>
                     <StatusPill status={b.status} />

@@ -306,7 +306,11 @@ export default function BookingModal({
               rows={2}
               value={bookingAddress}
               initialCoords={bookingCoords}
-              onChange={val => { setBookingAddress(val); setError(''); }}
+              onChange={val => {
+                setBookingAddress(val);
+                if (!String(val || '').trim()) setBookingCoords(null);
+                setError('');
+              }}
               onSelectLocation={({ address, coords }) => {
                 setBookingAddress(address);
                 setBookingCoords(coords);
@@ -340,7 +344,16 @@ export default function BookingModal({
               </div>
               <div className="summary-row">
                 <span className="sum-label">Starting Rate</span>
-                <b className="sum-val" style={{ color: 'var(--brand-primary)' }}>{provider.baseCharge || 'Agreed on site'}</b>
+                <b className="sum-val" style={{ color: 'var(--brand-primary)' }}>
+                  {(() => {
+                    const rate = provider.selectedService?.baseCharge ?? provider.baseCharge;
+                    const amount = Number(rate);
+                    if (rate !== null && rate !== undefined && rate !== '' && Number.isFinite(amount) && amount >= 0) {
+                      return `LKR ${amount.toLocaleString('en-LK')}`;
+                    }
+                    return typeof rate === 'string' && rate.trim() ? rate.trim() : 'Agreed on site';
+                  })()}
+                </b>
               </div>
             </div>
 

@@ -78,7 +78,8 @@ export default function DriverReleaseModal({
                   padding: '10px 12px',
                   borderRadius: 'var(--radius-md, 8px)',
                   border: selectedReason === r ? '2px solid var(--color-brand-600, #174d3d)' : '1px solid var(--color-border, #cbd5e1)',
-                  background: selectedReason === r ? 'var(--color-brand-50, #edf7f2)' : '#ffffff',
+                  background: selectedReason === r ? 'var(--color-brand-50, #edf7f2)' : 'var(--surface-primary, #ffffff)',
+                  color: selectedReason === r ? '#0f172a' : 'var(--text-primary, #0f172a)',
                   fontSize: '0.85rem',
                   cursor: 'pointer'
                 }}

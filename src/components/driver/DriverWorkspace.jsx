@@ -432,7 +432,10 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
   }, [completedJobs]);
 
   const todayEarnings = useMemo(() => {
-    return todayCompletedJobs.reduce((sum, j) => sum + (Number(j.fare || j.baseCharge || 0) || 0), 0);
+    return todayCompletedJobs.reduce((sum, j) => {
+      const amount = Number(j.cashCollectedAmount ?? j.cashAmount ?? j.estimatedFareLkr ?? j.fare ?? j.baseCharge ?? 0);
+      return sum + (Number.isFinite(amount) && amount > 0 ? amount : 0);
+    }, 0);
   }, [todayCompletedJobs]);
 
   const gpsInfo = getGpsFreshness(presence.updatedAt, presence.accuracyM);

@@ -26,7 +26,7 @@ export default function DriverEarningsSummary({
   ), [completedJobs]);
   const completedCount = safeCompletedJobs.length;
   const totalEarnings = useMemo(() => safeCompletedJobs.reduce((sum, job) => {
-    const fare = Number(job.fare ?? job.baseCharge);
+    const fare = Number(job.cashCollectedAmount ?? job.cashAmount ?? job.estimatedFareLkr ?? job.fare ?? job.baseCharge);
     return sum + (Number.isFinite(fare) && fare >= 0 ? fare : 0);
   }, 0), [safeCompletedJobs]);
   const filteredHistory = useMemo(() => {
@@ -68,7 +68,7 @@ export default function DriverEarningsSummary({
               Completed Jobs
             </span>
           </div>
-          <div style={{ fontSize: '1.7rem', fontWeight: 800, color: 'var(--text-primary, #f8fafc)', letterSpacing: '-0.02em' }}>
+          <div style={{ fontSize: '1.7rem', fontWeight: 800, color: 'var(--text-primary, #0f172a)', letterSpacing: '-0.02em' }}>
             {completedCount}
           </div>
           <small style={{ fontSize: '0.72rem', color: 'var(--color-neutral-500, #64748b)' }}>
@@ -169,7 +169,7 @@ export default function DriverEarningsSummary({
           {filteredHistory.length > 0 ? (
             <div style={{ display: 'grid', gap: 10 }}>
               {filteredHistory.map(job => {
-                const fareValue = Number(job.fare ?? job.baseCharge);
+                const fareValue = Number(job.cashCollectedAmount ?? job.cashAmount ?? job.estimatedFareLkr ?? job.fare ?? job.baseCharge);
                 const fare = Number.isFinite(fareValue) && fareValue >= 0 ? fareValue : null;
                 const Icon = job.serviceType === 'food_delivery' ? PackageCheck : job.serviceType === 'parcel_delivery' ? Package : Bike;
 

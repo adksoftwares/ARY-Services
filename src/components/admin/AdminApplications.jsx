@@ -461,7 +461,7 @@ export default function AdminApplications({
           backdropFilter: 'blur(4px)',
           display: 'grid',
           placeItems: 'center',
-          zIndex: 100,
+          zIndex: 100000,
           padding: 16
         }}>
           <div style={{
@@ -469,6 +469,8 @@ export default function AdminApplications({
             borderRadius: 'var(--radius-lg, 14px)',
             maxWidth: 480,
             width: '100%',
+            maxHeight: '88dvh',
+            overflowY: 'auto',
             padding: '24px',
             boxShadow: '0 20px 40px rgba(0,0,0,0.2)'
           }}>

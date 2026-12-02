@@ -67,7 +67,7 @@ export default function AdminKycModal({
   if (!isOpen || !user) return null;
 
   const isPending = user.status === 'pending';
-  const isApproved = user.status === 'active';
+  const isApproved = ['active', 'approved'].includes(user.status);
   const isRejected = user.status === 'rejected';
 
   const documents = [
@@ -367,7 +367,7 @@ export default function AdminKycModal({
               />
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <Button variant="ghost" size="sm" onClick={() => setRejectReasonOpen(false)}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setRejectReasonOpen(false)}>
                   Cancel
                 </Button>
                 <Button variant="danger" size="sm" type="submit" loading={isSubmitting} disabled={!rejectionReason.trim() || isSubmitting || !isPending}>

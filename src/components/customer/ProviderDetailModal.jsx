@@ -122,7 +122,7 @@ export default function ProviderDetailModal({
                   key={serviceKeyValue}
                   type="button"
                   className="detail-service-card"
-                  style={{ border: isSelected ? '2px solid var(--color-brand-600, #174d3d)' : '1px solid var(--color-border-subtle, #e2e8f0)', background: isSelected ? 'var(--color-brand-50, #edf7f2)' : 'var(--color-surface, #fff)', cursor: 'pointer', width: '100%', textAlign: 'left', color: 'inherit', font: 'inherit' }}
+                  style={{ border: isSelected ? '2px solid var(--color-brand-600, #174d3d)' : '1px solid var(--border-subtle, #e2e8f0)', background: isSelected ? 'var(--ary-brand-soft, #edf7f2)' : 'var(--surface-primary, #ffffff)', color: 'var(--text-primary, #0f172a)', cursor: 'pointer', width: '100%', textAlign: 'left', font: 'inherit' }}
                   onClick={() => setSelectedServiceId(serviceKeyValue)}
                   aria-pressed={isSelected}
                 >
@@ -173,7 +173,7 @@ export default function ProviderDetailModal({
         <div className="provider-sticky-book-bar">
           <div className="book-bar-price">
             <span>Starting rate</span>
-            <b>{providerRate || 'Contact for rate'}</b>
+            <b>{selectedRate}</b>
           </div>
           <Button
             variant="primary"

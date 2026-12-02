@@ -39,6 +39,7 @@ export default function CustomerLocationModal({
 
   const searchDebounceRef = useRef(null);
   const searchRequestRef = useRef(0);
+  const searchFieldRef = useRef(null);
 
   // Reset search when modal opens
   useEffect(() => {
@@ -141,7 +142,7 @@ export default function CustomerLocationModal({
   const activeCoords = resolveCoordinates(currentAddress);
 
   return (
-    <div className="modal-backdrop" onClick={onClose} style={{ zIndex: 10000 }}>
+    <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card location-picker-card customer-location-picker"
         onClick={e => e.stopPropagation()}
@@ -151,7 +152,7 @@ export default function CustomerLocationModal({
         style={{
           maxWidth: activeTab === 'map' ? '640px' : '560px',
           width: '94%',
-          maxHeight: '92vh',
+          maxHeight: '88dvh',
           display: 'flex',
           flexDirection: 'column',
           transition: 'max-width 0.25s ease'
@@ -373,6 +374,7 @@ export default function CustomerLocationModal({
                 }}>
                   <Search size={16} color={searchInput ? '#15803d' : '#94a3b8'} />
                   <input
+                    ref={searchFieldRef}
                     type="text"
                     value={searchInput}
                     onChange={e => handleSearchChange(e.target.value)}
@@ -392,7 +394,7 @@ export default function CustomerLocationModal({
                   {searchInput && !isSearching && (
                     <button
                       type="button"
-                      onClick={() => handleSearchChange('')}
+                      onClick={() => { handleSearchChange(''); searchFieldRef.current?.focus(); }}
                       style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
                       aria-label="Clear search input"
                     >

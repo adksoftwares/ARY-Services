@@ -600,7 +600,10 @@ export default function GroceryMarketplace() {
               required={true}
               value={address}
               initialCoords={deliveryCoords}
-              onChange={val => setAddress(val)}
+              onChange={val => {
+                setAddress(val);
+                if (!String(val || '').trim()) setDeliveryCoords(null);
+              }}
               onSelectLocation={({ address: pickedAddress, coords }) => {
                 setAddress(pickedAddress);
                 setDeliveryCoords(coords);

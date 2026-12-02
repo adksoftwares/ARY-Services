@@ -27,6 +27,14 @@ function resolvePortalFromPath(pathname = '') {
 }
 
 export function AuthProvider({ children, defaultPortal = null }) {
+  // Tag Capacitor native Android WebView root so CSS applies edge-to-edge safe-area clearances consistently
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    if (window.Capacitor?.isNativePlatform?.()) {
+      document.documentElement.classList.add('ary-native-android');
+    }
+  }, []);
+
   // 1. Detect current browser pathname & active portal
   const [currentPath, setCurrentPath] = useState(() => (typeof window !== 'undefined' ? window.location.pathname : '/'));
   
