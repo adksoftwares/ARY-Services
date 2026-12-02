@@ -106,11 +106,11 @@ export async function cancelGroceryOrderDeliveryJob(jobId) {
 }
 
 const VEHICLE_TIERS = {
-  bike: { id: 'bike', label: 'Bike', tagline: 'Fast through traffic · 1 seat', capacity: 1, baseFare: 120, perKmRate: 65, minimumFare: 150, etaBaseMin: 2, scale: 0.72 },
-  tuk: { id: 'tuk', label: 'Tuk', tagline: 'Everyday 3-wheeler · 3 seats', capacity: 3, baseFare: 150, perKmRate: 95, minimumFare: 180, etaBaseMin: 3, scale: 1.0 },
-  mini: { id: 'mini', label: 'Mini', tagline: 'Compact A/C · 4 seats', capacity: 4, baseFare: 240, perKmRate: 135, minimumFare: 280, etaBaseMin: 4, scale: 1.42 },
-  car: { id: 'car', label: 'Car', tagline: 'Comfort Sedan · 4 seats', capacity: 4, baseFare: 320, perKmRate: 165, minimumFare: 380, etaBaseMin: 5, scale: 1.75 },
-  van: { id: 'van', label: 'Van', tagline: 'Family / Group · 7 seats', capacity: 7, baseFare: 500, perKmRate: 230, minimumFare: 600, etaBaseMin: 7, scale: 2.45 }
+  bike: { id: 'bike', label: 'Bike', tagline: 'Fast through traffic · 1 seat', capacity: 1, baseFare: 120, perKmRate: 65, minimumFare: 150, parcelBaseFare: 150, parcelPerKmRate: 65, parcelMinimumFare: 200, etaBaseMin: 2, scale: 0.72 },
+  tuk: { id: 'tuk', label: 'Tuk', tagline: 'Everyday 3-wheeler · 3 seats', capacity: 3, baseFare: 150, perKmRate: 95, minimumFare: 180, parcelBaseFare: 200, parcelPerKmRate: 90, parcelMinimumFare: 250, etaBaseMin: 3, scale: 1.0 },
+  mini: { id: 'mini', label: 'Mini', tagline: 'Compact A/C · 4 seats', capacity: 4, baseFare: 240, perKmRate: 135, minimumFare: 280, parcelBaseFare: 280, parcelPerKmRate: 130, parcelMinimumFare: 350, etaBaseMin: 4, scale: 1.42 },
+  car: { id: 'car', label: 'Car', tagline: 'Comfort Sedan · 4 seats', capacity: 4, baseFare: 320, perKmRate: 165, minimumFare: 380, parcelBaseFare: 350, parcelPerKmRate: 160, parcelMinimumFare: 420, etaBaseMin: 5, scale: 1.75 },
+  van: { id: 'van', label: 'Van', tagline: 'Family / Group · 7 seats', capacity: 7, baseFare: 500, perKmRate: 230, minimumFare: 600, parcelBaseFare: 550, parcelPerKmRate: 225, parcelMinimumFare: 650, etaBaseMin: 7, scale: 2.45 }
 };
 
 function buildSmoothArcPoints(pickup, destination, steps = 20) {
@@ -142,6 +142,26 @@ function rideEtaMinutes(distanceKm, offsetMinutes = 0) {
   return Math.max(2, travelMinutes + offsetMinutes);
 }
 
+async function computeMobilityRouteMetrics(pickup, destination) {
+  const road = await getRoadRoute(pickup, destination).catch(() => ({ available: false }));
+  const straightKm = calculateDistanceKm(pickup.lat, pickup.lng, destination.lat, destination.lng);
+  const distanceKm = road?.available && Number.isFinite(road.distanceKm)
+    ? Math.max(0.5, Number(road.distanceKm))
+    : Math.max(0.5, Number((straightKm * 1.18).toFixed(1)));
+  const durationMinutes = road?.available && Number.isFinite(road.durationMinutes)
+    ? road.durationMinutes
+    : rideEtaMinutes(distanceKm, 0);
+  const routeGeometry = road?.available && Array.isArray(road.geometry) && road.geometry.length >= 2
+    ? road.geometry
+    : buildSmoothArcPoints(pickup, destination);
+  return {
+    distanceKm,
+    durationMinutes,
+    routeGeometry,
+    roadRouted: Boolean(road?.available)
+  };
+}
+
 function configuredFare(distanceKm, serviceType = 'ride', vehicleType = 'tuk') {
   const tier = VEHICLE_TIERS[vehicleType] || VEHICLE_TIERS.tuk;
   const prefix = serviceType === 'ride' ? 'RIDE' : 'DELIVERY';
@@ -157,15 +177,15 @@ function configuredFare(distanceKm, serviceType = 'ride', vehicleType = 'tuk') {
     if (![envBase, envPerKm, envMin].every(Number.isFinite) || [envBase, envPerKm, envMin].some(value => value < 0)) {
       return null;
     }
-    const scale = serviceType === 'ride' ? tier.scale : 1;
+    const scale = tier.scale;
     baseFare = Math.round(envBase * scale);
     perKmRate = Math.round(envPerKm * scale);
     minimumFare = Math.round(envMin * scale);
     pricingSource = 'configured';
   } else if (serviceType === 'parcel_delivery') {
-    baseFare = 200;
-    perKmRate = 90;
-    minimumFare = 250;
+    baseFare = tier.parcelBaseFare;
+    perKmRate = tier.parcelPerKmRate;
+    minimumFare = tier.parcelMinimumFare;
     pricingSource = 'standard_sl_tariff';
   } else {
     baseFare = tier.baseFare;
@@ -184,6 +204,7 @@ function configuredFare(distanceKm, serviceType = 'ride', vehicleType = 'tuk') {
     baseFare,
     distanceKm,
     perKmRate,
+    minimumFare,
     distanceCharge,
     total,
     pricingSource,
@@ -358,36 +379,36 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     if(!pickup||!destination)return res.status(400).json({error:'Select valid pickup and destination GPS coordinates to calculate an indicative fare.'});
     const serviceType=req.query.serviceType==='parcel_delivery'?'parcel_delivery':'ride';
     const vehicleType=VEHICLE_TIERS[req.query.vehicleType]?req.query.vehicleType:'tuk';
-    const road=await getRoadRoute(pickup,destination).catch(()=>({available:false}));
-    const straightKm=calculateDistanceKm(pickup.lat,pickup.lng,destination.lat,destination.lng);
-    const distanceKm=road?.available&&Number.isFinite(road.distanceKm)?road.distanceKm:Math.max(0.5,Number((straightKm*1.18).toFixed(1)));
-    const durationMinutes=road?.available&&Number.isFinite(road.durationMinutes)?road.durationMinutes:rideEtaMinutes(distanceKm,0);
-    const routeGeometry=road?.available&&Array.isArray(road.geometry)&&road.geometry.length>=2?road.geometry:buildSmoothArcPoints(pickup,destination);
-    const fare=configuredFare(distanceKm,serviceType,vehicleType);
+    const metrics=await computeMobilityRouteMetrics(pickup,destination);
+    const fare=configuredFare(metrics.distanceKm,serviceType,vehicleType);
     if(!fare)return res.status(503).json({error:'Fare pricing is not configured. ARY cannot show an estimate yet.'});
     const vehicleOptions=Object.values(VEHICLE_TIERS).map(tier=>{
-      const tierFare=configuredFare(distanceKm,'ride',tier.id);
+      const tierFare=configuredFare(metrics.distanceKm,serviceType,tier.id);
       return {
         id:tier.id,
         label:tier.label,
         tagline:tier.tagline,
         capacity:tier.capacity,
-        fareLkr:tierFare?.total||tier.minimumFare,
+        baseFare:tierFare?.baseFare??(serviceType==='parcel_delivery'?tier.parcelBaseFare:tier.baseFare),
+        perKmRate:tierFare?.perKmRate??(serviceType==='parcel_delivery'?tier.parcelPerKmRate:tier.perKmRate),
+        minimumFare:tierFare?.minimumFare??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),
+        distanceCharge:tierFare?.distanceCharge??0,
+        fareLkr:tierFare?.total??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),
         etaMinutes:tier.etaBaseMin,
-        tripMinutes:durationMinutes,
-        distanceKm
+        tripMinutes:metrics.durationMinutes,
+        distanceKm:metrics.distanceKm
       };
     });
     return res.json({
       estimate:{
         ...fare,
-        etaMinutes:durationMinutes,
+        etaMinutes:metrics.durationMinutes,
         pickupEtaMinutes:VEHICLE_TIERS[vehicleType]?.etaBaseMin||3,
-        roadRouted:Boolean(road?.available),
+        roadRouted:metrics.roadRouted,
         disclaimer:'Indicative fare estimate in LKR. Pay cash on trip completion.'
       },
       vehicleOptions,
-      routeGeometry
+      routeGeometry:metrics.routeGeometry
     });
   });
 
@@ -402,8 +423,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     let distanceKm=null;
     let estimatedFare=null;
     if(pickup&&destination){
-      const straightKm=calculateDistanceKm(pickup.lat,pickup.lng,destination.lat,destination.lng);
-      distanceKm=Math.max(0.5,Number((straightKm*1.18).toFixed(1)));
+      const metrics=await computeMobilityRouteMetrics(pickup,destination);
+      distanceKm=metrics.distanceKm;
       estimatedFare=configuredFare(distanceKm,'ride',tier.id);
     }
     const startPin=makePin(),deliveryPin=makePin();
@@ -446,10 +467,18 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const pickupAddress=String(req.body?.pickupAddress||'').trim(),destinationAddress=String(req.body?.destinationAddress||'').trim();
     const pickupContact=String(req.body?.pickupContact||req.user.phone||'').trim().slice(0,120),recipientContact=String(req.body?.recipientContact||'').trim().slice(0,120);
     const weightKg=Number(req.body?.weightKg);
+    const tier=VEHICLE_TIERS[req.body?.vehicleType]||VEHICLE_TIERS.bike;
     if(!pickupAddress||!destinationAddress||!pickupContact||!recipientContact||!Number.isFinite(weightKg)||weightKg<=0||weightKg>100)return res.status(400).json({error:'Enter pickup/drop-off addresses, contact numbers and parcel weight (0-100 kg).'});
     const pickup=cleanCoordinates(req.body?.pickupLat,req.body?.pickupLng),destination=cleanCoordinates(req.body?.destinationLat,req.body?.destinationLng);
+    let distanceKm=null;
+    let estimatedFare=null;
+    if(pickup&&destination){
+      const metrics=await computeMobilityRouteMetrics(pickup,destination);
+      distanceKm=metrics.distanceKm;
+      estimatedFare=configuredFare(distanceKm,'parcel_delivery',tier.id);
+    }
     const pickupPin=makePin(),deliveryPin=makePin();
-    const job={id:id('parcel'),serviceType:'parcel_delivery',customerId:req.user.id,customerName:req.user.fullName,pickupAddress:pickupAddress.slice(0,500),destinationAddress:destinationAddress.slice(0,500),pickupContact,recipientContact,parcelType:String(req.body?.parcelType||'standard').slice(0,60),weightKg,notes:String(req.body?.notes||'').slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
+    const job={id:id('parcel'),serviceType:'parcel_delivery',vehicleType:tier.id,vehicleLabel:tier.label,customerId:req.user.id,customerName:req.user.fullName,pickupAddress:pickupAddress.slice(0,500),destinationAddress:destinationAddress.slice(0,500),pickupContact,recipientContact,parcelType:String(req.body?.parcelType||'standard').slice(0,60),weightKg,notes:String(req.body?.notes||'').slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,distanceKm,estimatedFareLkr:estimatedFare?.total??null,cashAmount:estimatedFare?.total??null,driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
     await mutateJobs(state=>{state.jobs.unshift(job);});
     broadcastEvent?.('driver:job_created',{job:safeMobilityJob(job),customerId:job.customerId,driverId:job.driverId});
     return res.status(201).json({job:safeMobilityJob(job,req.user.id)});

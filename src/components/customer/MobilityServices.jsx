@@ -30,12 +30,53 @@ import AddressAutocompleteField from '../common/AddressAutocompleteField';
 import RideLiveMap from './RideLiveMap';
 
 const DEFAULT_VEHICLE_TIERS = [
-  { id: 'tuk', label: 'Tuk', emoji: '🛺', tagline: '3 seats · Fast', capacity: 3, minLkr: 180, etaMinutes: 3 },
-  { id: 'bike', label: 'Bike', emoji: '🛵', tagline: '1 seat · Beat traffic', capacity: 1, minLkr: 150, etaMinutes: 2 },
-  { id: 'mini', label: 'Mini', emoji: '🚗', tagline: '4 seats · A/C', capacity: 4, minLkr: 280, etaMinutes: 4 },
-  { id: 'car', label: 'Car', emoji: '🚘', tagline: '4 seats · Comfort', capacity: 4, minLkr: 380, etaMinutes: 5 },
-  { id: 'van', label: 'Van', emoji: '🚐', tagline: '7 seats · Group', capacity: 7, minLkr: 600, etaMinutes: 7 }
+  { id: 'tuk', label: 'Tuk', emoji: '🛺', tagline: '3 seats · Fast', capacity: 3, baseFare: 150, perKmRate: 95, minLkr: 180, parcelBaseFare: 200, parcelPerKmRate: 90, parcelMinLkr: 250, etaMinutes: 3 },
+  { id: 'bike', label: 'Bike', emoji: '🛵', tagline: '1 seat · Beat traffic', capacity: 1, baseFare: 120, perKmRate: 65, minLkr: 150, parcelBaseFare: 150, parcelPerKmRate: 65, parcelMinLkr: 200, etaMinutes: 2 },
+  { id: 'mini', label: 'Mini', emoji: '🚗', tagline: '4 seats · A/C', capacity: 4, baseFare: 240, perKmRate: 135, minLkr: 280, parcelBaseFare: 280, parcelPerKmRate: 130, parcelMinLkr: 350, etaMinutes: 4 },
+  { id: 'car', label: 'Car', emoji: '🚘', tagline: '4 seats · Comfort', capacity: 4, baseFare: 320, perKmRate: 165, minLkr: 380, parcelBaseFare: 350, parcelPerKmRate: 160, parcelMinLkr: 420, etaMinutes: 5 },
+  { id: 'van', label: 'Van', emoji: '🚐', tagline: '7 seats · Group', capacity: 7, baseFare: 500, perKmRate: 230, minLkr: 600, parcelBaseFare: 550, parcelPerKmRate: 225, parcelMinLkr: 650, etaMinutes: 7 }
 ];
+
+function calcApproxRoadDistanceKm(p1, p2) {
+  const lat1 = Number(p1?.lat);
+  const lon1 = Number(p1?.lng);
+  const lat2 = Number(p2?.lat);
+  const lon2 = Number(p2?.lng);
+  if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) return null;
+  const toRad = deg => deg * (Math.PI / 180);
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const straightKm = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.max(0.5, Number((straightKm * 1.18).toFixed(1)));
+}
+
+function computeLocalVehicleEstimate(distanceKm, serviceType, tier) {
+  const isParcel = serviceType === 'parcel_delivery';
+  const baseFare = isParcel ? tier.parcelBaseFare : tier.baseFare;
+  const perKmRate = isParcel ? tier.parcelPerKmRate : tier.perKmRate;
+  const minimumFare = isParcel ? tier.parcelMinLkr : tier.minLkr;
+  const distanceCharge = Math.ceil(distanceKm * perKmRate);
+  const rawTotal = Math.max(minimumFare, Math.ceil(baseFare + distanceCharge));
+  const total = Math.ceil(rawTotal / 10) * 10;
+  return {
+    id: tier.id,
+    label: tier.label,
+    tagline: tier.tagline,
+    capacity: tier.capacity,
+    baseFare,
+    perKmRate,
+    minimumFare,
+    distanceCharge,
+    fareLkr: total,
+    etaMinutes: tier.etaMinutes,
+    tripMinutes: Math.max(2, Math.round((distanceKm / 26) * 60)),
+    distanceKm
+  };
+}
 
 const ONGOING_JOB_STATUSES = new Set([
   'requested',
@@ -101,6 +142,35 @@ export default function MobilityServices({
 
   const change = (key, value) => setForm(old => ({ ...old, [key]: value }));
 
+  const requestPickupAutoDetect = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      async position => {
+        const nextCoords = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracyM: position.coords.accuracy
+        };
+        setGps(old => old || nextCoords);
+        setPickupCoords(old => old || nextCoords);
+        try {
+          const rev = await reverseGeocodeCoordsApi(nextCoords.lat, nextCoords.lng);
+          if (rev?.address) {
+            setForm(old => ({
+              ...old,
+              pickup: old.pickup || rev.address,
+              pickupAddress: old.pickupAddress || rev.address
+            }));
+          }
+        } catch {
+          // Keep current coordinates even if reverse geocode fails
+        }
+      },
+      () => {},
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+    );
+  }, []);
+
   useEffect(() => {
     if (!pickupInitializedRef.current && (initialAddress || initialCoords)) {
       pickupInitializedRef.current = true;
@@ -115,8 +185,11 @@ export default function MobilityServices({
         setPickupCoords(old => old || initialCoords);
         setGps(old => old || initialCoords);
       }
+    } else if (!pickupInitializedRef.current) {
+      pickupInitializedRef.current = true;
+      requestPickupAutoDetect();
     }
-  }, [initialAddress, initialCoords]);
+  }, [initialAddress, initialCoords, requestPickupAutoDetect]);
 
   const refreshJobs = useCallback(async () => {
     const requestId = ++jobsRequestRef.current;
@@ -176,7 +249,7 @@ export default function MobilityServices({
     });
   }, [currentUser?.token, refreshJobs]);
 
-  // Automatic PickMe-style route + fare calculation whenever pickup & dropoff coordinates change
+  // Automatic PickMe-style route + fare calculation whenever pickup, dropoff, mode, or vehicle changes
   useEffect(() => {
     const requestId = ++fareRequestRef.current;
     const effectivePickup = pickupCoords || gps;
@@ -187,6 +260,35 @@ export default function MobilityServices({
       return;
     }
 
+    const activeServiceType = mode === 'parcel' ? 'parcel_delivery' : 'ride';
+    const previewDistanceKm = calcApproxRoadDistanceKm(effectivePickup, dropoffCoords);
+    let previewOptions = [];
+    let previewEstimate = null;
+    if (previewDistanceKm) {
+      previewOptions = DEFAULT_VEHICLE_TIERS.map(tier =>
+        computeLocalVehicleEstimate(previewDistanceKm, activeServiceType, tier)
+      );
+      const selectedPreview = previewOptions.find(opt => opt.id === selectedVehicle) || previewOptions[0];
+      if (selectedPreview) {
+        previewEstimate = {
+          currency: 'LKR',
+          vehicleType: selectedPreview.id,
+          vehicleLabel: selectedPreview.label,
+          baseFare: selectedPreview.baseFare,
+          distanceKm: selectedPreview.distanceKm,
+          perKmRate: selectedPreview.perKmRate,
+          minimumFare: selectedPreview.minimumFare,
+          distanceCharge: selectedPreview.distanceCharge,
+          total: selectedPreview.fareLkr,
+          etaMinutes: selectedPreview.tripMinutes,
+          pickupEtaMinutes: selectedPreview.etaMinutes,
+          pricingSource: 'distance_preview'
+        };
+        setVehicleOptions(previewOptions);
+        setFareEstimate(previewEstimate);
+      }
+    }
+
     let cancelled = false;
     setEstimatingFare(true);
 
@@ -195,7 +297,7 @@ export default function MobilityServices({
       pickupLng: String(effectivePickup.lng),
       destinationLat: String(dropoffCoords.lat),
       destinationLng: String(dropoffCoords.lng),
-      serviceType: mode === 'parcel' ? 'parcel_delivery' : 'ride',
+      serviceType: activeServiceType,
       vehicleType: selectedVehicle
     });
 
@@ -207,13 +309,19 @@ export default function MobilityServices({
       })
       .then(data => {
         if (cancelled || requestId !== fareRequestRef.current) return;
-        setFareEstimate(data.estimate || null);
-        setVehicleOptions(Array.isArray(data.vehicleOptions) ? data.vehicleOptions : []);
+        setFareEstimate(data.estimate || previewEstimate);
+        setVehicleOptions(Array.isArray(data.vehicleOptions) && data.vehicleOptions.length > 0 ? data.vehicleOptions : previewOptions);
         setRouteGeometry(Array.isArray(data.routeGeometry) ? data.routeGeometry : null);
       })
       .catch(() => {
         if (cancelled || requestId !== fareRequestRef.current) return;
-        setFareEstimate(null);
+        // Keep the deterministic distance-based preview rather than freezing on static defaults
+        if (previewEstimate) {
+          setFareEstimate(previewEstimate);
+          setVehicleOptions(previewOptions);
+        } else {
+          setFareEstimate(null);
+        }
       })
       .finally(() => {
         if (!cancelled && requestId === fareRequestRef.current) {
@@ -234,12 +342,16 @@ export default function MobilityServices({
   const selectedTierInfo = useMemo(() => {
     const liveMatch = vehicleOptions.find(opt => opt.id === selectedVehicle);
     const fallbackMatch = DEFAULT_VEHICLE_TIERS.find(t => t.id === selectedVehicle) || DEFAULT_VEHICLE_TIERS[0];
+    const isParcel = mode === 'parcel';
     return {
       ...fallbackMatch,
+      baseFare: liveMatch?.baseFare ?? (isParcel ? fallbackMatch.parcelBaseFare : fallbackMatch.baseFare),
+      perKmRate: liveMatch?.perKmRate ?? (isParcel ? fallbackMatch.parcelPerKmRate : fallbackMatch.perKmRate),
+      minLkr: liveMatch?.minimumFare ?? (isParcel ? fallbackMatch.parcelMinLkr : fallbackMatch.minLkr),
       ...(liveMatch || {}),
       fareLkr: liveMatch?.fareLkr || null
     };
-  }, [vehicleOptions, selectedVehicle]);
+  }, [vehicleOptions, selectedVehicle, mode]);
 
   async function cancelRequest(jobId) {
     if (!jobId || !currentUser?.token) return;
@@ -382,6 +494,7 @@ export default function MobilityServices({
               pickupContact: form.pickupContact.trim(),
               recipientContact: form.recipientContact.trim(),
               parcelType: form.parcelType,
+              vehicleType: selectedVehicle,
               weightKg: Number(form.weightKg),
               pickupLat: effectivePickup?.lat,
               pickupLng: effectivePickup?.lng,
@@ -770,7 +883,10 @@ export default function MobilityServices({
                   required={true}
                   value={form.destination}
                   initialCoords={dropoffCoords || gps}
-                  onChange={val => change('destination', val)}
+                  onChange={val => {
+                    change('destination', val);
+                    if (!String(val || '').trim()) setDropoffCoords(null);
+                  }}
                   onSelectLocation={({ address, coords }) => {
                     change('destination', address);
                     setDropoffCoords(coords);
@@ -818,7 +934,10 @@ export default function MobilityServices({
                     required={true}
                     value={form.pickup}
                     initialCoords={pickupCoords || gps}
-                    onChange={val => change('pickup', val)}
+                    onChange={val => {
+                      change('pickup', val);
+                      if (!String(val || '').trim()) setPickupCoords(null);
+                    }}
                     onSelectLocation={({ address, coords }) => {
                       change('pickup', address);
                       setPickupCoords(coords);
@@ -836,7 +955,10 @@ export default function MobilityServices({
                     required={true}
                     value={form.destination}
                     initialCoords={dropoffCoords || gps}
-                    onChange={val => change('destination', val)}
+                    onChange={val => {
+                      change('destination', val);
+                      if (!String(val || '').trim()) setDropoffCoords(null);
+                    }}
                     onSelectLocation={({ address, coords }) => {
                       change('destination', address);
                       setDropoffCoords(coords);
@@ -846,12 +968,18 @@ export default function MobilityServices({
                 </div>
               </div>
 
-              {/* PickMe-style Horizontal Vehicle Selector */}
-              {mode === 'ride' && (
+              {/* PickMe-style Horizontal Vehicle Selector (Ride & Parcel Courier) */}
+              {(mode === 'ride' || mode === 'parcel') && (
                 <div className="ary-vehicle-tier-section">
                   <div className="ary-vehicle-tier-heading">
-                    <span>Choose your ride</span>
-                    <small>{fareEstimate ? 'Cash fare estimate' : 'Set drop-off for live LKR quote'}</small>
+                    <span>{mode === 'parcel' ? 'Choose courier vehicle' : 'Choose your ride'}</span>
+                    <small>
+                      {fareEstimate
+                        ? `${fareEstimate.distanceKm} km distance tariff`
+                        : dropoffCoords && !(pickupCoords || gps)
+                          ? 'Tap GPS or pickup location for distance fare'
+                          : 'Set pickup & drop-off for live distance fare'}
+                    </small>
                   </div>
 
                   <div className="ary-vehicle-tier-grid" role="radiogroup" aria-label="Select vehicle type">
@@ -859,6 +987,8 @@ export default function MobilityServices({
                       const liveOption = vehicleOptions.find(opt => opt.id === tier.id);
                       const isSelected = selectedVehicle === tier.id;
                       const maxSeats = tier.capacity;
+                      const tierMin = mode === 'parcel' ? tier.parcelMinLkr : tier.minLkr;
+                      const tierPerKm = liveOption?.perKmRate ?? (mode === 'parcel' ? tier.parcelPerKmRate : tier.perKmRate);
                       return (
                         <button
                           key={tier.id}
@@ -884,12 +1014,26 @@ export default function MobilityServices({
                           <div className="ary-vehicle-fare">
                             {liveOption?.fareLkr
                               ? `LKR ${Number(liveOption.fareLkr).toLocaleString()}`
-                              : `From ${tier.minLkr}`}
+                              : `From ${tierMin}`}
                           </div>
+                          <small className="ary-vehicle-rate-meta">
+                            {liveOption?.distanceKm
+                              ? `${liveOption.distanceKm} km · ${tierPerKm}/km`
+                              : `+ LKR ${tierPerKm}/km`}
+                          </small>
                         </button>
                       );
                     })}
                   </div>
+
+                  {fareEstimate && selectedTierInfo?.fareLkr && (
+                    <div className="ary-fare-breakdown-strip" role="status" aria-live="polite">
+                      <span>
+                        <b>{fareEstimate.distanceKm} km</b> · {selectedTierInfo.label} (Base LKR {Number(selectedTierInfo.baseFare).toLocaleString()} + LKR {Number(selectedTierInfo.perKmRate).toLocaleString()}/km)
+                      </span>
+                      <b>LKR {Number(selectedTierInfo.fareLkr).toLocaleString()}</b>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1013,7 +1157,9 @@ export default function MobilityServices({
                 : mode === 'food'
                   ? 'Find Delivery Driver'
                   : mode === 'parcel'
-                    ? (fareEstimate ? `Book Courier · LKR ${Number(fareEstimate.total).toLocaleString()} (Cash)` : 'Dispatch Parcel Driver')
+                    ? (selectedTierInfo.fareLkr
+                        ? `Book ${selectedTierInfo.label} Courier · LKR ${Number(selectedTierInfo.fareLkr).toLocaleString()} (Cash)`
+                        : `Dispatch ${selectedTierInfo.label} Courier`)
                     : selectedTierInfo.fareLkr
                       ? `Book ${selectedTierInfo.label} · LKR ${Number(selectedTierInfo.fareLkr).toLocaleString()} (Cash)`
                       : `Request ${selectedTierInfo.label} Now`}
