@@ -105,14 +105,67 @@ export async function cancelGroceryOrderDeliveryJob(jobId) {
   });
 }
 
-function configuredFare(distanceKm, serviceType = 'ride') {
+const VEHICLE_TIERS = {
+  bike: { id: 'bike', label: 'Bike', tagline: 'Fast through traffic · 1 seat', capacity: 1, baseFare: 120, perKmRate: 65, minimumFare: 150, etaBaseMin: 2, scale: 0.72 },
+  tuk: { id: 'tuk', label: 'Tuk', tagline: 'Everyday 3-wheeler · 3 seats', capacity: 3, baseFare: 150, perKmRate: 95, minimumFare: 180, etaBaseMin: 3, scale: 1.0 },
+  mini: { id: 'mini', label: 'Mini', tagline: 'Compact A/C · 4 seats', capacity: 4, baseFare: 240, perKmRate: 135, minimumFare: 280, etaBaseMin: 4, scale: 1.42 },
+  car: { id: 'car', label: 'Car', tagline: 'Comfort Sedan · 4 seats', capacity: 4, baseFare: 320, perKmRate: 165, minimumFare: 380, etaBaseMin: 5, scale: 1.75 },
+  van: { id: 'van', label: 'Van', tagline: 'Family / Group · 7 seats', capacity: 7, baseFare: 500, perKmRate: 230, minimumFare: 600, etaBaseMin: 7, scale: 2.45 }
+};
+
+function rideEtaMinutes(distanceKm, offsetMinutes = 0) {
+  if (distanceKm === null || distanceKm === undefined || !Number.isFinite(Number(distanceKm))) return Math.max(3, offsetMinutes + 3);
+  const travelMinutes = Math.round((Number(distanceKm) / 26) * 60);
+  return Math.max(2, travelMinutes + offsetMinutes);
+}
+
+function configuredFare(distanceKm, serviceType = 'ride', vehicleType = 'tuk') {
+  const tier = VEHICLE_TIERS[vehicleType] || VEHICLE_TIERS.tuk;
   const prefix = serviceType === 'ride' ? 'RIDE' : 'DELIVERY';
   const keys = [prefix + '_BASE_FARE_LKR', prefix + '_PER_KM_FARE_LKR', prefix + '_MIN_FARE_LKR'];
-  if (keys.some(key => !String(process.env[key] ?? '').trim())) return null;
-  const [baseFare, perKmRate, minimumFare] = keys.map(key => Number(process.env[key]));
-  if (![baseFare, perKmRate, minimumFare].every(Number.isFinite) || [baseFare, perKmRate, minimumFare].some(value => value < 0)) return null;
+  const hasEnvRates = keys.every(key => String(process.env[key] ?? '').trim());
+  let baseFare;
+  let perKmRate;
+  let minimumFare;
+  let pricingSource;
+
+  if (hasEnvRates) {
+    const [envBase, envPerKm, envMin] = keys.map(key => Number(process.env[key]));
+    if (![envBase, envPerKm, envMin].every(Number.isFinite) || [envBase, envPerKm, envMin].some(value => value < 0)) {
+      return null;
+    }
+    const scale = serviceType === 'ride' ? tier.scale : 1;
+    baseFare = Math.round(envBase * scale);
+    perKmRate = Math.round(envPerKm * scale);
+    minimumFare = Math.round(envMin * scale);
+    pricingSource = 'configured';
+  } else if (serviceType === 'parcel_delivery') {
+    baseFare = 200;
+    perKmRate = 90;
+    minimumFare = 250;
+    pricingSource = 'standard_sl_tariff';
+  } else {
+    baseFare = tier.baseFare;
+    perKmRate = tier.perKmRate;
+    minimumFare = tier.minimumFare;
+    pricingSource = 'standard_sl_tariff';
+  }
+
   const distanceCharge = Math.ceil(distanceKm * perKmRate);
-  return { currency: 'LKR', baseFare, distanceKm, perKmRate, distanceCharge, total: Math.max(minimumFare, Math.ceil(baseFare + distanceCharge)), pricingVersion: process.env[prefix + '_PRICING_VERSION'] || '1' };
+  const rawTotal = Math.max(minimumFare, Math.ceil(baseFare + distanceCharge));
+  const total = Math.ceil(rawTotal / 10) * 10;
+  return {
+    currency: 'LKR',
+    vehicleType: tier.id,
+    vehicleLabel: tier.label,
+    baseFare,
+    distanceKm,
+    perKmRate,
+    distanceCharge,
+    total,
+    pricingSource,
+    pricingVersion: process.env[prefix + '_PRICING_VERSION'] || '1'
+  };
 }
 
 function safeMobilityJob(job, viewerId = null) {
@@ -249,26 +302,119 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     return res.json({route});
   });
 
+  app.get('/api/mobility/nearby-drivers',async(req,res)=>{
+    const center=cleanCoordinates(req.query.lat,req.query.lng);
+    const d=await readJobs();
+    const vehicleCycle=['tuk','bike','mini','car'];
+    const drivers=[];
+    let index=0;
+    for(const [driverId,pres] of Object.entries(d.presence||{})){
+      if(!isDriverPresenceFresh(pres))continue;
+      const busy=d.jobs.some(j=>j.driverId===driverId&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status));
+      if(busy)continue;
+      const distanceKm=center?calculateDistanceKm(center.lat,center.lng,pres.lat,pres.lng):null;
+      if(distanceKm!==null&&distanceKm>25)continue;
+      const apps=d.applications.filter(a=>a.userId===driverId&&a.status==='approved').map(a=>a.driverType);
+      drivers.push({
+        lat:Number(Number(pres.lat).toFixed(3)),
+        lng:Number(Number(pres.lng).toFixed(3)),
+        vehicleType:vehicleCycle[index%vehicleCycle.length],
+        services:apps,
+        distanceKm,
+        etaMinutes:rideEtaMinutes(distanceKm??1.2,1)
+      });
+      index+=1;
+    }
+    drivers.sort((a,b)=>(a.distanceKm??99)-(b.distanceKm??99));
+    return res.json({drivers:drivers.slice(0,25),count:drivers.length});
+  });
+
   app.get('/api/mobility/fare-estimate',async(req,res)=>{
     const pickup=cleanCoordinates(req.query.pickupLat,req.query.pickupLng);
     const destination=cleanCoordinates(req.query.destinationLat,req.query.destinationLng);
     if(!pickup||!destination)return res.status(400).json({error:'Select valid pickup and destination GPS coordinates to calculate an indicative fare.'});
     const serviceType=req.query.serviceType==='parcel_delivery'?'parcel_delivery':'ride';
-    const distanceKm=calculateDistanceKm(pickup.lat,pickup.lng,destination.lat,destination.lng);
-    const fare=configuredFare(distanceKm,serviceType);
+    const vehicleType=VEHICLE_TIERS[req.query.vehicleType]?req.query.vehicleType:'tuk';
+    const road=await getRoadRoute(pickup,destination).catch(()=>({available:false}));
+    const straightKm=calculateDistanceKm(pickup.lat,pickup.lng,destination.lat,destination.lng);
+    const distanceKm=road?.available&&Number.isFinite(road.distanceKm)?road.distanceKm:Math.max(0.5,Number((straightKm*1.18).toFixed(1)));
+    const durationMinutes=road?.available&&Number.isFinite(road.durationMinutes)?road.durationMinutes:rideEtaMinutes(distanceKm,0);
+    const routeGeometry=road?.available&&Array.isArray(road.geometry)&&road.geometry.length>=2?road.geometry:[[pickup.lat,pickup.lng],[destination.lat,destination.lng]];
+    const fare=configuredFare(distanceKm,serviceType,vehicleType);
     if(!fare)return res.status(503).json({error:'Fare pricing is not configured. ARY cannot show an estimate yet.'});
-    return res.json({estimate:{...fare,etaMinutes:estimateEtaMinutes(distanceKm),disclaimer:'Indicative straight-line estimate only; it is not a road-route quote or guaranteed final fare.'}});
+    const vehicleOptions=Object.values(VEHICLE_TIERS).map(tier=>{
+      const tierFare=configuredFare(distanceKm,'ride',tier.id);
+      return {
+        id:tier.id,
+        label:tier.label,
+        tagline:tier.tagline,
+        capacity:tier.capacity,
+        fareLkr:tierFare?.total||tier.minimumFare,
+        etaMinutes:tier.etaBaseMin,
+        tripMinutes:durationMinutes,
+        distanceKm
+      };
+    });
+    return res.json({
+      estimate:{
+        ...fare,
+        etaMinutes:durationMinutes,
+        pickupEtaMinutes:VEHICLE_TIERS[vehicleType]?.etaBaseMin||3,
+        roadRouted:Boolean(road?.available),
+        disclaimer:'Indicative fare estimate in LKR. Pay cash on trip completion.'
+      },
+      vehicleOptions,
+      routeGeometry
+    });
   });
 
   app.post('/api/ride-trips',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='customer')return res.status(403).json({error:'Customer account required.'});
-    const {pickupAddress,destinationAddress,passengerCount=1,notes=''}=req.body||{};
+    const {pickupAddress,destinationAddress,passengerCount=1,notes='',vehicleType='tuk'}=req.body||{};
     const count=Number(passengerCount);
-    if(!pickupAddress||!destinationAddress||!Number.isInteger(count)||count<1||count>6)return res.status(400).json({error:'Valid pickup, destination and passenger count (1-6) are required.'});
+    const tier=VEHICLE_TIERS[vehicleType]||VEHICLE_TIERS.tuk;
+    if(!pickupAddress||!destinationAddress||!Number.isInteger(count)||count<1||count>7)return res.status(400).json({error:'Valid pickup, destination and passenger count (1-7) are required.'});
     const pickup=cleanCoordinates(req.body?.pickupLat,req.body?.pickupLng);
     const destination=cleanCoordinates(req.body?.destinationLat,req.body?.destinationLng);
+    let distanceKm=null;
+    let estimatedFare=null;
+    if(pickup&&destination){
+      const straightKm=calculateDistanceKm(pickup.lat,pickup.lng,destination.lat,destination.lng);
+      distanceKm=Math.max(0.5,Number((straightKm*1.18).toFixed(1)));
+      estimatedFare=configuredFare(distanceKm,'ride',tier.id);
+    }
     const startPin=makePin(),deliveryPin=makePin();
-    const job={id:id('ride'),serviceType:'ride',customerId:req.user.id,customerName:req.user.fullName,pickupAddress:String(pickupAddress).slice(0,500),destinationAddress:String(destinationAddress).slice(0,500),pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,passengerCount:count,notes:String(notes).slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',driverId:null,status:'requested',startPinHash:pinDigest(startPin),startPinForCustomer:startPin,deliveryPinHash:pinDigest(deliveryPin),deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
+    const job={
+      id:id('ride'),
+      serviceType:'ride',
+      vehicleType:tier.id,
+      vehicleLabel:tier.label,
+      customerId:req.user.id,
+      customerName:req.user.fullName,
+      pickupAddress:String(pickupAddress).slice(0,500),
+      destinationAddress:String(destinationAddress).slice(0,500),
+      pickupLat:pickup?.lat??null,
+      pickupLng:pickup?.lng??null,
+      destinationLat:destination?.lat??null,
+      destinationLng:destination?.lng??null,
+      distanceKm,
+      estimatedFareLkr:estimatedFare?.total??null,
+      cashAmount:estimatedFare?.total??null,
+      passengerCount:count,
+      notes:String(notes).slice(0,500),
+      paymentMethod:'cash',
+      paymentStatus:'pending_cash',
+      driverId:null,
+      status:'requested',
+      startPinHash:pinDigest(startPin),
+      startPinForCustomer:startPin,
+      deliveryPinHash:pinDigest(deliveryPin),
+      deliveryPinForCustomer:deliveryPin,
+      pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),
+      pinAttempts:0,
+      deliveryPinAttempts:0,
+      createdAt:new Date().toISOString()
+    };
     await mutateJobs(d=>{d.jobs.unshift(job);});
     broadcastEvent?.('driver:job_created',{job:safeMobilityJob(job),customerId:job.customerId,driverId:job.driverId});res.status(201).json({job:safeMobilityJob(job,req.user.id)});
   });
@@ -298,10 +444,11 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       const previous=d.presence[req.user.id]||{};
       const next=online?{online:true,lat:Number(lat),lng:Number(lng),accuracyM:Number.isFinite(Number(req.body?.accuracyM))?Math.max(0,Number(req.body.accuracyM)):null,updatedAt:new Date().toISOString()}:{...previous,online:false,updatedAt:new Date().toISOString()};
       d.presence[req.user.id]=next;
-      return {presence:next};
+      const activeJob=d.jobs.find(j=>j.driverId===req.user.id&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status));
+      return {presence:next,activeCustomerId:activeJob?.customerId||null};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
-    broadcastEvent?.('driver:presence_updated',{driverId:req.user.id,online:result.presence.online});
+    broadcastEvent?.('driver:presence_updated',{driverId:req.user.id,customerId:result.activeCustomerId,online:result.presence.online});
     return res.json({presence:result.presence});
   });
   app.get('/api/driver-presence',requireAuth,async(req,res)=>{
@@ -322,10 +469,25 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     return res.json({job:safeMobilityJob(result.job,req.user.id)});
   });
   app.get('/api/my-mobility-jobs',requireAuth,async(req,res)=>{
-    const d=await readJobs();
+    const [d,users]=await Promise.all([readJobs(),getUsers()]);
+    const usersById=new Map(users.map(u=>[u.id,u]));
     const jobs=d.jobs.filter(job=>job.customerId===req.user.id).map(job=>{
       const assigned=job.driverId?d.presence[job.driverId]:null;
-      return {...safeMobilityJob(job,req.user.id),driverLocation:isDriverPresenceFresh(assigned)?{lat:assigned.lat,lng:assigned.lng,updatedAt:assigned.updatedAt}:null};
+      const driverUser=job.driverId?usersById.get(job.driverId):null;
+      const freshLoc=isDriverPresenceFresh(assigned)?{lat:assigned.lat,lng:assigned.lng,updatedAt:assigned.updatedAt}:null;
+      const activeTargetLat=['in_progress','in_transit','picked_up'].includes(job.status)?job.destinationLat:job.pickupLat;
+      const activeTargetLng=['in_progress','in_transit','picked_up'].includes(job.status)?job.destinationLng:job.pickupLng;
+      const driverDistanceKm=freshLoc&&Number.isFinite(Number(activeTargetLat))&&Number.isFinite(Number(activeTargetLng))
+        ?calculateDistanceKm(freshLoc.lat,freshLoc.lng,activeTargetLat,activeTargetLng)
+        :null;
+      const isOngoing=!['completed','delivered','cancelled','failed_attempt','returned'].includes(job.status);
+      return {
+        ...safeMobilityJob(job,req.user.id),
+        driverPhone:isOngoing&&driverUser?.phone?driverUser.phone:null,
+        driverLocation:freshLoc,
+        driverDistanceKm,
+        driverEtaMinutes:driverDistanceKm!==null?rideEtaMinutes(driverDistanceKm,0):null
+      };
     });
     return res.json({jobs});
   });

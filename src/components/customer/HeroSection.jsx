@@ -206,6 +206,23 @@ export default function HeroSection({
             Find
           </button>
         </div>
+
+        {/* PickMe / Uber Quick Ride Launcher */}
+        <button
+          type="button"
+          className="ary-quick-ride-launcher"
+          onClick={() => {
+            const mobEl = document.getElementById('mobility-section');
+            if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
+          }}
+        >
+          <span className="ary-quick-ride-emoji" aria-hidden="true">🛺</span>
+          <span className="ary-quick-ride-copy">
+            <b>Where are you going?</b>
+            <small>Book Tuk, Bike, Mini, Car or Courier with live LKR fare</small>
+          </span>
+          <ArrowRight size={16} />
+        </button>
       </div>
 
       {/* 2. Visual 8-Category Native App Grid */}

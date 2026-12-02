@@ -652,7 +652,11 @@ function CustomerWorkspace() {
 
               <div id="mobility-section">
                 <Suspense fallback={<SectionFallback />}>
-                  <MobilityServices onNotice={setNotice} />
+                  <MobilityServices
+                    onNotice={setNotice}
+                    initialCoords={coords}
+                    initialAddress={address}
+                  />
                 </Suspense>
               </div>
 

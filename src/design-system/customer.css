@@ -3857,3 +3857,640 @@
   border-color: #304435 !important;
   color: #e2e8f0 !important;
 }
+
+/* ==========================================================================
+   PickMe / Uber Ride Experience: Live Map + Bottom Sheet + Vehicle Tiers
+   ========================================================================== */
+
+.ary-quick-ride-launcher {
+  margin-top: 12px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 1.5px solid rgba(21, 128, 61, 0.25);
+  background: linear-gradient(135deg, rgba(22, 163, 74, 0.1), rgba(234, 88, 12, 0.08));
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ary-quick-ride-launcher:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(21, 128, 61, 0.12);
+}
+
+.ary-quick-ride-emoji {
+  font-size: 1.55rem;
+  line-height: 1;
+}
+
+.ary-quick-ride-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ary-quick-ride-copy b {
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.ary-quick-ride-copy small {
+  font-size: 0.78rem;
+  opacity: 0.78;
+}
+
+.ary-pickme-stage {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: var(--space-5);
+  align-items: stretch;
+}
+
+@media (max-width: 960px) {
+  .ary-pickme-stage {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+.ary-pickme-map-pane {
+  position: relative;
+}
+
+.ary-ride-map-shell {
+  position: relative;
+  border-radius: 22px;
+  overflow: hidden;
+  border: 1px solid var(--border-default, #cbd5e1);
+  background: #e2e8f0;
+  min-height: 410px;
+  height: 100%;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+}
+
+@media (max-width: 960px) {
+  .ary-ride-map-shell {
+    min-height: 330px;
+    border-radius: 20px 20px 0 0;
+  }
+}
+
+.ary-ride-leaflet-canvas {
+  width: 100%;
+  height: 100%;
+  min-height: 410px;
+  z-index: 1;
+}
+
+@media (max-width: 960px) {
+  .ary-ride-leaflet-canvas {
+    min-height: 330px;
+  }
+}
+
+.ary-ride-map-topbar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 400;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ary-ride-map-chips,
+.ary-ride-map-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  flex-wrap: wrap;
+}
+
+.ary-map-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.ary-map-mode-chip.active.pickup {
+  background: #15803d;
+  color: #ffffff;
+  border-color: #15803d;
+}
+
+.ary-map-mode-chip.active.dropoff {
+  background: #ea580c;
+  color: #ffffff;
+  border-color: #ea580c;
+}
+
+.ary-map-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.95);
+  color: #0f172a;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14);
+}
+
+.ary-ride-map-bottom-pill {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 400;
+  background: rgba(15, 23, 42, 0.86);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  white-space: nowrap;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(6px);
+}
+
+.ary-map-pill-live {
+  color: #86efac;
+  font-weight: 700;
+}
+
+.ary-map-pin {
+  width: 30px;
+  height: 30px;
+  border-radius: 50% 50% 50% 0;
+  transform: rotate(-45deg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.ary-map-pin span {
+  transform: rotate(45deg);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 12px;
+}
+
+.ary-map-pin.pickup {
+  background: #15803d;
+}
+
+.ary-map-pin.dropoff {
+  background: #ea580c;
+}
+
+.ary-map-driver-beacon {
+  width: 38px;
+  height: 38px;
+  border-radius: 9999px;
+  background: #0f172a;
+  border: 3px solid #22c55e;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  box-shadow: 0 0 0 8px rgba(34, 197, 94, 0.28);
+}
+
+.ary-map-nearby-chip {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1.5px solid #15803d;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  box-shadow: 0 3px 8px rgba(15, 23, 42, 0.22);
+}
+
+.ary-pickme-sheet {
+  background: var(--surface-primary, #ffffff);
+  border: 1px solid var(--border-default, #e2e8f0);
+  border-radius: 22px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.08);
+}
+
+@media (max-width: 960px) {
+  .ary-pickme-sheet {
+    margin-top: -16px;
+    position: relative;
+    z-index: 410;
+    border-radius: 22px;
+    padding-top: 12px;
+  }
+}
+
+.ary-sheet-handle {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .ary-sheet-handle {
+    display: block;
+    width: 42px;
+    height: 4px;
+    border-radius: 9999px;
+    background: #cbd5e1;
+    margin: 0 auto 4px;
+  }
+}
+
+.ary-route-connector-bar {
+  background: var(--surface-secondary, #f8fafc);
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  border-radius: 16px;
+  padding: 12px;
+}
+
+.ary-route-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ary-route-input-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ary-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  margin-top: 34px;
+  flex-shrink: 0;
+}
+
+.ary-dot.pickup {
+  background: #15803d;
+  box-shadow: 0 0 0 4px rgba(21, 128, 61, 0.16);
+}
+
+.ary-dot.dropoff {
+  background: #ea580c;
+  box-shadow: 0 0 0 4px rgba(234, 88, 12, 0.16);
+}
+
+.ary-route-swap-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ary-swap-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-default, #cbd5e1);
+  background: var(--surface-primary, #ffffff);
+  color: var(--text-primary, #0f172a);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ary-quick-dest-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0;
+  margin-top: 8px;
+}
+
+.ary-quick-dest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: var(--surface-secondary, #f8fafc);
+  color: var(--text-primary, #334155);
+  font-size: 0.73rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ary-vehicle-tier-section {
+  margin-top: 10px;
+}
+
+.ary-vehicle-tier-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.ary-vehicle-tier-heading span {
+  font-size: 0.85rem;
+  font-weight: 800;
+}
+
+.ary-vehicle-tier-heading small {
+  font-size: 0.74rem;
+  opacity: 0.75;
+}
+
+.ary-vehicle-tier-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .ary-vehicle-tier-grid {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+}
+
+.ary-vehicle-card {
+  min-width: 96px;
+  flex: 1 0 96px;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 14px;
+  border: 1.5px solid var(--border-subtle, #e2e8f0);
+  background: var(--surface-secondary, #f8fafc);
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  transition: border-color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.ary-vehicle-card.selected {
+  border-color: #15803d;
+  background: rgba(22, 163, 74, 0.1);
+  box-shadow: 0 6px 14px rgba(21, 128, 61, 0.14);
+}
+
+.ary-vehicle-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ary-vehicle-emoji {
+  font-size: 1.25rem;
+}
+
+.ary-vehicle-eta {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #15803d;
+}
+
+.ary-vehicle-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.ary-vehicle-cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.68rem;
+  opacity: 0.75;
+}
+
+.ary-vehicle-fare {
+  margin-top: 2px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.ary-ride-extras-row {
+  display: grid;
+  grid-template-columns: 0.75fr 1.25fr;
+  gap: 10px;
+}
+
+@media (max-width: 480px) {
+  .ary-ride-extras-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ary-cash-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgba(21, 128, 61, 0.08);
+  color: #166534;
+}
+
+.ary-live-trip-banner {
+  border: 1.5px solid #15803d;
+  background: rgba(22, 163, 74, 0.07);
+  border-radius: 16px;
+  padding: 12px;
+}
+
+.ary-live-trip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ary-live-trip-head h4 {
+  margin: 4px 0 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+}
+
+.ary-live-trip-pill {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #15803d;
+}
+
+.ary-live-fare-chip {
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: #15803d;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.ary-assigned-driver-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: var(--surface-primary, #ffffff);
+  border: 1px solid var(--border-subtle, #e2e8f0);
+}
+
+.ary-assigned-driver-card b {
+  display: block;
+  font-size: 0.88rem;
+}
+
+.ary-assigned-driver-card span {
+  display: block;
+  font-size: 0.75rem;
+  opacity: 0.78;
+}
+
+.ary-driver-avatar-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  background: #dcfce7;
+  color: #15803d;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.ary-driver-call-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-radius: 9999px;
+  background: #15803d;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.ary-searching-note {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  opacity: 0.85;
+}
+
+.ary-big-pin-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.ary-big-pin-chip {
+  flex: 1;
+  min-width: 110px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1.5px dashed #15803d;
+  background: var(--surface-primary, #ffffff);
+  color: inherit;
+  cursor: pointer;
+}
+
+.ary-big-pin-chip small {
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
+
+.ary-big-pin-chip b {
+  font-family: var(--font-mono, monospace);
+  font-size: 1.15rem;
+  letter-spacing: 0.18em;
+  color: #15803d;
+}
+
+.ary-cancel-search-btn {
+  margin-top: 10px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+[data-theme="dark"] .ary-pickme-sheet,
+[data-theme="dark"] .ary-assigned-driver-card,
+[data-theme="dark"] .ary-big-pin-chip,
+[data-theme="dark"] .ary-swap-btn {
+  background: #142119 !important;
+  border-color: #304435 !important;
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .ary-route-connector-bar,
+[data-theme="dark"] .ary-vehicle-card,
+[data-theme="dark"] .ary-quick-dest-chip {
+  background: #1a2a20 !important;
+  border-color: #304435 !important;
+  color: #e2e8f0 !important;
+}
+
+[data-theme="dark"] .ary-vehicle-card.selected {
+  background: rgba(34, 197, 94, 0.16) !important;
+  border-color: #22c55e !important;
+}
+
+[data-theme="dark"] .ary-vehicle-fare {
+  color: #86efac !important;
+}
+
+[data-theme="dark"] .ary-cash-strip {
+  background: rgba(34, 197, 94, 0.14);
+  color: #bbf7d0;
+}

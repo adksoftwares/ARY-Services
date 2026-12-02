@@ -122,7 +122,8 @@ export async function getRoadRoute(origin, destination) {
     return { available: false, reason: 'invalid_coordinates' };
   }
   const url = new URL(`${base}/route/v1/driving/${points[0].lng},${points[0].lat};${points[1].lng},${points[1].lat}`);
-  url.searchParams.set('overview', 'false');
+  url.searchParams.set('overview', 'full');
+  url.searchParams.set('geometries', 'geojson');
   url.searchParams.set('steps', 'false');
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
@@ -134,10 +135,15 @@ export async function getRoadRoute(origin, destination) {
     if (!route || !Number.isFinite(route.distance) || !Number.isFinite(route.duration)) {
       return { available: false, reason: 'route_not_found' };
     }
+    const rawCoords = Array.isArray(route.geometry?.coordinates) ? route.geometry.coordinates : [];
+    const geometry = rawCoords
+      .filter(pair => Array.isArray(pair) && pair.length >= 2 && Number.isFinite(Number(pair[1])) && Number.isFinite(Number(pair[0])))
+      .map(([lng, lat]) => [Number(lat), Number(lng)]);
     return {
       available: true,
       distanceKm: Math.round((route.distance / 1000) * 10) / 10,
       durationMinutes: Math.max(1, Math.round(route.duration / 60)),
+      geometry,
       provider: 'OSRM-compatible routing service'
     };
   } catch {

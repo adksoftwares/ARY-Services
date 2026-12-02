@@ -1,38 +1,62 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bike,
   Utensils,
   MapPin,
   ArrowRight,
+  ArrowUpDown,
   PackageCheck,
   CarFront,
   Navigation,
   Copy,
   Check,
   ShieldCheck,
-  AlertCircle,
-  Clock,
   User,
   Car,
   Ban,
   RefreshCw,
-  Info
+  Phone,
+  Sparkles,
+  Users
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { subscribeToAppEvents } from '../../utils/events';
-import { Button, Input, Select, Badge, SegmentedControl, Card, Stepper, ConfirmDialog, EmptyState } from '../../design-system';
+import { reverseGeocodeCoordsApi, SRI_LANKA_PRESET_LOCATIONS } from '../../utils/location';
+import { Button, Input, Select, Badge, SegmentedControl, Stepper, ConfirmDialog, EmptyState } from '../../design-system';
 import AddressAutocompleteField from '../common/AddressAutocompleteField';
+import RideLiveMap from './RideLiveMap';
 
-export default function MobilityServices({ onNotice }) {
+const DEFAULT_VEHICLE_TIERS = [
+  { id: 'tuk', label: 'Tuk', emoji: '🛺', tagline: '3 seats · Fast', capacity: 3, minLkr: 180, etaMinutes: 3 },
+  { id: 'bike', label: 'Bike', emoji: '🛵', tagline: '1 seat · Beat traffic', capacity: 1, minLkr: 150, etaMinutes: 2 },
+  { id: 'mini', label: 'Mini', emoji: '🚗', tagline: '4 seats · A/C', capacity: 4, minLkr: 280, etaMinutes: 4 },
+  { id: 'car', label: 'Car', emoji: '🚘', tagline: '4 seats · Comfort', capacity: 4, minLkr: 380, etaMinutes: 5 },
+  { id: 'van', label: 'Van', emoji: '🚐', tagline: '7 seats · Group', capacity: 7, minLkr: 600, etaMinutes: 7 }
+];
+
+const ONGOING_JOB_STATUSES = new Set([
+  'requested',
+  'assigned',
+  'accepted',
+  'arrived',
+  'arrived_pickup',
+  'picked_up',
+  'in_progress',
+  'in_transit'
+]);
+
+export default function MobilityServices({ onNotice, initialCoords = null, initialAddress = '' }) {
   const { currentUser, openAuthModal } = useAuth();
-  const [mode, setMode] = useState('food'); // 'food' | 'ride' | 'parcel'
+  const [mode, setMode] = useState('ride'); // 'ride' | 'food' | 'parcel'
+  const [selectedVehicle, setSelectedVehicle] = useState('tuk');
+  const [pinMode, setPinMode] = useState('dropoff');
   const [form, setForm] = useState({
     orderReference: '',
     restaurantName: '',
     pickupAddress: '',
     dropoffAddress: '',
-    pickup: '',
+    pickup: initialAddress || '',
     destination: '',
     passengerCount: '1',
     pickupContact: '',
@@ -44,23 +68,52 @@ export default function MobilityServices({ onNotice }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [copiedPin, setCopiedPin] = useState(null);
-  const [gps, setGps] = useState(null);
-  const [pickupCoords, setPickupCoords] = useState(null);
+  const [gps, setGps] = useState(initialCoords);
+  const [pickupCoords, setPickupCoords] = useState(initialCoords);
   const [dropoffCoords, setDropoffCoords] = useState(null);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [myJobs, setMyJobs] = useState([]);
   const [jobsError, setJobsError] = useState('');
   const [cancelTargetJobId, setCancelTargetJobId] = useState(null);
+  const [fareEstimate, setFareEstimate] = useState(null);
+  const [vehicleOptions, setVehicleOptions] = useState([]);
+  const [routeGeometry, setRouteGeometry] = useState(null);
+  const [estimatingFare, setEstimatingFare] = useState(false);
+  const [nearbyDrivers, setNearbyDrivers] = useState([]);
+
   const jobsRequestRef = useRef(0);
+  const fareRequestRef = useRef(0);
+  const pickupInitializedRef = useRef(false);
 
   const change = (key, value) => setForm(old => ({ ...old, [key]: value }));
 
+  useEffect(() => {
+    if (!pickupInitializedRef.current && (initialAddress || initialCoords)) {
+      pickupInitializedRef.current = true;
+      if (initialAddress) {
+        setForm(old => ({
+          ...old,
+          pickup: old.pickup || initialAddress,
+          pickupAddress: old.pickupAddress || initialAddress
+        }));
+      }
+      if (initialCoords) {
+        setPickupCoords(old => old || initialCoords);
+        setGps(old => old || initialCoords);
+      }
+    }
+  }, [initialAddress, initialCoords]);
+
   const refreshJobs = useCallback(async () => {
     const requestId = ++jobsRequestRef.current;
-    if (!currentUser?.token) { setMyJobs([]); setJobsError(''); return; }
+    if (!currentUser?.token) {
+      setMyJobs([]);
+      setJobsError('');
+      return;
+    }
     try {
-      const response = await fetch(API_BASE + '/my-mobility-jobs', {
-        headers: { Authorization: 'Bearer ' + currentUser.token }
+      const response = await fetch(`${API_BASE}/my-mobility-jobs`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` }
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not load your ride and delivery requests.');
@@ -73,10 +126,31 @@ export default function MobilityServices({ onNotice }) {
     }
   }, [currentUser?.token]);
 
+  const refreshNearbyDrivers = useCallback(async () => {
+    try {
+      const center = pickupCoords || gps || initialCoords;
+      const qs = center?.lat && center?.lng
+        ? `?lat=${encodeURIComponent(center.lat)}&lng=${encodeURIComponent(center.lng)}`
+        : '';
+      const response = await fetch(`${API_BASE}/mobility/nearby-drivers${qs}`);
+      if (!response.ok) return;
+      const data = await response.json().catch(() => ({}));
+      if (Array.isArray(data.drivers)) setNearbyDrivers(data.drivers);
+    } catch {
+      // Optional live preview; fail silently
+    }
+  }, [pickupCoords, gps, initialCoords]);
+
   useEffect(() => {
     refreshJobs();
     return () => { jobsRequestRef.current += 1; };
   }, [refreshJobs]);
+
+  useEffect(() => {
+    refreshNearbyDrivers();
+    const timer = setInterval(refreshNearbyDrivers, 25000);
+    return () => clearInterval(timer);
+  }, [refreshNearbyDrivers]);
 
   useEffect(() => {
     if (!currentUser?.token) return undefined;
@@ -88,12 +162,77 @@ export default function MobilityServices({ onNotice }) {
     });
   }, [currentUser?.token, refreshJobs]);
 
+  // Automatic PickMe-style route + fare calculation whenever pickup & dropoff coordinates change
+  useEffect(() => {
+    const requestId = ++fareRequestRef.current;
+    const effectivePickup = pickupCoords || gps;
+    if (!effectivePickup?.lat || !effectivePickup?.lng || !dropoffCoords?.lat || !dropoffCoords?.lng) {
+      setFareEstimate(null);
+      setVehicleOptions([]);
+      setRouteGeometry(null);
+      return;
+    }
+
+    let cancelled = false;
+    setEstimatingFare(true);
+
+    const params = new URLSearchParams({
+      pickupLat: String(effectivePickup.lat),
+      pickupLng: String(effectivePickup.lng),
+      destinationLat: String(dropoffCoords.lat),
+      destinationLng: String(dropoffCoords.lng),
+      serviceType: mode === 'parcel' ? 'parcel_delivery' : 'ride',
+      vehicleType: selectedVehicle
+    });
+
+    fetch(`${API_BASE}/mobility/fare-estimate?${params.toString()}`)
+      .then(async res => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Could not calculate fare.');
+        return data;
+      })
+      .then(data => {
+        if (cancelled || requestId !== fareRequestRef.current) return;
+        setFareEstimate(data.estimate || null);
+        setVehicleOptions(Array.isArray(data.vehicleOptions) ? data.vehicleOptions : []);
+        setRouteGeometry(Array.isArray(data.routeGeometry) ? data.routeGeometry : null);
+      })
+      .catch(() => {
+        if (cancelled || requestId !== fareRequestRef.current) return;
+        setFareEstimate(null);
+      })
+      .finally(() => {
+        if (!cancelled && requestId === fareRequestRef.current) {
+          setEstimatingFare(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pickupCoords, dropoffCoords, gps, mode, selectedVehicle]);
+
+  const activeOngoingJob = useMemo(
+    () => myJobs.find(job => ONGOING_JOB_STATUSES.has(job.status)) || null,
+    [myJobs]
+  );
+
+  const selectedTierInfo = useMemo(() => {
+    const liveMatch = vehicleOptions.find(opt => opt.id === selectedVehicle);
+    const fallbackMatch = DEFAULT_VEHICLE_TIERS.find(t => t.id === selectedVehicle) || DEFAULT_VEHICLE_TIERS[0];
+    return {
+      ...fallbackMatch,
+      ...(liveMatch || {}),
+      fareLkr: liveMatch?.fareLkr || null
+    };
+  }, [vehicleOptions, selectedVehicle]);
+
   async function cancelRequest(jobId) {
     if (!jobId || !currentUser?.token) return;
     try {
-      const response = await fetch(API_BASE + '/my-mobility-jobs/' + encodeURIComponent(jobId) + '/cancel', {
+      const response = await fetch(`${API_BASE}/my-mobility-jobs/${encodeURIComponent(jobId)}/cancel`, {
         method: 'PATCH',
-        headers: { Authorization: 'Bearer ' + currentUser.token }
+        headers: { Authorization: `Bearer ${currentUser.token}` }
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not cancel this request.');
@@ -113,14 +252,81 @@ export default function MobilityServices({ onNotice }) {
       return;
     }
     setGpsBusy(true);
-    navigator.geolocation.getCurrentPosition(position => {
-      setGps({ lat: position.coords.latitude, lng: position.coords.longitude, accuracyM: position.coords.accuracy });
-      setGpsBusy(false);
-      setMessage('GPS coordinates attached.');
-    }, error => {
-      setGpsBusy(false);
-      setMessage(error.code === 1 ? 'Location permission was denied.' : 'Could not read GPS location.');
-    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 });
+    navigator.geolocation.getCurrentPosition(
+      async position => {
+        const nextCoords = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracyM: position.coords.accuracy
+        };
+        setGps(nextCoords);
+        setPickupCoords(nextCoords);
+        try {
+          const rev = await reverseGeocodeCoordsApi(nextCoords.lat, nextCoords.lng);
+          if (rev?.address) {
+            setForm(old => ({
+              ...old,
+              pickup: rev.address,
+              pickupAddress: rev.address
+            }));
+          }
+        } catch {
+          // Keep existing label if reverse geocode fails
+        }
+        setGpsBusy(false);
+        setMessage('Current GPS location attached to Pickup.');
+      },
+      error => {
+        setGpsBusy(false);
+        setMessage(error.code === 1 ? 'Location permission was denied.' : 'Could not read GPS location.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 10000 }
+    );
+  }
+
+  async function handleMapPinPick({ lat, lng, target }) {
+    const pickedCoords = { lat, lng };
+    const fallbackLabel = `Pinned Spot (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    let resolvedLabel = fallbackLabel;
+    try {
+      const res = await reverseGeocodeCoordsApi(lat, lng);
+      if (res?.address) resolvedLabel = res.address;
+    } catch {
+      // Fallback label already prepared
+    }
+
+    if (target === 'pickup') {
+      setPickupCoords(pickedCoords);
+      setForm(old => ({
+        ...old,
+        pickup: resolvedLabel,
+        pickupAddress: resolvedLabel
+      }));
+      setPinMode('dropoff');
+      onNotice?.(`Pickup set: ${resolvedLabel}`);
+    } else {
+      setDropoffCoords(pickedCoords);
+      setForm(old => ({
+        ...old,
+        destination: resolvedLabel,
+        dropoffAddress: resolvedLabel
+      }));
+      onNotice?.(`Drop-off set: ${resolvedLabel}`);
+    }
+  }
+
+  function swapLocations() {
+    const prevPickupCoords = pickupCoords;
+    const prevDropoffCoords = dropoffCoords;
+    setPickupCoords(prevDropoffCoords);
+    setDropoffCoords(prevPickupCoords);
+    setForm(old => ({
+      ...old,
+      pickup: old.destination,
+      destination: old.pickup,
+      pickupAddress: old.dropoffAddress,
+      dropoffAddress: old.pickupAddress
+    }));
   }
 
   function copyPinToClipboard(pin, label) {
@@ -132,45 +338,82 @@ export default function MobilityServices({ onNotice }) {
 
   async function submit(e) {
     e.preventDefault();
-    if (!currentUser?.token) { openAuthModal('login'); return; }
+    if (!currentUser?.token) {
+      openAuthModal('login');
+      return;
+    }
     setBusy(true);
     setMessage('');
 
     const endpoint = mode === 'food' ? '/food-deliveries' : mode === 'parcel' ? '/parcels' : '/ride-trips';
     const effectivePickup = pickupCoords || gps;
-    const effectiveDropoff = dropoffCoords || gps;
-    const payload = mode === 'food'
-      ? { orderReference: form.orderReference.trim(), restaurantName: form.restaurantName.trim(), pickupAddress: form.pickupAddress.trim(), dropoffAddress: form.dropoffAddress.trim(), pickupLat: effectivePickup?.lat, pickupLng: effectivePickup?.lng, destinationLat: effectiveDropoff?.lat, destinationLng: effectiveDropoff?.lng, notes: form.notes.trim() }
-      : mode === 'parcel'
-      ? { pickupAddress: form.pickup.trim(), destinationAddress: form.destination.trim(), pickupContact: form.pickupContact.trim(), recipientContact: form.recipientContact.trim(), parcelType: form.parcelType, weightKg: Number(form.weightKg), pickupLat: effectivePickup?.lat, pickupLng: effectivePickup?.lng, destinationLat: effectiveDropoff?.lat, destinationLng: effectiveDropoff?.lng, notes: form.notes.trim() }
-      : { pickupAddress: form.pickup.trim(), destinationAddress: form.destination.trim(), pickupLat: effectivePickup?.lat, pickupLng: effectivePickup?.lng, destinationLat: effectiveDropoff?.lat, destinationLng: effectiveDropoff?.lng, passengerCount: Number(form.passengerCount), notes: form.notes.trim() };
+    const effectiveDropoff = dropoffCoords;
+    const payload =
+      mode === 'food'
+        ? {
+            orderReference: form.orderReference.trim(),
+            restaurantName: form.restaurantName.trim(),
+            pickupAddress: form.pickupAddress.trim(),
+            dropoffAddress: form.dropoffAddress.trim(),
+            pickupLat: effectivePickup?.lat,
+            pickupLng: effectivePickup?.lng,
+            destinationLat: effectiveDropoff?.lat,
+            destinationLng: effectiveDropoff?.lng,
+            notes: form.notes.trim()
+          }
+        : mode === 'parcel'
+          ? {
+              pickupAddress: form.pickup.trim(),
+              destinationAddress: form.destination.trim(),
+              pickupContact: form.pickupContact.trim(),
+              recipientContact: form.recipientContact.trim(),
+              parcelType: form.parcelType,
+              weightKg: Number(form.weightKg),
+              pickupLat: effectivePickup?.lat,
+              pickupLng: effectivePickup?.lng,
+              destinationLat: effectiveDropoff?.lat,
+              destinationLng: effectiveDropoff?.lng,
+              notes: form.notes.trim()
+            }
+          : {
+              pickupAddress: form.pickup.trim(),
+              destinationAddress: form.destination.trim(),
+              pickupLat: effectivePickup?.lat,
+              pickupLng: effectivePickup?.lng,
+              destinationLat: effectiveDropoff?.lat,
+              destinationLng: effectiveDropoff?.lng,
+              vehicleType: selectedVehicle,
+              passengerCount: Number(form.passengerCount),
+              notes: form.notes.trim()
+            };
 
     try {
       const res = await fetch(API_BASE + endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + currentUser.token },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + currentUser.token
+        },
         body: JSON.stringify(payload)
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not submit request.');
-      if (!data.job || data.job.id === null || data.job.id === undefined) throw new Error('The server did not confirm the request. Refresh your requests before trying again.');
+      if (!data.job || data.job.id === null || data.job.id === undefined) {
+        throw new Error('The server did not confirm the request. Refresh your requests before trying again.');
+      }
 
       setMessage(`Request created successfully (ID: #${String(data.job.id).slice(0, 8)})`);
       setForm(old => ({
         ...old,
         orderReference: '',
         restaurantName: '',
-        pickupAddress: '',
         dropoffAddress: '',
-        pickup: '',
         destination: '',
         notes: ''
       }));
-      setPickupCoords(null);
       setDropoffCoords(null);
-      setGps(null);
       await refreshJobs();
-      onNotice?.('Your mobility request was created. Driver assignment status is shown in your requests.');
+      onNotice?.('Ride broadcasted! Tracking nearby drivers...');
     } catch (err) {
       setMessage(err.message);
     } finally {
@@ -178,29 +421,42 @@ export default function MobilityServices({ onNotice }) {
     }
   }
 
-  const getJobStep = (job) => {
-    if (job.status === 'completed') return 3;
-    if (job.status === 'in_progress') return 2;
-    if (job.assignedDriverId || job.driverName) return 1;
-    return 0; // requested
+  const getJobStep = job => {
+    if (['completed', 'delivered'].includes(job.status)) return 3;
+    if (['picked_up', 'in_progress', 'in_transit'].includes(job.status)) return 2;
+    if (job.driverId || job.driverName || ['accepted', 'arrived', 'arrived_pickup'].includes(job.status)) return 1;
+    return 0;
   };
+
+  const mapPickup = activeOngoingJob?.pickupLat
+    ? { lat: activeOngoingJob.pickupLat, lng: activeOngoingJob.pickupLng }
+    : pickupCoords || gps;
+
+  const mapDropoff = activeOngoingJob?.destinationLat
+    ? { lat: activeOngoingJob.destinationLat, lng: activeOngoingJob.destinationLng }
+    : dropoffCoords;
+
+  const quickDestinations = SRI_LANKA_PRESET_LOCATIONS.slice(0, 5);
 
   return (
     <section className="services-section customer-mobility-experience" id="mobility-services" aria-labelledby="mobility-heading">
       <div className="section-heading">
         <div>
-          <div className="eyebrow">DEDICATED MOBILITY FLEETS</div>
-          <h2 id="mobility-heading">Rides, Food & Parcel Delivery</h2>
+          <div className="eyebrow">ARY RIDE &amp; EXPRESS DISPATCH</div>
+          <h2 id="mobility-heading">Rides, Tuk, Courier &amp; Live Tracking</h2>
         </div>
-        <span className="section-note">Ride and delivery requests</span>
+        <span className="section-note">
+          {nearbyDrivers.length > 0 ? `${nearbyDrivers.length} drivers active nearby` : 'Instant Sri Lanka dispatch'}
+        </span>
       </div>
 
-      <div style={{ marginBottom: 'var(--space-6)' }}>
+      {/* Mode Switcher */}
+      <div style={{ marginBottom: 'var(--space-4)' }}>
         <SegmentedControl
           options={[
-            { id: 'food', label: 'Food Delivery', icon: Utensils },
-            { id: 'ride', label: 'Ride Service', icon: CarFront },
-            { id: 'parcel', label: 'Parcel Courier', icon: PackageCheck }
+            { id: 'ride', label: 'Ride (Tuk / Car)', icon: CarFront },
+            { id: 'parcel', label: 'Parcel Courier', icon: PackageCheck },
+            { id: 'food', label: 'Food Delivery', icon: Utensils }
           ]}
           value={mode}
           onChange={setMode}
@@ -208,28 +464,154 @@ export default function MobilityServices({ onNotice }) {
         />
       </div>
 
-      <div className="mobility-grid-layout customer-mobility-layout">
-        {/* Form Column */}
-        <form onSubmit={submit} className="mobility-form-card customer-mobility-form">
-          <div className="mobility-form-header">
+      {/* PickMe / Uber Split Workspace: Full Interactive Map + Bottom-Sheet Ride Panel */}
+      <div className="ary-pickme-stage">
+        <div className="ary-pickme-map-pane">
+          <RideLiveMap
+            pickupCoords={mapPickup}
+            dropoffCoords={mapDropoff}
+            driverLocation={activeOngoingJob?.driverLocation || null}
+            nearbyDrivers={nearbyDrivers}
+            routeGeometry={activeOngoingJob ? null : routeGeometry}
+            distanceKm={activeOngoingJob?.distanceKm || fareEstimate?.distanceKm || null}
+            etaMinutes={activeOngoingJob?.driverEtaMinutes || fareEstimate?.etaMinutes || null}
+            activeVehicle={activeOngoingJob?.vehicleType || selectedVehicle}
+            pinMode={pinMode}
+            onChangePinMode={setPinMode}
+            onMapPick={handleMapPinPick}
+            onRecenterGps={useCurrentLocation}
+            gpsBusy={gpsBusy}
+          />
+        </div>
+
+        {/* Floating Bottom-Sheet Ride Card */}
+        <form onSubmit={submit} className="ary-pickme-sheet customer-mobility-form">
+          <div className="ary-sheet-handle" aria-hidden="true" />
+
+          {/* Active Live Trip HUD (if customer currently has a live ride/delivery) */}
+          {activeOngoingJob && (
+            <div className="ary-live-trip-banner">
+              <div className="ary-live-trip-head">
+                <div>
+                  <span className="ary-live-trip-pill">
+                    {activeOngoingJob.status === 'requested' ? '● Finding Nearby Driver...' : `● ${String(activeOngoingJob.status).replaceAll('_', ' ').toUpperCase()}`}
+                  </span>
+                  <h4>
+                    {activeOngoingJob.vehicleLabel ? `${activeOngoingJob.vehicleLabel} · ` : ''}
+                    {activeOngoingJob.serviceType === 'food_delivery' ? 'Food Delivery' : activeOngoingJob.serviceType === 'parcel_delivery' ? 'Parcel Courier' : 'Live Ride'}
+                  </h4>
+                </div>
+                {Number(activeOngoingJob.cashAmount || activeOngoingJob.estimatedFareLkr) > 0 && (
+                  <div className="ary-live-fare-chip">
+                    LKR {Number(activeOngoingJob.cashAmount || activeOngoingJob.estimatedFareLkr).toLocaleString()}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ margin: '10px 0' }}>
+                <Stepper
+                  steps={['Finding Driver', 'Driver En Route', 'On Trip', 'Done']}
+                  currentStep={getJobStep(activeOngoingJob)}
+                />
+              </div>
+
+              {activeOngoingJob.driverName ? (
+                <div className="ary-assigned-driver-card">
+                  <div className="ary-driver-avatar-circle">
+                    <User size={18} />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <b>{activeOngoingJob.driverName}</b>
+                    <span>
+                      {activeOngoingJob.driverEtaMinutes
+                        ? `~${activeOngoingJob.driverEtaMinutes} min away (${activeOngoingJob.driverDistanceKm ?? ''} km)`
+                        : 'Assigned to your request'}
+                    </span>
+                  </div>
+                  {activeOngoingJob.driverPhone && (
+                    <a href={`tel:${activeOngoingJob.driverPhone}`} className="ary-driver-call-btn">
+                      <Phone size={14} /> Call
+                    </a>
+                  )}
+                </div>
+              ) : (
+                <p className="ary-searching-note">
+                  Broadcasting to online drivers nearby. You can cancel anytime before a driver accepts.
+                </p>
+              )}
+
+              {(activeOngoingJob.startPin || activeOngoingJob.pickupPin || activeOngoingJob.deliveryPin) && (
+                <div className="ary-big-pin-row">
+                  {activeOngoingJob.startPin && (
+                    <button
+                      type="button"
+                      className="ary-big-pin-chip"
+                      onClick={() => copyPinToClipboard(activeOngoingJob.startPin, 'Trip Start')}
+                    >
+                      <small>START PIN</small>
+                      <b>{activeOngoingJob.startPin}</b>
+                    </button>
+                  )}
+                  {activeOngoingJob.pickupPin && (
+                    <button
+                      type="button"
+                      className="ary-big-pin-chip"
+                      onClick={() => copyPinToClipboard(activeOngoingJob.pickupPin, 'Pickup')}
+                    >
+                      <small>PICKUP PIN</small>
+                      <b>{activeOngoingJob.pickupPin}</b>
+                    </button>
+                  )}
+                  {activeOngoingJob.deliveryPin && (
+                    <button
+                      type="button"
+                      className="ary-big-pin-chip"
+                      onClick={() => copyPinToClipboard(activeOngoingJob.deliveryPin, 'Delivery')}
+                    >
+                      <small>COMPLETE PIN</small>
+                      <b>{activeOngoingJob.deliveryPin}</b>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {activeOngoingJob.status === 'requested' && (
+                <button
+                  type="button"
+                  className="ary-cancel-search-btn"
+                  onClick={() => setCancelTargetJobId(activeOngoingJob.id)}
+                >
+                  <Ban size={14} /> Cancel Ride Search
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Route Builder Card */}
+          <div className="mobility-form-header" style={{ marginBottom: 10 }}>
             <b>
-              {mode === 'food' ? <Utensils size={18} /> : mode === 'parcel' ? <PackageCheck size={18} /> : <Car size={18} />}
-              <span>{mode === 'food' ? 'Food Delivery Driver Request' : mode === 'parcel' ? 'Parcel Courier Request' : 'On-Demand Ride Request'}</span>
+              {mode === 'food' ? <Utensils size={17} /> : mode === 'parcel' ? <PackageCheck size={17} /> : <Car size={17} />}
+              <span>
+                {mode === 'food'
+                  ? 'Shop / Restaurant Delivery'
+                  : mode === 'parcel'
+                    ? 'Express Parcel Courier'
+                    : 'Where are you going?'}
+              </span>
             </b>
-            <Badge variant="neutral" dot={false}>
-              Fare shown after request review
-            </Badge>
+            {fareEstimate ? (
+              <Badge variant="success" dot={false}>
+                {fareEstimate.distanceKm} km · ~{fareEstimate.etaMinutes} min
+              </Badge>
+            ) : estimatingFare ? (
+              <Badge variant="neutral" dot={false}>Calculating fare...</Badge>
+            ) : null}
           </div>
 
-          <div className="fare-estimate-notice">
-            <Info size={14} />
-            <span>A final fare is confirmed with the assigned driver. Pay the agreed amount in cash when the trip or delivery is complete. Card and online payments are not accepted.</span>
-          </div>
-
-          {mode === 'food' && (
-            <>
+          {mode === 'food' ? (
+            <div className="ary-sheet-fields">
               <p className="mobility-hint-text">
-                Place a grocery or shop order first. Once accepted, enter the booking ID to dispatch a dedicated shop & grocery delivery driver.
+                Place a grocery or food order first, then enter the order reference to dispatch a nearby courier.
               </p>
               <Input
                 label="Food Shop Order Reference"
@@ -239,14 +621,14 @@ export default function MobilityServices({ onNotice }) {
                 placeholder="Paste order booking ID"
               />
               <Input
-                label="Restaurant / Food Shop Name"
+                label="Restaurant / Shop Name"
                 required={true}
                 value={form.restaurantName}
                 onChange={e => change('restaurantName', e.target.value)}
-                placeholder="Restaurant name"
+                placeholder="Shop or restaurant name"
               />
               <AddressAutocompleteField
-                label="Pickup Address"
+                label="Pickup Shop"
                 required={true}
                 value={form.pickupAddress}
                 initialCoords={pickupCoords || gps}
@@ -255,10 +637,10 @@ export default function MobilityServices({ onNotice }) {
                   change('pickupAddress', address);
                   setPickupCoords(coords);
                 }}
-                placeholder="Search restaurant location or pick on map"
+                placeholder="Search shop or tap map"
               />
               <AddressAutocompleteField
-                label="Delivery Address"
+                label="Drop-off Address"
                 required={true}
                 value={form.dropoffAddress}
                 initialCoords={dropoffCoords || gps}
@@ -267,141 +649,209 @@ export default function MobilityServices({ onNotice }) {
                   change('dropoffAddress', address);
                   setDropoffCoords(coords);
                 }}
-                placeholder="Search delivery address or pick on map"
+                placeholder="Search delivery location or tap map"
               />
-            </>
-          )}
+            </div>
+          ) : (
+            <div className="ary-pickme-route-stack">
+              <div className="ary-route-connector-bar">
+                <div className="ary-route-inputs">
+                  <div className="ary-route-input-row">
+                    <span className="ary-dot pickup" />
+                    <div style={{ flex: 1 }}>
+                      <AddressAutocompleteField
+                        label="Pickup Location"
+                        required={true}
+                        value={form.pickup}
+                        initialCoords={pickupCoords || gps}
+                        onChange={val => change('pickup', val)}
+                        onSelectLocation={({ address, coords }) => {
+                          change('pickup', address);
+                          setPickupCoords(coords);
+                        }}
+                        placeholder="Current location or pickup point"
+                      />
+                    </div>
+                  </div>
 
-          {mode === 'parcel' && (
-            <>
-              <AddressAutocompleteField
-                label="Pickup Address"
-                required={true}
-                value={form.pickup}
-                initialCoords={pickupCoords || gps}
-                onChange={val => change('pickup', val)}
-                onSelectLocation={({ address, coords }) => {
-                  change('pickup', address);
-                  setPickupCoords(coords);
-                }}
-                placeholder="Search sender pickup address or pick on map"
-              />
-              <AddressAutocompleteField
-                label="Drop-off Address"
-                required={true}
-                value={form.destination}
-                initialCoords={dropoffCoords || gps}
-                onChange={val => change('destination', val)}
-                onSelectLocation={({ address, coords }) => {
-                  change('destination', address);
-                  setDropoffCoords(coords);
-                }}
-                placeholder="Search recipient address or pick on map"
-              />
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
-                <Input
-                  label="Sender Contact"
-                  required={true}
-                  type="tel"
-                  value={form.pickupContact}
-                  onChange={e => change('pickupContact', e.target.value)}
-                  placeholder="07X XXX XXXX"
-                />
-                <Input
-                  label="Recipient Contact"
-                  required={true}
-                  type="tel"
-                  value={form.recipientContact}
-                  onChange={e => change('recipientContact', e.target.value)}
-                  placeholder="07X XXX XXXX"
-                />
+                  <div className="ary-route-swap-row">
+                    <button type="button" className="ary-swap-btn" onClick={swapLocations} title="Swap pickup and drop-off">
+                      <ArrowUpDown size={14} /> Swap
+                    </button>
+                    <button type="button" className="ary-swap-btn" onClick={useCurrentLocation} disabled={gpsBusy}>
+                      <Navigation size={13} className={gpsBusy ? 'spin' : ''} /> {gpsBusy ? 'Locating...' : 'My GPS'}
+                    </button>
+                  </div>
+
+                  <div className="ary-route-input-row">
+                    <span className="ary-dot dropoff" />
+                    <div style={{ flex: 1 }}>
+                      <AddressAutocompleteField
+                        label={mode === 'parcel' ? 'Drop-off Destination' : 'Where to?'}
+                        required={true}
+                        value={form.destination}
+                        initialCoords={dropoffCoords || gps}
+                        onChange={val => change('destination', val)}
+                        onSelectLocation={({ address, coords }) => {
+                          change('destination', address);
+                          setDropoffCoords(coords);
+                        }}
+                        placeholder="Search town, street, or tap map"
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
-                <Select
-                  label="Parcel Type"
-                  value={form.parcelType}
-                  onChange={e => change('parcelType', e.target.value)}
-                  options={[
-                    { value: 'document', label: 'Document' },
-                    { value: 'small', label: 'Small Box (< 2kg)' },
-                    { value: 'standard', label: 'Standard Parcel' },
-                    { value: 'fragile', label: 'Fragile Package' }
-                  ]}
-                />
-                <Input
-                  label="Weight (kg)"
-                  type="number"
-                  min="0.1"
-                  max="50"
-                  step="0.1"
-                  value={form.weightKg}
-                  onChange={e => change('weightKg', e.target.value)}
-                />
-              </div>
-            </>
+
+              {/* One-tap Quick Destinations */}
+              {!form.destination && (
+                <div className="ary-quick-dest-strip" aria-label="Quick Sri Lanka destinations">
+                  {quickDestinations.map(loc => (
+                    <button
+                      key={loc.query}
+                      type="button"
+                      className="ary-quick-dest-chip"
+                      onClick={() => {
+                        change('destination', `${loc.name}, ${loc.city}`);
+                        setDropoffCoords(loc.coords);
+                      }}
+                    >
+                      <MapPin size={12} />
+                      <span>{loc.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* PickMe-style Horizontal Vehicle Selector */}
+              {mode === 'ride' && (
+                <div className="ary-vehicle-tier-section">
+                  <div className="ary-vehicle-tier-heading">
+                    <span>Choose your ride</span>
+                    <small>{fareEstimate ? 'Cash fare estimate' : 'Set drop-off for live LKR quote'}</small>
+                  </div>
+
+                  <div className="ary-vehicle-tier-grid" role="radiogroup" aria-label="Select vehicle type">
+                    {DEFAULT_VEHICLE_TIERS.map(tier => {
+                      const liveOption = vehicleOptions.find(opt => opt.id === tier.id);
+                      const isSelected = selectedVehicle === tier.id;
+                      const maxSeats = tier.capacity;
+                      return (
+                        <button
+                          key={tier.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          className={`ary-vehicle-card ${isSelected ? 'selected' : ''}`}
+                          onClick={() => {
+                            setSelectedVehicle(tier.id);
+                            if (Number(form.passengerCount) > maxSeats) {
+                              change('passengerCount', String(maxSeats));
+                            }
+                          }}
+                        >
+                          <div className="ary-vehicle-top">
+                            <span className="ary-vehicle-emoji" aria-hidden="true">{tier.emoji}</span>
+                            <span className="ary-vehicle-eta">~{liveOption?.etaMinutes || tier.etaMinutes}m</span>
+                          </div>
+                          <b className="ary-vehicle-name">{tier.label}</b>
+                          <span className="ary-vehicle-cap">
+                            <Users size={11} /> {tier.capacity}
+                          </span>
+                          <div className="ary-vehicle-fare">
+                            {liveOption?.fareLkr
+                              ? `LKR ${Number(liveOption.fareLkr).toLocaleString()}`
+                              : `From ${tier.minLkr}`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {mode === 'parcel' && (
+                <>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
+                    <Input
+                      label="Sender Contact"
+                      required={true}
+                      type="tel"
+                      value={form.pickupContact}
+                      onChange={e => change('pickupContact', e.target.value)}
+                      placeholder="07X XXX XXXX"
+                    />
+                    <Input
+                      label="Recipient Contact"
+                      required={true}
+                      type="tel"
+                      value={form.recipientContact}
+                      onChange={e => change('recipientContact', e.target.value)}
+                      placeholder="07X XXX XXXX"
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)' }}>
+                    <Select
+                      label="Parcel Type"
+                      value={form.parcelType}
+                      onChange={e => change('parcelType', e.target.value)}
+                      options={[
+                        { value: 'document', label: 'Document' },
+                        { value: 'small', label: 'Small Box (< 2kg)' },
+                        { value: 'standard', label: 'Standard Parcel' },
+                        { value: 'fragile', label: 'Fragile Package' }
+                      ]}
+                    />
+                    <Input
+                      label="Weight (kg)"
+                      type="number"
+                      min="0.1"
+                      max="50"
+                      step="0.1"
+                      value={form.weightKg}
+                      onChange={e => change('weightKg', e.target.value)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
           )}
 
           {mode === 'ride' && (
-            <>
-              <AddressAutocompleteField
-                label="Pickup Location"
-                required={true}
-                value={form.pickup}
-                initialCoords={pickupCoords || gps}
-                onChange={val => change('pickup', val)}
-                onSelectLocation={({ address, coords }) => {
-                  change('pickup', address);
-                  setPickupCoords(coords);
-                }}
-                placeholder="Search pickup spot or pick on map"
-              />
-              <AddressAutocompleteField
-                label="Destination Location"
-                required={true}
-                value={form.destination}
-                initialCoords={dropoffCoords || gps}
-                onChange={val => change('destination', val)}
-                onSelectLocation={({ address, coords }) => {
-                  change('destination', address);
-                  setDropoffCoords(coords);
-                }}
-                placeholder="Search destination or pick on map"
-              />
+            <div className="ary-ride-extras-row">
               <Select
-                label="Number of Passengers"
+                label="Passengers"
                 value={form.passengerCount}
                 onChange={e => change('passengerCount', e.target.value)}
-                options={[
-                  { value: '1', label: '1 Passenger' },
-                  { value: '2', label: '2 Passengers' },
-                  { value: '3', label: '3 Passengers' },
-                  { value: '4', label: '4 Passengers' }
-                ]}
+                options={Array.from({ length: selectedTierInfo.capacity || 4 }, (_, idx) => ({
+                  value: String(idx + 1),
+                  label: `${idx + 1} ${idx === 0 ? 'Passenger' : 'Passengers'}`
+                }))}
               />
-            </>
+              <Input
+                label="Landmark Note"
+                value={form.notes}
+                onChange={e => change('notes', e.target.value)}
+                placeholder="e.g. Near yellow gate"
+              />
+            </div>
           )}
 
-          <div className="gps-location-bar">
-            <span className="gps-accuracy-label">
-              {gps ? `GPS Attached (±${Math.round(gps.accuracyM || 0)} m accuracy)` : 'GPS coordinates are optional.'}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              icon={Navigation}
-              onClick={useCurrentLocation}
-              loading={gpsBusy}
-            >
-              {gps ? 'Refresh GPS' : 'Attach GPS'}
-            </Button>
-          </div>
+          {mode !== 'ride' && (
+            <Input
+              label="Driver Notes (Optional)"
+              value={form.notes}
+              onChange={e => change('notes', e.target.value)}
+              placeholder="e.g. Gate code, landmark, call on arrival"
+            />
+          )}
 
-          <Input
-            label="Driver Notes (Optional)"
-            value={form.notes}
-            onChange={e => change('notes', e.target.value)}
-            placeholder="e.g. Near yellow gate, call on arrival"
-          />
+          <div className="ary-cash-strip">
+            <ShieldCheck size={15} />
+            <span>
+              Cash on completion · 6-digit handoff PIN protects every trip.
+            </span>
+          </div>
 
           {message && (
             <div role="status" aria-live="polite" className={`ds-toast ${message.includes('created') ? 'ds-toast-success' : 'ds-toast-info'}`} style={{ width: '100%' }}>
@@ -417,44 +867,26 @@ export default function MobilityServices({ onNotice }) {
             loading={busy}
             iconRight={ArrowRight}
           >
-            {busy ? 'Broadcasting...' : mode === 'food' ? 'Find Delivery Driver' : mode === 'parcel' ? 'Dispatch Parcel Driver' : 'Request Ride Driver'}
+            {busy
+              ? 'Finding Nearby Drivers...'
+              : mode === 'food'
+                ? 'Find Delivery Driver'
+                : mode === 'parcel'
+                  ? (fareEstimate ? `Book Courier · LKR ${Number(fareEstimate.total).toLocaleString()} (Cash)` : 'Dispatch Parcel Driver')
+                  : selectedTierInfo.fareLkr
+                    ? `Book ${selectedTierInfo.label} · LKR ${Number(selectedTierInfo.fareLkr).toLocaleString()} (Cash)`
+                    : `Request ${selectedTierInfo.label} Now`}
           </Button>
         </form>
-
-        {/* Side Info Column */}
-        <div className="mobility-info-sidebar">
-          <div className="mobility-info-header">
-            <div className="info-icon-badge">
-              {mode === 'food' ? <Utensils size={24} /> : mode === 'parcel' ? <PackageCheck size={24} /> : <CarFront size={24} />}
-            </div>
-            <h3>{mode === 'food' ? 'Food Delivery Network' : mode === 'parcel' ? 'Direct Courier Fleet' : 'On-Demand Rides'}</h3>
-          </div>
-
-          <p className="mobility-info-body">
-            {mode === 'food'
-              ? 'Submit your pickup and delivery details. Driver assignment and request progress will appear in your request list.'
-              : mode === 'parcel'
-              ? 'Submit sender, recipient and parcel details. Any handoff verification details will be shown when available for your request.'
-              : 'Enter your pickup, destination and passenger count. Confirm the fare and driver details shown for your request before travelling.'}
-          </p>
-
-          <div className="pin-security-callout">
-            <ShieldCheck size={18} className="callout-icon" />
-            <div>
-              <b>Handoff Verification</b>
-              <p>If a verification PIN is provided for your request, share it only at the relevant pickup or handoff step.</p>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Active Requests Feed with Live Status Stepper */}
+      {/* Full History & Requests Feed */}
       {currentUser?.token && (
         <section className="active-mobility-feed customer-mobility-requests" aria-labelledby="active-mobility-title">
           <div className="section-heading" style={{ marginTop: 'var(--space-8)' }}>
             <div>
-              <div className="eyebrow">YOUR REQUEST STATUS</div>
-              <h3 id="active-mobility-title">Ride & Delivery Requests ({myJobs.length})</h3>
+              <div className="eyebrow">TRIP &amp; DELIVERY HISTORY</div>
+              <h3 id="active-mobility-title">Ride &amp; Delivery Requests ({myJobs.length})</h3>
             </div>
             <Button variant="outline" size="sm" icon={RefreshCw} onClick={refreshJobs}>
               Refresh Status
@@ -468,135 +900,125 @@ export default function MobilityServices({ onNotice }) {
           )}
 
           {myJobs.length > 0 ? (
-          <div className="mobility-jobs-list">
-            {myJobs.map(job => {
-              const isAssigned = Boolean(job.driverName);
-              const isRequested = job.status === 'requested';
-              const stepIndex = getJobStep(job);
+            <div className="mobility-jobs-list">
+              {myJobs.map(job => {
+                const isRequested = job.status === 'requested';
+                const stepIndex = getJobStep(job);
+                const displayFare = Number(job.cashCollectedAmount || job.cashAmount || job.estimatedFareLkr || 0);
 
-              return (
-                <div key={job.id} className="mobility-job-card">
-                  <div className="mobility-job-top">
-                    <div>
-                      <b className="mobility-job-title">
-                        {job.serviceType === 'food_delivery' ? 'Food Delivery' : job.serviceType === 'parcel_delivery' ? 'Parcel Courier' : 'Ride Trip'}
-                      </b>
-                      <span className="mobility-job-id">Ref: #{String(job.id).slice(0, 8)}</span>
-                    </div>
-                    <Badge variant={job.status === 'completed' ? 'success' : job.status === 'in_progress' ? 'brand' : 'warning'}>
-                      {String(job.status || 'requested').replace('_', ' ')}
-                    </Badge>
-                  </div>
-
-                  {/* Live Status Stepper */}
-                  <div style={{ margin: '14px 0' }}>
-                    <Stepper
-                      steps={['Broadcasted', 'Driver Assigned', 'In Transit', 'Completed']}
-                      currentStep={stepIndex}
-                    />
-                  </div>
-
-                  <div className="mobility-route-box">
-                    <div className="route-point">
-                      <MapPin size={15} className="pickup-pin" />
-                      <span><b>Pickup:</b> {job.pickupAddress || 'Pickup address unavailable'}</span>
-                    </div>
-                    <div className="route-point">
-                      <MapPin size={15} className="dest-pin" />
-                      <span><b>Drop-off:</b> {job.destinationAddress || 'Destination address unavailable'}</span>
-                    </div>
-                  </div>
-
-                  {job.driverName && (
-                    <div className="driver-assigned-strip">
-                      <User size={15} />
-                      <span>Assigned Driver: <b>{job.driverName}</b> {job.driverPhone ? `(${job.driverPhone})` : ''}</span>
-                    </div>
-                  )}
-
-                  <div role="status" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0', padding: '9px 11px', borderRadius: 9, background: 'var(--color-surface-subtle, #f8fafc)', border: '1px solid var(--color-border-subtle, #e2e8f0)' }}>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--color-neutral-700, #334155)' }}>Cash only · Pay the driver at trip/delivery completion</span>
-                    <Badge variant={job.paymentStatus === 'cash_collected' ? 'success' : 'warning'} dot={false}>{job.paymentStatus === 'cash_collected' ? `Cash received · LKR ${Number(job.cashCollectedAmount || 0).toLocaleString('en-LK')}` : 'Cash due'}</Badge>
-                  </div>
-
-                  {/* Big Copyable PIN Card (Shown only when PINs exist and relevant) */}
-                  {(job.startPin || job.pickupPin || job.deliveryPin) && job.status !== 'completed' && (
-                    <div className="pin-handoff-card">
-                      <div className="pin-card-header">
-                        <ShieldCheck size={16} />
-                        <span>Handoff Verification PINs (Share ONLY at Handover)</span>
+                return (
+                  <div key={job.id} className="mobility-job-card">
+                    <div className="mobility-job-top">
+                      <div>
+                        <b className="mobility-job-title">
+                          {job.vehicleLabel ? `${job.vehicleLabel} · ` : ''}
+                          {job.serviceType === 'food_delivery' ? 'Food Delivery' : job.serviceType === 'parcel_delivery' ? 'Parcel Courier' : 'Ride Trip'}
+                        </b>
+                        <span className="mobility-job-id">
+                          Ref: #{String(job.id).slice(0, 8)}
+                          {job.distanceKm ? ` · ${job.distanceKm} km` : ''}
+                        </span>
                       </div>
-                      <div className="pin-card-items">
-                        {job.startPin && (
-                          <div className="pin-pill-box">
-                            <span className="pin-type">Trip Start PIN</span>
-                            <span className="pin-code">{job.startPin}</span>
-                            <button
-                              type="button"
-                              className="pin-copy-btn"
-                              onClick={() => copyPinToClipboard(job.startPin, 'Trip Start')}
-                              aria-label="Copy start PIN"
-                            >
-                              {copiedPin === job.startPin ? <Check size={14} /> : <Copy size={14} />}
-                            </button>
-                          </div>
-                        )}
-                        {job.pickupPin && (
-                          <div className="pin-pill-box">
-                            <span className="pin-type">Pickup PIN</span>
-                            <span className="pin-code">{job.pickupPin}</span>
-                            <button
-                              type="button"
-                              className="pin-copy-btn"
-                              onClick={() => copyPinToClipboard(job.pickupPin, 'Pickup')}
-                              aria-label="Copy pickup PIN"
-                            >
-                              {copiedPin === job.pickupPin ? <Check size={14} /> : <Copy size={14} />}
-                            </button>
-                          </div>
-                        )}
-                        {job.deliveryPin && (
-                          <div className="pin-pill-box">
-                            <span className="pin-type">Delivery Release PIN</span>
-                            <span className="pin-code">{job.deliveryPin}</span>
-                            <button
-                              type="button"
-                              className="pin-copy-btn"
-                              onClick={() => copyPinToClipboard(job.deliveryPin, 'Delivery')}
-                              aria-label="Copy delivery PIN"
-                            >
-                              {copiedPin === job.deliveryPin ? <Check size={14} /> : <Copy size={14} />}
-                            </button>
-                          </div>
-                        )}
+                      <Badge variant={['completed', 'delivered'].includes(job.status) ? 'success' : ['in_progress', 'in_transit'].includes(job.status) ? 'brand' : 'warning'}>
+                        {String(job.status || 'requested').replaceAll('_', ' ')}
+                      </Badge>
+                    </div>
+
+                    <div style={{ margin: '14px 0' }}>
+                      <Stepper
+                        steps={['Broadcasted', 'Driver Assigned', 'In Transit', 'Completed']}
+                        currentStep={stepIndex}
+                      />
+                    </div>
+
+                    <div className="mobility-route-box">
+                      <div className="route-point">
+                        <MapPin size={15} className="pickup-pin" />
+                        <span><b>Pickup:</b> {job.pickupAddress || 'Pickup address unavailable'}</span>
+                      </div>
+                      <div className="route-point">
+                        <MapPin size={15} className="dest-pin" />
+                        <span><b>Drop-off:</b> {job.destinationAddress || 'Destination address unavailable'}</span>
                       </div>
                     </div>
-                  )}
 
-                  {/* Cancel Button while Unassigned */}
-                  {isRequested && (
-                    <div style={{ marginTop: 'var(--space-3)' }}>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        icon={Ban}
-                        onClick={() => setCancelTargetJobId(job.id)}
-                      >
-                        Cancel Unassigned Request
-                      </Button>
+                    {job.driverName && (
+                      <div className="driver-assigned-strip">
+                        <User size={15} />
+                        <span>
+                          Assigned Driver: <b>{job.driverName}</b>
+                          {job.driverEtaMinutes ? ` · ~${job.driverEtaMinutes} min away` : ''}
+                          {job.driverPhone ? ` (${job.driverPhone})` : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    <div role="status" style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0', padding: '9px 11px', borderRadius: 9, background: 'var(--color-surface-subtle, #f8fafc)', border: '1px solid var(--color-border-subtle, #e2e8f0)' }}>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--color-neutral-700, #334155)' }}>
+                        {displayFare > 0 ? `Agreed Cash Fare: LKR ${displayFare.toLocaleString('en-LK')}` : 'Cash only · Pay the driver at completion'}
+                      </span>
+                      <Badge variant={job.paymentStatus === 'cash_collected' ? 'success' : 'warning'} dot={false}>
+                        {job.paymentStatus === 'cash_collected'
+                          ? `Cash received · LKR ${Number(job.cashCollectedAmount || displayFare || 0).toLocaleString('en-LK')}`
+                          : 'Cash due'}
+                      </Badge>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+
+                    {(job.startPin || job.pickupPin || job.deliveryPin) && !['completed', 'delivered', 'cancelled'].includes(job.status) && (
+                      <div className="pin-handoff-card">
+                        <div className="pin-card-header">
+                          <ShieldCheck size={16} />
+                          <span>Handoff Verification PINs (Share ONLY at Handover)</span>
+                        </div>
+                        <div className="pin-card-items">
+                          {job.startPin && (
+                            <div className="pin-pill-box">
+                              <span className="pin-type">Trip Start PIN</span>
+                              <span className="pin-code">{job.startPin}</span>
+                              <button type="button" className="pin-copy-btn" onClick={() => copyPinToClipboard(job.startPin, 'Trip Start')} aria-label="Copy start PIN">
+                                {copiedPin === job.startPin ? <Check size={14} /> : <Copy size={14} />}
+                              </button>
+                            </div>
+                          )}
+                          {job.pickupPin && (
+                            <div className="pin-pill-box">
+                              <span className="pin-type">Pickup PIN</span>
+                              <span className="pin-code">{job.pickupPin}</span>
+                              <button type="button" className="pin-copy-btn" onClick={() => copyPinToClipboard(job.pickupPin, 'Pickup')} aria-label="Copy pickup PIN">
+                                {copiedPin === job.pickupPin ? <Check size={14} /> : <Copy size={14} />}
+                              </button>
+                            </div>
+                          )}
+                          {job.deliveryPin && (
+                            <div className="pin-pill-box">
+                              <span className="pin-type">Delivery Release PIN</span>
+                              <span className="pin-code">{job.deliveryPin}</span>
+                              <button type="button" className="pin-copy-btn" onClick={() => copyPinToClipboard(job.deliveryPin, 'Delivery')} aria-label="Copy delivery PIN">
+                                {copiedPin === job.deliveryPin ? <Check size={14} /> : <Copy size={14} />}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {isRequested && (
+                      <div style={{ marginTop: 'var(--space-3)' }}>
+                        <Button variant="ghost" size="sm" icon={Ban} onClick={() => setCancelTargetJobId(job.id)}>
+                          Cancel Unassigned Request
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           ) : !jobsError ? (
-            <EmptyState icon={CarFront} title="No ride or delivery requests yet" description="Your submitted ride, food delivery and parcel requests will appear here." />
+            <EmptyState icon={Sparkles} title="No ride or delivery requests yet" description="Book a Tuk, Bike, Mini, Car or Parcel courier above to track your trips live." />
           ) : null}
         </section>
       )}
 
-      {/* Confirmation Dialog for Mobility Job Cancellation */}
       <ConfirmDialog
         isOpen={Boolean(cancelTargetJobId)}
         onClose={() => setCancelTargetJobId(null)}

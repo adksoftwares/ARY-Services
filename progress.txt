@@ -120,3 +120,9 @@
 - Guarded req.body destructuring and non-string input handling across auth, booking, admin, provider status, and role-application routes in server/src/server.js, server/src/dedicatedAccountRoutes.js, and server/src/roleAccessRoutes.js.
 - Prevented TypeError 500 on array-valued query parameters in GET /api/providers and removed duplicate driverServices key in login response.
 - Verified empty/malformed/non-string/array probes on localhost:4000 return 400/200 (0 unexpected 500s) and passed vitest, security regression, isolated server integration suite, and smoke quality gate.
+
+## 2026-12-02 PickMe/Uber Ride & Driver UX Upgrade
+- Upgraded server/src/driverServiceRoutes.js & geoService.js with 5 Sri Lankan vehicle tiers (Bike, Tuk, Mini, Car, Van), instant LKR fare estimates, route polyline geometry, anonymized nearby drivers preview, and live driver ETA/location tracking via SSE.
+- Built interactive PickMe/Uber-style Customer live map (RideLiveMap.jsx), floating bottom sheet with tap-on-map pins, vehicle selector cards, quick Sri Lanka destinations, and live driver tracking HUD in MobilityServices.jsx + HeroSection.jsx.
+- Upgraded Driver Cockpit with DriverDispatchMap.jsx, continuous background watchPosition GPS updates while online, and Web Audio chime + vibration incoming dispatch offer cards.
+- Verified via vitest (35/35), security regression, isolated server suite, root + 4 workspace builds, smoke quality gate (0 failures), and all 4 Capacitor Android APK builds.
