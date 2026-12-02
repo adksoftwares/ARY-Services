@@ -4494,3 +4494,241 @@
   background: rgba(34, 197, 94, 0.14);
   color: #bbf7d0;
 }
+
+/* ==========================================================================
+   Full-Screen Dedicated /rides Experience & Crosshair Pinning
+   ========================================================================== */
+
+.ary-home-quick-places {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin-top: 10px;
+  padding-bottom: 2px;
+}
+
+.ary-home-place-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: var(--surface-secondary, #f8fafc);
+  color: var(--text-primary, #0f172a);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .ary-desktop-footer-wrap {
+    display: none !important;
+  }
+  .ary-trust-carousel {
+    display: none !important;
+  }
+}
+
+.ary-fullscreen-ride-main {
+  padding: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+}
+
+.ary-fullscreen-ride-shell {
+  padding: 0 !important;
+  margin: 0 !important;
+  max-width: none !important;
+  position: relative;
+  min-height: calc(100dvh - 64px);
+}
+
+.ary-fullscreen-ride-nav {
+  position: fixed;
+  top: max(env(safe-area-inset-top, 12px), 12px);
+  left: 12px;
+  right: 12px;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.ary-floating-back-btn,
+.ary-floating-mode-bar,
+.ary-floating-history-btn {
+  pointer-events: auto;
+}
+
+.ary-floating-back-btn,
+.ary-floating-history-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 13px;
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  font-size: 0.78rem;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+  cursor: pointer;
+}
+
+.ary-floating-mode-bar {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16);
+}
+
+.ary-floating-mode-bar button {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.ary-floating-mode-bar button.active {
+  background: #15803d;
+  color: #ffffff;
+}
+
+.ary-ride-map-shell.fullscreen-ride-map {
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  border-top: none;
+  min-height: 46dvh;
+}
+
+.ary-ride-map-shell.fullscreen-ride-map .ary-ride-leaflet-canvas {
+  min-height: 46dvh;
+}
+
+.ary-ride-map-shell.fullscreen-ride-map .ary-ride-map-topbar {
+  top: 60px;
+}
+
+@media (min-width: 961px) {
+  .ary-pickme-stage.is-fullscreen {
+    padding: 16px 24px 32px;
+    max-width: 1280px;
+    margin: 0 auto;
+    min-height: calc(100vh - 24px);
+  }
+  .ary-ride-map-shell.fullscreen-ride-map {
+    border-radius: 22px;
+    min-height: 76vh;
+  }
+  .ary-ride-map-shell.fullscreen-ride-map .ary-ride-leaflet-canvas {
+    min-height: 76vh;
+  }
+}
+
+.ary-pickme-stage.is-fullscreen .ary-pickme-sheet {
+  padding-bottom: 84px;
+}
+
+.ary-map-crosshair-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 390;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+}
+
+.ary-crosshair-pin {
+  width: 28px;
+  height: 28px;
+  border-radius: 50% 50% 50% 0;
+  transform: translateY(-14px) rotate(-45deg);
+  display: grid;
+  place-items: center;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+
+.ary-crosshair-pin.pickup {
+  background: #15803d;
+}
+
+.ary-crosshair-pin.dropoff {
+  background: #ea580c;
+}
+
+.ary-crosshair-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.ary-ride-map-bottom-bar {
+  position: absolute;
+  bottom: 18px;
+  left: 12px;
+  right: 12px;
+  z-index: 400;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.ary-ride-map-bottom-bar .ary-ride-map-bottom-pill {
+  position: static;
+  transform: none;
+}
+
+.ary-set-center-pin-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  border: none;
+  color: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.28);
+}
+
+.ary-set-center-pin-btn.pickup {
+  background: #15803d;
+}
+
+.ary-set-center-pin-btn.dropoff {
+  background: #ea580c;
+}
+
+.ary-map-icon-btn.active {
+  background: #15803d;
+  color: #ffffff;
+  border-color: #15803d;
+}
+
+[data-theme="dark"] .ary-home-place-chip,
+[data-theme="dark"] .ary-floating-back-btn,
+[data-theme="dark"] .ary-floating-mode-bar,
+[data-theme="dark"] .ary-floating-history-btn {
+  background: #142119 !important;
+  border-color: #304435 !important;
+  color: #f1f5f9 !important;
+}

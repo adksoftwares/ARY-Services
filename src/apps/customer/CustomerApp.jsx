@@ -131,11 +131,17 @@ function CustomerHeader({ address, launchCity, onOpenLocationModal, onOpenProfil
 
       <nav className="header-nav-links customer-header-links">
         <Link to="/" className={`nav-link-btn ${location.pathname === '/' ? 'active' : ''}`}>
-          <Search size={15} /> Explore
+          <Home size={15} /> Home
+        </Link>
+        <Link to="/rides" className={`nav-link-btn ${location.pathname === '/rides' ? 'active' : ''}`}>
+          <Bike size={15} /> Rides
+        </Link>
+        <Link to="/grocery" className={`nav-link-btn ${location.pathname === '/grocery' ? 'active' : ''}`}>
+          <ShoppingBag size={15} /> Mart
         </Link>
         {currentUser && (
           <Link to="/bookings" className={`nav-link-btn ${location.pathname === '/bookings' ? 'active' : ''}`}>
-            <ClipboardList size={15} /> My Bookings
+            <ClipboardList size={15} /> Activity
           </Link>
         )}
       </nav>
@@ -181,20 +187,13 @@ function CustomerHeader({ address, launchCity, onOpenLocationModal, onOpenProfil
   );
 }
 
-function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlerts }) {
+function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile }) {
   const { currentUser, openAuthModal } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
 
-  function scrollToSection(id) {
-    navigate('/');
-    setTimeout(() => {
-      const el = document.getElementById(id);
-      if (el) el.scrollIntoView({ behavior: 'smooth' });
-    }, 100);
-  }
-
   const isHome = location.pathname === '/';
+  const isRides = location.pathname === '/rides';
+  const isGrocery = location.pathname === '/grocery';
   const isBookings = location.pathname === '/bookings';
 
   return (
@@ -202,10 +201,22 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
       {/* 1. Home */}
       <Link to="/" className={`mob-nav-item ${isHome ? 'active' : ''}`}>
         <span className="mob-nav-icon-box"><Home size={20} /></span>
-        <span>Explore</span>
+        <span>Home</span>
       </Link>
 
-      {/* 2. Bookings */}
+      {/* 2. Rides (Full-screen PickMe Map & Bottom Sheet) */}
+      <Link to="/rides" className={`mob-nav-item ${isRides ? 'active' : ''}`}>
+        <span className="mob-nav-icon-box"><Bike size={20} /></span>
+        <span>Rides</span>
+      </Link>
+
+      {/* 3. Grocery Mart */}
+      <Link to="/grocery" className={`mob-nav-item ${isGrocery ? 'active' : ''}`}>
+        <span className="mob-nav-icon-box"><ShoppingBag size={20} /></span>
+        <span>Mart</span>
+      </Link>
+
+      {/* 4. Activity / Bookings */}
       <Link
         to="/bookings"
         className={`mob-nav-item ${isBookings ? 'active' : ''}`}
@@ -220,34 +231,8 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
           <ClipboardList size={20} />
           {bookingsCount > 0 && <span className="mob-nav-badge">{bookingsCount}</span>}
         </span>
-        <span>Bookings</span>
+        <span>Activity</span>
       </Link>
-
-      {/* 3. Orders */}
-      <button
-        type="button"
-        className="mob-nav-item"
-        onClick={() => scrollToSection('grocery-section')}
-      >
-        <span className="mob-nav-icon-box"><ShoppingBag size={20} /></span>
-        <span>Orders</span>
-      </button>
-
-      {/* 4. Alerts / Notifications */}
-      <button
-        type="button"
-        className="mob-nav-item"
-        onClick={() => {
-          if (!currentUser) {
-            openAuthModal('login');
-          } else if (onOpenAlerts) {
-            onOpenAlerts();
-          }
-        }}
-      >
-        <span className="mob-nav-icon-box"><Bell size={20} /></span>
-        <span>Alerts</span>
-      </button>
 
       {/* 5. Account */}
       {currentUser ? (
@@ -257,7 +242,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile, onOpenAlert
           onClick={onOpenProfile}
         >
           <span className="mob-nav-icon-box"><UserRound size={20} /></span>
-          <span>{currentUser.fullName ? currentUser.fullName.split(' ')[0] : 'Profile'}</span>
+          <span>{currentUser.fullName ? currentUser.fullName.split(' ')[0] : 'Account'}</span>
         </button>
       ) : (
         <button
@@ -581,18 +566,21 @@ function CustomerWorkspace() {
   };
 
   const activeBookingsCount = bookings.filter(b => !['completed', 'cancelled', 'rejected'].includes(b.status)).length;
+  const isFullScreenRideRoute = location.pathname === '/rides';
 
   return (
-    <div className="app-shell ary-app-root ary-customer-root">
+    <div className={`app-shell ary-app-root ary-customer-root ${isFullScreenRideRoute ? 'ary-fullscreen-ride-app' : ''}`}>
       <OfflineBanner />
-      <CustomerHeader
-        address={address}
-        launchCity={platformConfig?.primaryLaunchCity || platformConfig?.launchCities?.[0] || ''}
-        onOpenLocationModal={() => setLocationModalOpen(true)}
-        onOpenProfile={() => setProfileModalOpen(true)}
-      />
+      {!isFullScreenRideRoute && (
+        <CustomerHeader
+          address={address}
+          launchCity={platformConfig?.primaryLaunchCity || platformConfig?.launchCities?.[0] || ''}
+          onOpenLocationModal={() => setLocationModalOpen(true)}
+          onOpenProfile={() => setProfileModalOpen(true)}
+        />
+      )}
 
-      <main tabIndex={-1}>
+      <main tabIndex={-1} className={isFullScreenRideRoute ? 'ary-fullscreen-ride-main' : ''}>
         <Routes>
           <Route path="/" element={
             <>
@@ -603,6 +591,8 @@ function CustomerWorkspace() {
                 setQuery={setQuery}
                 onNotice={setNotice}
                 onOpenLocationModal={() => setLocationModalOpen(true)}
+                onOpenRides={(qs = '') => navigate(qs ? `/rides?${qs}` : '/rides')}
+                onOpenGrocery={() => navigate('/grocery')}
                 onSearch={() => {
                   setSelectedCategory(null);
                   fetchProviders('all', query, coords);
@@ -649,23 +639,27 @@ function CustomerWorkspace() {
                   setBookingOpen(true);
                 }}
               />
-
-              <div id="mobility-section">
-                <Suspense fallback={<SectionFallback />}>
-                  <MobilityServices
-                    onNotice={setNotice}
-                    initialCoords={coords}
-                    initialAddress={address}
-                  />
-                </Suspense>
-              </div>
-
-              <div className="customer-grocery-container">
-                <Suspense fallback={<SectionFallback />}>
-                  <GroceryMarketplace />
-                </Suspense>
-              </div>
             </>
+          } />
+
+          <Route path="/rides" element={
+            <Suspense fallback={<SectionFallback />}>
+              <MobilityServices
+                fullScreenRide={true}
+                onBackHome={() => navigate('/')}
+                onNotice={setNotice}
+                initialCoords={coords}
+                initialAddress={address}
+              />
+            </Suspense>
+          } />
+
+          <Route path="/grocery" element={
+            <div className="customer-grocery-container">
+              <Suspense fallback={<SectionFallback />}>
+                <GroceryMarketplace />
+              </Suspense>
+            </div>
           } />
 
           <Route path="/bookings" element={
@@ -766,13 +760,16 @@ function CustomerWorkspace() {
         </div>
       )}
 
-      <Footer />
+      {!isFullScreenRideRoute && (
+        <div className="ary-desktop-footer-wrap">
+          <Footer />
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation */}
       <CustomerMobileBottomNav
         bookingsCount={activeBookingsCount}
         onOpenProfile={() => setProfileModalOpen(true)}
-        onOpenAlerts={() => setProfileModalOpen(true)}
       />
     </div>
   );

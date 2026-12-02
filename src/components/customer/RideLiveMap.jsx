@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { Compass, Layers, MapPin, Navigation } from 'lucide-react';
+import { Compass, Crosshair, Layers, MapPin, Navigation } from 'lucide-react';
 
 const DEFAULT_CENTER = [7.2906, 80.6337];
 
@@ -22,6 +22,31 @@ function vehicleEmoji(vehicleType) {
   return '🛺';
 }
 
+function getTileConfig(style) {
+  if (style === 'satellite') {
+    return {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      attribution: '&copy; Esri',
+      subdomains: undefined
+    };
+  }
+  const isDark =
+    typeof document !== 'undefined' &&
+    document.documentElement?.getAttribute('data-theme') === 'dark';
+  if (isDark) {
+    return {
+      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd'
+    };
+  }
+  return {
+    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    subdomains: 'abcd'
+  };
+}
+
 export default function RideLiveMap({
   pickupCoords = null,
   dropoffCoords = null,
@@ -35,7 +60,8 @@ export default function RideLiveMap({
   onChangePinMode,
   onMapPick,
   onRecenterGps,
-  gpsBusy = false
+  gpsBusy = false,
+  fullScreen = false
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -51,7 +77,8 @@ export default function RideLiveMap({
   const onMapPickRef = useRef(onMapPick);
   const pinModeRef = useRef(pinMode);
 
-  const [mapStyle, setMapStyle] = useState('streets');
+  const [mapStyle, setMapStyle] = useState('voyager');
+  const [crosshairActive, setCrosshairActive] = useState(fullScreen);
 
   useEffect(() => {
     onMapPickRef.current = onMapPick;
@@ -69,20 +96,29 @@ export default function RideLiveMap({
 
     const map = L.map(containerRef.current, {
       center: [startLat, startLng],
-      zoom: 14,
+      zoom: 15,
       zoomControl: false
     });
     mapRef.current = map;
 
-    const tile = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const cfg = getTileConfig('voyager');
+    const tile = L.tileLayer(cfg.url, {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
+      subdomains: cfg.subdomains || 'abc',
+      attribution: cfg.attribution
+    });
+    tile.on('tileerror', () => {
+      // Fallback cleanly to standard OSM tiles if Voyager CDN is unreachable
+      if (tileRef.current && tile._url !== 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png') {
+        tile.setUrl('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png');
+      }
+    });
+    tile.addTo(map);
     tileRef.current = tile;
 
     layersRef.current.nearbyGroup = L.layerGroup().addTo(map);
 
-    map.on('click', (event) => {
+    map.on('click', event => {
       if (typeof onMapPickRef.current === 'function') {
         onMapPickRef.current({
           lat: Number(event.latlng.lat.toFixed(6)),
@@ -116,15 +152,19 @@ export default function RideLiveMap({
     const map = mapRef.current;
     if (!map) return;
     if (tileRef.current) map.removeLayer(tileRef.current);
-    tileRef.current = L.tileLayer(
-      mapStyle === 'satellite'
-        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-      {
-        maxZoom: 19,
-        attribution: mapStyle === 'satellite' ? '&copy; Esri' : '&copy; OpenStreetMap'
+    const cfg = getTileConfig(mapStyle);
+    const nextTile = L.tileLayer(cfg.url, {
+      maxZoom: 19,
+      subdomains: cfg.subdomains || 'abc',
+      attribution: cfg.attribution
+    });
+    nextTile.on('tileerror', () => {
+      if (nextTile._url !== 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png') {
+        nextTile.setUrl('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png');
       }
-    ).addTo(map);
+    });
+    nextTile.addTo(map);
+    tileRef.current = nextTile;
   }, [mapStyle]);
 
   useEffect(() => {
@@ -186,7 +226,7 @@ export default function RideLiveMap({
       layers.routeLine = L.polyline(validRoute, {
         color: '#15803d',
         weight: 5,
-        opacity: 0.9,
+        opacity: 0.92,
         lineCap: 'round',
         lineJoin: 'round'
       }).addTo(map);
@@ -223,7 +263,7 @@ export default function RideLiveMap({
             color: '#ea580c',
             weight: 3.5,
             dashArray: '7, 7',
-            opacity: 0.85
+            opacity: 0.88
           }
         ).addTo(map);
       }
@@ -247,14 +287,25 @@ export default function RideLiveMap({
     }
 
     if (boundsPoints.length >= 2) {
-      map.fitBounds(boundsPoints, { padding: [46, 46], maxZoom: 16 });
+      map.fitBounds(boundsPoints, { padding: [52, 52], maxZoom: 16 });
     } else if (boundsPoints.length === 1) {
       map.setView(boundsPoints[0], 15, { animate: true });
     }
   }, [pickupCoords, dropoffCoords, driverLocation, nearbyDrivers, routeGeometry, activeVehicle]);
 
+  function handleConfirmCenterPin() {
+    const map = mapRef.current;
+    if (!map || typeof onMapPickRef.current !== 'function') return;
+    const center = map.getCenter();
+    onMapPickRef.current({
+      lat: Number(center.lat.toFixed(6)),
+      lng: Number(center.lng.toFixed(6)),
+      target: pinModeRef.current
+    });
+  }
+
   return (
-    <div className="ary-ride-map-shell">
+    <div className={`ary-ride-map-shell ${fullScreen ? 'fullscreen-ride-map' : ''}`}>
       <div className="ary-ride-map-topbar">
         <div className="ary-ride-map-chips">
           <button
@@ -263,7 +314,7 @@ export default function RideLiveMap({
             onClick={() => onChangePinMode?.('pickup')}
           >
             <MapPin size={13} />
-            <span>Tap Pin: Pickup</span>
+            <span>Pickup</span>
           </button>
           <button
             type="button"
@@ -271,15 +322,24 @@ export default function RideLiveMap({
             onClick={() => onChangePinMode?.('dropoff')}
           >
             <Navigation size={13} />
-            <span>Tap Pin: Drop-off</span>
+            <span>Drop-off</span>
           </button>
         </div>
 
         <div className="ary-ride-map-actions">
           <button
             type="button"
+            className={`ary-map-icon-btn ${crosshairActive ? 'active' : ''}`}
+            onClick={() => setCrosshairActive(v => !v)}
+            title="Toggle center crosshair pin"
+            aria-label="Toggle center crosshair"
+          >
+            <Crosshair size={15} />
+          </button>
+          <button
+            type="button"
             className="ary-map-icon-btn"
-            onClick={() => setMapStyle(s => (s === 'streets' ? 'satellite' : 'streets'))}
+            onClick={() => setMapStyle(s => (s === 'voyager' ? 'satellite' : 'voyager'))}
             title="Switch map style"
             aria-label="Switch map style"
           >
@@ -298,23 +358,44 @@ export default function RideLiveMap({
         </div>
       </div>
 
+      {/* Uber/PickMe Center Crosshair Pin */}
+      {crosshairActive && !isValidCoord(driverLocation) && (
+        <div className="ary-map-crosshair-overlay" aria-hidden="true">
+          <div className={`ary-crosshair-pin ${pinMode}`}>
+            <span className="ary-crosshair-dot" />
+          </div>
+        </div>
+      )}
+
       <div ref={containerRef} className="ary-ride-leaflet-canvas" aria-label="Interactive Sri Lanka live ride map" />
 
-      <div className="ary-ride-map-bottom-pill">
-        {isValidCoord(driverLocation) ? (
-          <span className="ary-map-pill-live">● Driver Live GPS Tracking Active</span>
-        ) : distanceKm ? (
-          <span>
-            <b>{distanceKm} km</b> · ~{etaMinutes || 5} min trip
-          </span>
-        ) : (
-          <span>
-            Tap anywhere on map to set <b>{pinMode === 'pickup' ? 'Pickup' : 'Drop-off'}</b> ·{' '}
-            {Array.isArray(nearbyDrivers) && nearbyDrivers.length > 0
-              ? `${nearbyDrivers.length} drivers nearby`
-              : 'Sri Lanka Live Map'}
-          </span>
+      <div className="ary-ride-map-bottom-bar">
+        {crosshairActive && !isValidCoord(driverLocation) && (
+          <button
+            type="button"
+            className={`ary-set-center-pin-btn ${pinMode}`}
+            onClick={handleConfirmCenterPin}
+          >
+            <Crosshair size={13} />
+            <span>Set {pinMode === 'pickup' ? 'Pickup' : 'Drop-off'} at Map Pin</span>
+          </button>
         )}
+
+        <div className="ary-ride-map-bottom-pill">
+          {isValidCoord(driverLocation) ? (
+            <span className="ary-map-pill-live">● Driver Live GPS Tracking Active</span>
+          ) : distanceKm ? (
+            <span>
+              <b>{distanceKm} km</b> · ~{etaMinutes || 5} min trip
+            </span>
+          ) : (
+            <span>
+              {Array.isArray(nearbyDrivers) && nearbyDrivers.length > 0
+                ? `${nearbyDrivers.length} drivers nearby`
+                : 'Drag map or tap to set pin'}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

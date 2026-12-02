@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Bike,
   Utensils,
   MapPin,
+  ArrowLeft,
   ArrowRight,
   ArrowUpDown,
   PackageCheck,
@@ -46,9 +48,17 @@ const ONGOING_JOB_STATUSES = new Set([
   'in_transit'
 ]);
 
-export default function MobilityServices({ onNotice, initialCoords = null, initialAddress = '' }) {
+export default function MobilityServices({
+  onNotice,
+  initialCoords = null,
+  initialAddress = '',
+  fullScreenRide = false,
+  onBackHome = null
+}) {
   const { currentUser, openAuthModal } = useAuth();
-  const [mode, setMode] = useState('ride'); // 'ride' | 'food' | 'parcel'
+  const [searchParams] = useSearchParams();
+  const initialModeParam = searchParams.get('mode');
+  const [mode, setMode] = useState(['food', 'parcel', 'ride'].includes(initialModeParam) ? initialModeParam : 'ride');
   const [selectedVehicle, setSelectedVehicle] = useState('tuk');
   const [pinMode, setPinMode] = useState('dropoff');
   const [form, setForm] = useState({
@@ -57,7 +67,7 @@ export default function MobilityServices({ onNotice, initialCoords = null, initi
     pickupAddress: '',
     dropoffAddress: '',
     pickup: initialAddress || '',
-    destination: '',
+    destination: searchParams.get('dest') || '',
     passengerCount: '1',
     pickupContact: '',
     recipientContact: '',
@@ -70,7 +80,11 @@ export default function MobilityServices({ onNotice, initialCoords = null, initi
   const [copiedPin, setCopiedPin] = useState(null);
   const [gps, setGps] = useState(initialCoords);
   const [pickupCoords, setPickupCoords] = useState(initialCoords);
-  const [dropoffCoords, setDropoffCoords] = useState(null);
+  const [dropoffCoords, setDropoffCoords] = useState(() => {
+    const lat = Number(searchParams.get('lat'));
+    const lng = Number(searchParams.get('lng'));
+    return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0 ? { lat, lng } : null;
+  });
   const [gpsBusy, setGpsBusy] = useState(false);
   const [myJobs, setMyJobs] = useState([]);
   const [jobsError, setJobsError] = useState('');
@@ -436,36 +450,89 @@ export default function MobilityServices({ onNotice, initialCoords = null, initi
     ? { lat: activeOngoingJob.destinationLat, lng: activeOngoingJob.destinationLng }
     : dropoffCoords;
 
+  const [showHistoryDrawer, setShowHistoryDrawer] = useState(!fullScreenRide);
   const quickDestinations = SRI_LANKA_PRESET_LOCATIONS.slice(0, 5);
 
-  return (
-    <section className="services-section customer-mobility-experience" id="mobility-services" aria-labelledby="mobility-heading">
-      <div className="section-heading">
-        <div>
-          <div className="eyebrow">ARY RIDE &amp; EXPRESS DISPATCH</div>
-          <h2 id="mobility-heading">Rides, Tuk, Courier &amp; Live Tracking</h2>
-        </div>
-        <span className="section-note">
-          {nearbyDrivers.length > 0 ? `${nearbyDrivers.length} drivers active nearby` : 'Instant Sri Lanka dispatch'}
-        </span>
-      </div>
+  useEffect(() => {
+    const modeParam = searchParams.get('mode');
+    if (modeParam && ['food', 'parcel', 'ride'].includes(modeParam)) {
+      setMode(modeParam);
+    }
+    const destParam = searchParams.get('dest');
+    const latParam = Number(searchParams.get('lat'));
+    const lngParam = Number(searchParams.get('lng'));
+    if (destParam) {
+      setForm(old => ({ ...old, destination: destParam, dropoffAddress: destParam }));
+    }
+    if (Number.isFinite(latParam) && Number.isFinite(lngParam) && latParam !== 0 && lngParam !== 0) {
+      setDropoffCoords({ lat: latParam, lng: lngParam });
+    }
+  }, [searchParams]);
 
-      {/* Mode Switcher */}
-      <div style={{ marginBottom: 'var(--space-4)' }}>
-        <SegmentedControl
-          options={[
-            { id: 'ride', label: 'Ride (Tuk / Car)', icon: CarFront },
-            { id: 'parcel', label: 'Parcel Courier', icon: PackageCheck },
-            { id: 'food', label: 'Food Delivery', icon: Utensils }
-          ]}
-          value={mode}
-          onChange={setMode}
-          aria-label="Select Mobility Service Type"
-        />
-      </div>
+  return (
+    <section
+      className={`services-section customer-mobility-experience ${fullScreenRide ? 'ary-fullscreen-ride-shell' : ''}`}
+      id="mobility-services"
+      aria-labelledby="mobility-heading"
+    >
+      {fullScreenRide ? (
+        <div className="ary-fullscreen-ride-nav">
+          {onBackHome && (
+            <button type="button" className="ary-floating-back-btn" onClick={onBackHome} aria-label="Back to Home">
+              <ArrowLeft size={18} />
+              <span>Home</span>
+            </button>
+          )}
+          <div className="ary-floating-mode-bar">
+            <button type="button" className={mode === 'ride' ? 'active' : ''} onClick={() => setMode('ride')}>
+              🛺 Ride
+            </button>
+            <button type="button" className={mode === 'parcel' ? 'active' : ''} onClick={() => setMode('parcel')}>
+              📦 Courier
+            </button>
+            <button type="button" className={mode === 'food' ? 'active' : ''} onClick={() => setMode('food')}>
+              🍔 Food
+            </button>
+          </div>
+          {currentUser?.token && (
+            <button
+              type="button"
+              className="ary-floating-history-btn"
+              onClick={() => setShowHistoryDrawer(v => !v)}
+            >
+              Trips ({myJobs.length})
+            </button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="section-heading">
+            <div>
+              <div className="eyebrow">ARY RIDE &amp; EXPRESS DISPATCH</div>
+              <h2 id="mobility-heading">Rides, Tuk, Courier &amp; Live Tracking</h2>
+            </div>
+            <span className="section-note">
+              {nearbyDrivers.length > 0 ? `${nearbyDrivers.length} drivers active nearby` : 'Instant Sri Lanka dispatch'}
+            </span>
+          </div>
+
+          <div style={{ marginBottom: 'var(--space-4)' }}>
+            <SegmentedControl
+              options={[
+                { id: 'ride', label: 'Ride (Tuk / Car)', icon: CarFront },
+                { id: 'parcel', label: 'Parcel Courier', icon: PackageCheck },
+                { id: 'food', label: 'Food Delivery', icon: Utensils }
+              ]}
+              value={mode}
+              onChange={setMode}
+              aria-label="Select Mobility Service Type"
+            />
+          </div>
+        </>
+      )}
 
       {/* PickMe / Uber Split Workspace: Full Interactive Map + Bottom-Sheet Ride Panel */}
-      <div className="ary-pickme-stage">
+      <div className={`ary-pickme-stage ${fullScreenRide ? 'is-fullscreen' : ''}`}>
         <div className="ary-pickme-map-pane">
           <RideLiveMap
             pickupCoords={mapPickup}
@@ -481,6 +548,7 @@ export default function MobilityServices({ onNotice, initialCoords = null, initi
             onMapPick={handleMapPinPick}
             onRecenterGps={useCurrentLocation}
             gpsBusy={gpsBusy}
+            fullScreen={fullScreenRide}
           />
         </div>
 
@@ -881,7 +949,7 @@ export default function MobilityServices({ onNotice, initialCoords = null, initi
       </div>
 
       {/* Full History & Requests Feed */}
-      {currentUser?.token && (
+      {currentUser?.token && (!fullScreenRide || showHistoryDrawer) && (
         <section className="active-mobility-feed customer-mobility-requests" aria-labelledby="active-mobility-title">
           <div className="section-heading" style={{ marginTop: 'var(--space-8)' }}>
             <div>

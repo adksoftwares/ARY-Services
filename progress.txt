@@ -126,3 +126,8 @@
 - Built interactive PickMe/Uber-style Customer live map (RideLiveMap.jsx), floating bottom sheet with tap-on-map pins, vehicle selector cards, quick Sri Lanka destinations, and live driver tracking HUD in MobilityServices.jsx + HeroSection.jsx.
 - Upgraded Driver Cockpit with DriverDispatchMap.jsx, continuous background watchPosition GPS updates while online, and Web Audio chime + vibration incoming dispatch offer cards.
 - Verified via vitest (35/35), security regression, isolated server suite, root + 4 workspace builds, smoke quality gate (0 failures), and all 4 Capacitor Android APK builds.
+
+## 2026-12-02 Dedicated Full-Screen PickMe /rides & Super-App Home
+- Added dedicated /rides (full-screen PickMe Map + Bottom Sheet without header/footer clutter) and /grocery routes plus Home/Rides/Mart/Activity/Account bottom tabs in CustomerApp.jsx.
+- Added PickMe Quick Ride Launcher + Sri Lanka quick destinations on HeroSection.jsx, Voyager clean map tiles (with dark mode and OSM fallback), and Uber-style center crosshair map pinning in RideLiveMap.jsx.
+- Verified vitest (35/35), security regression, isolated server suite, root + 4 workspace builds, smoke quality gate (183.2 KB main chunk <= 200 KB), and rebuilt all 4 Android APKs.

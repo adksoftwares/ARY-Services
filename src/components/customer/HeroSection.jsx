@@ -22,7 +22,7 @@ import {
   Truck
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { fetchCurrentLocationAddress, getLastDetectedCoordinates } from '../../utils/location';
+import { fetchCurrentLocationAddress, getLastDetectedCoordinates, SRI_LANKA_PRESET_LOCATIONS } from '../../utils/location';
 import { Button, Avatar, Badge } from '../../design-system';
 import { useT } from '../../utils/i18n';
 
@@ -37,7 +37,9 @@ export default function HeroSection({
   onSelectCategory,
   onBookProvider,
   popularProviders = [],
-  onOpenLocationModal
+  onOpenLocationModal,
+  onOpenRides,
+  onOpenGrocery
 }) {
   const { isCustomerLoggedIn, openAuthModal } = useAuth();
   const { t } = useT();
@@ -140,10 +142,16 @@ export default function HeroSection({
   ];
 
   function handleCategoryClick(cat) {
-    if (['parcel', 'ride', 'food'].includes(cat.slug)) {
+    if (cat.slug === 'ride') {
+      if (onOpenRides) { onOpenRides('mode=ride'); return; }
       const mobEl = document.getElementById('mobility-section');
       if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
+    } else if (cat.slug === 'parcel') {
+      if (onOpenRides) { onOpenRides('mode=parcel'); return; }
+    } else if (cat.slug === 'food') {
+      if (onOpenRides) { onOpenRides('mode=food'); return; }
     } else if (cat.slug === 'grocery-products') {
+      if (onOpenGrocery) { onOpenGrocery(); return; }
       const grocEl = document.getElementById('grocery-section');
       if (grocEl) grocEl.scrollIntoView({ behavior: 'smooth' });
     } else {
@@ -212,6 +220,7 @@ export default function HeroSection({
           type="button"
           className="ary-quick-ride-launcher"
           onClick={() => {
+            if (onOpenRides) { onOpenRides('mode=ride'); return; }
             const mobEl = document.getElementById('mobility-section');
             if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
           }}
@@ -219,10 +228,35 @@ export default function HeroSection({
           <span className="ary-quick-ride-emoji" aria-hidden="true">🛺</span>
           <span className="ary-quick-ride-copy">
             <b>Where are you going?</b>
-            <small>Book Tuk, Bike, Mini, Car or Courier with live LKR fare</small>
+            <small>Tap for Live Map · Tuk, Bike, Mini, Car or Van</small>
           </span>
           <ArrowRight size={16} />
         </button>
+
+        {/* One-Tap Quick Destinations straight into Live Ride Map */}
+        <div className="ary-home-quick-places" aria-label="Quick ride destinations">
+          {SRI_LANKA_PRESET_LOCATIONS.slice(0, 4).map(loc => (
+            <button
+              key={loc.query}
+              type="button"
+              className="ary-home-place-chip"
+              onClick={() => {
+                if (onOpenRides) {
+                  const qs = new URLSearchParams({
+                    mode: 'ride',
+                    dest: `${loc.name}, ${loc.city}`,
+                    lat: String(loc.coords.lat),
+                    lng: String(loc.coords.lng)
+                  }).toString();
+                  onOpenRides(qs);
+                }
+              }}
+            >
+              <MapPin size={12} />
+              <span>{loc.city}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* 2. Visual 8-Category Native App Grid */}
