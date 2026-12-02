@@ -451,7 +451,14 @@ export default function MobilityServices({
     : dropoffCoords;
 
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(!fullScreenRide);
-  const quickDestinations = SRI_LANKA_PRESET_LOCATIONS.slice(0, 5);
+  const [showRideOptions, setShowRideOptions] = useState(false);
+  const quickDestinations = useMemo(
+    () =>
+      ['kollupitiya', 'kandy', 'batticaloa', 'galle', 'jaffna']
+        .map(key => SRI_LANKA_PRESET_LOCATIONS.find(item => item.query === key))
+        .filter(Boolean),
+    []
+  );
 
   useEffect(() => {
     const modeParam = searchParams.get('mode');
@@ -656,9 +663,9 @@ export default function MobilityServices({
           )}
 
           {/* Route Builder Card */}
-          <div className="mobility-form-header" style={{ marginBottom: 10 }}>
+          <div className="mobility-form-header" style={{ marginBottom: 4 }}>
             <b>
-              {mode === 'food' ? <Utensils size={17} /> : mode === 'parcel' ? <PackageCheck size={17} /> : <Car size={17} />}
+              {mode === 'food' ? <Utensils size={16} /> : mode === 'parcel' ? <PackageCheck size={16} /> : <Car size={16} />}
               <span>
                 {mode === 'food'
                   ? 'Shop / Restaurant Delivery'
@@ -667,13 +674,25 @@ export default function MobilityServices({
                     : 'Where are you going?'}
               </span>
             </b>
-            {fareEstimate ? (
-              <Badge variant="success" dot={false}>
-                {fareEstimate.distanceKm} km · ~{fareEstimate.etaMinutes} min
-              </Badge>
-            ) : estimatingFare ? (
-              <Badge variant="neutral" dot={false}>Calculating fare...</Badge>
-            ) : null}
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {mode !== 'food' && (
+                <>
+                  <button type="button" className="ary-swap-btn" onClick={useCurrentLocation} disabled={gpsBusy}>
+                    <Navigation size={12} className={gpsBusy ? 'spin' : ''} /> {gpsBusy ? '...' : 'GPS'}
+                  </button>
+                  <button type="button" className="ary-swap-btn" onClick={swapLocations} title="Swap pickup and drop-off">
+                    <ArrowUpDown size={12} />
+                  </button>
+                </>
+              )}
+              {fareEstimate ? (
+                <Badge variant="success" dot={false}>
+                  {fareEstimate.distanceKm} km · ~{fareEstimate.etaMinutes}m
+                </Badge>
+              ) : estimatingFare ? (
+                <Badge variant="neutral" dot={false}>Calculating...</Badge>
+              ) : null}
+            </div>
           </div>
 
           {mode === 'food' ? (
@@ -722,13 +741,15 @@ export default function MobilityServices({
             </div>
           ) : (
             <div className="ary-pickme-route-stack">
-              <div className="ary-route-connector-bar">
+              <div className="ary-route-connector-bar compact">
                 <div className="ary-route-inputs">
                   <div className="ary-route-input-row">
                     <span className="ary-dot pickup" />
                     <div style={{ flex: 1 }}>
                       <AddressAutocompleteField
-                        label="Pickup Location"
+                        label=""
+                        enableGps={false}
+                        enableMapPicker={false}
                         required={true}
                         value={form.pickup}
                         initialCoords={pickupCoords || gps}
@@ -737,25 +758,18 @@ export default function MobilityServices({
                           change('pickup', address);
                           setPickupCoords(coords);
                         }}
-                        placeholder="Current location or pickup point"
+                        placeholder="Pickup location (or tap GPS)"
                       />
                     </div>
-                  </div>
-
-                  <div className="ary-route-swap-row">
-                    <button type="button" className="ary-swap-btn" onClick={swapLocations} title="Swap pickup and drop-off">
-                      <ArrowUpDown size={14} /> Swap
-                    </button>
-                    <button type="button" className="ary-swap-btn" onClick={useCurrentLocation} disabled={gpsBusy}>
-                      <Navigation size={13} className={gpsBusy ? 'spin' : ''} /> {gpsBusy ? 'Locating...' : 'My GPS'}
-                    </button>
                   </div>
 
                   <div className="ary-route-input-row">
                     <span className="ary-dot dropoff" />
                     <div style={{ flex: 1 }}>
                       <AddressAutocompleteField
-                        label={mode === 'parcel' ? 'Drop-off Destination' : 'Where to?'}
+                        label=""
+                        enableGps={false}
+                        enableMapPicker={false}
                         required={true}
                         value={form.destination}
                         initialCoords={dropoffCoords || gps}
@@ -764,7 +778,7 @@ export default function MobilityServices({
                           change('destination', address);
                           setDropoffCoords(coords);
                         }}
-                        placeholder="Search town, street, or tap map"
+                        placeholder={mode === 'parcel' ? 'Drop-off destination' : 'Where to? (Search or tap map)'}
                       />
                     </div>
                   </div>
@@ -785,7 +799,7 @@ export default function MobilityServices({
                       }}
                     >
                       <MapPin size={12} />
-                      <span>{loc.name}</span>
+                      <span>{loc.city}</span>
                     </button>
                   ))}
                 </div>
@@ -886,6 +900,22 @@ export default function MobilityServices({
           )}
 
           {mode === 'ride' && (
+            <div className="ary-ride-meta-toggle">
+              <button
+                type="button"
+                className="ary-swap-btn"
+                onClick={() => setShowRideOptions(v => !v)}
+              >
+                <Users size={12} />
+                <span>{form.passengerCount} {Number(form.passengerCount) === 1 ? 'Seat' : 'Seats'}{form.notes ? ' · Note' : ''} · Options</span>
+              </button>
+              <span className="ary-cash-micro">
+                <ShieldCheck size={13} /> Cash · 6-digit PIN
+              </span>
+            </div>
+          )}
+
+          {mode === 'ride' && showRideOptions && (
             <div className="ary-ride-extras-row">
               <Select
                 label="Passengers"
@@ -906,20 +936,21 @@ export default function MobilityServices({
           )}
 
           {mode !== 'ride' && (
-            <Input
-              label="Driver Notes (Optional)"
-              value={form.notes}
-              onChange={e => change('notes', e.target.value)}
-              placeholder="e.g. Gate code, landmark, call on arrival"
-            />
+            <>
+              <Input
+                label="Driver Notes (Optional)"
+                value={form.notes}
+                onChange={e => change('notes', e.target.value)}
+                placeholder="e.g. Gate code, landmark, call on arrival"
+              />
+              <div className="ary-cash-strip">
+                <ShieldCheck size={15} />
+                <span>
+                  Cash on completion · 6-digit handoff PIN protects every trip.
+                </span>
+              </div>
+            </>
           )}
-
-          <div className="ary-cash-strip">
-            <ShieldCheck size={15} />
-            <span>
-              Cash on completion · 6-digit handoff PIN protects every trip.
-            </span>
-          </div>
 
           {message && (
             <div role="status" aria-live="polite" className={`ds-toast ${message.includes('created') ? 'ds-toast-success' : 'ds-toast-info'}`} style={{ width: '100%' }}>

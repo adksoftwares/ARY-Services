@@ -4545,6 +4545,102 @@
   min-height: calc(100dvh - 64px);
 }
 
+@media (max-width: 960px) {
+  .ary-fullscreen-ride-app {
+    min-height: 100dvh !important;
+    height: 100dvh !important;
+    overflow: hidden !important;
+  }
+  .ary-fullscreen-ride-main {
+    height: calc(100dvh - 64px) !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+  }
+  .ary-fullscreen-ride-shell {
+    height: 100% !important;
+    min-height: 0 !important;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .ary-pickme-stage.is-fullscreen {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .ary-pickme-stage.is-fullscreen .ary-pickme-map-pane {
+    flex: 1 1 auto;
+    min-height: 230px;
+  }
+  .ary-ride-map-shell.fullscreen-ride-map,
+  .ary-ride-map-shell.fullscreen-ride-map .ary-ride-leaflet-canvas {
+    min-height: 230px !important;
+    height: 100% !important;
+  }
+  .ary-ride-map-shell.fullscreen-ride-map .ary-ride-map-topbar {
+    top: 56px;
+    align-items: flex-start;
+  }
+  .ary-ride-map-shell.fullscreen-ride-map .ary-ride-map-actions {
+    flex-direction: column;
+  }
+  .ary-pickme-stage.is-fullscreen .ary-pickme-sheet {
+    flex: 0 0 auto;
+    max-height: 62dvh;
+    overflow-y: auto;
+    padding: 8px 14px 12px !important;
+    gap: 6px;
+    margin-top: -16px;
+    box-shadow: 0 -8px 28px rgba(15, 23, 42, 0.14);
+  }
+  .ary-pickme-stage.is-fullscreen .ary-quick-dest-strip {
+    margin-top: 5px;
+  }
+  .ary-pickme-stage.is-fullscreen .ary-vehicle-tier-section {
+    margin-top: 4px;
+  }
+  .ary-pickme-stage.is-fullscreen .ary-vehicle-tier-heading {
+    margin-bottom: 5px;
+  }
+  .ary-pickme-stage.is-fullscreen .ary-vehicle-card {
+    padding: 7px 9px;
+    gap: 2px;
+  }
+}
+
+.ary-route-connector-bar.compact {
+  padding: 8px 10px;
+}
+
+.ary-route-connector-bar.compact .ary-route-inputs {
+  gap: 6px;
+}
+
+.ary-route-connector-bar.compact .ary-dot {
+  margin-top: 16px;
+}
+
+.ary-ride-meta-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ary-cash-micro {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #15803d;
+}
+
+[data-theme="dark"] .ary-ride-leaflet-canvas .leaflet-tile-pane {
+  filter: brightness(0.68) invert(1) contrast(1.08) hue-rotate(190deg) saturate(0.45);
+}
+
 .ary-fullscreen-ride-nav {
   position: fixed;
   top: max(env(safe-area-inset-top, 12px), 12px);

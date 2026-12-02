@@ -131,3 +131,9 @@
 - Added dedicated /rides (full-screen PickMe Map + Bottom Sheet without header/footer clutter) and /grocery routes plus Home/Rides/Mart/Activity/Account bottom tabs in CustomerApp.jsx.
 - Added PickMe Quick Ride Launcher + Sri Lanka quick destinations on HeroSection.jsx, Voyager clean map tiles (with dark mode and OSM fallback), and Uber-style center crosshair map pinning in RideLiveMap.jsx.
 - Verified vitest (35/35), security regression, isolated server suite, root + 4 workspace builds, smoke quality gate (183.2 KB main chunk <= 200 KB), and rebuilt all 4 Android APKs.
+
+## 2026-12-02 Visual Screenshot Audit & /rides Mobile Viewport Polish
+- Fixed CARTO API KEY REQUIRED map watermark in RideLiveMap.jsx by using clean OpenStreetMap street tiles (with dark-mode filter and Esri satellite toggle).
+- Fixed duplicate Colombo quick-destination chips on HeroSection.jsx and MobilityServices.jsx to show distinct Sri Lankan cities (Colombo, Kandy, Batticaloa, Galle, Jaffna).
+- Compacted /rides bottom sheet (removed redundant inline GPS/Pick on Map pills, collapsed optional Passengers/Notes toggle) so Map + Route + Vehicle cards + Book CTA fit cleanly in 1 single 390x844 mobile viewport without outer page scrolling.
+- Verified via headless Chromium 390x844 screenshots, vitest (35/35), security regression, isolated server suite, all 5 Vite builds, smoke quality gate, and all 4 Android APK rebuilds.

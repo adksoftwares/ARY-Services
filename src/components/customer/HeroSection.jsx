@@ -235,27 +235,30 @@ export default function HeroSection({
 
         {/* One-Tap Quick Destinations straight into Live Ride Map */}
         <div className="ary-home-quick-places" aria-label="Quick ride destinations">
-          {SRI_LANKA_PRESET_LOCATIONS.slice(0, 4).map(loc => (
-            <button
-              key={loc.query}
-              type="button"
-              className="ary-home-place-chip"
-              onClick={() => {
-                if (onOpenRides) {
-                  const qs = new URLSearchParams({
-                    mode: 'ride',
-                    dest: `${loc.name}, ${loc.city}`,
-                    lat: String(loc.coords.lat),
-                    lng: String(loc.coords.lng)
-                  }).toString();
-                  onOpenRides(qs);
-                }
-              }}
-            >
-              <MapPin size={12} />
-              <span>{loc.city}</span>
-            </button>
-          ))}
+          {['kollupitiya', 'kandy', 'batticaloa', 'galle']
+            .map(key => SRI_LANKA_PRESET_LOCATIONS.find(loc => loc.query === key))
+            .filter(Boolean)
+            .map(loc => (
+              <button
+                key={loc.query}
+                type="button"
+                className="ary-home-place-chip"
+                onClick={() => {
+                  if (onOpenRides) {
+                    const qs = new URLSearchParams({
+                      mode: 'ride',
+                      dest: `${loc.name}, ${loc.city}`,
+                      lat: String(loc.coords.lat),
+                      lng: String(loc.coords.lng)
+                    }).toString();
+                    onOpenRides(qs);
+                  }
+                }}
+              >
+                <MapPin size={12} />
+                <span>{loc.city}</span>
+              </button>
+            ))}
         </div>
       </div>
 

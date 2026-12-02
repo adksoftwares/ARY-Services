@@ -30,20 +30,10 @@ function getTileConfig(style) {
       subdomains: undefined
     };
   }
-  const isDark =
-    typeof document !== 'undefined' &&
-    document.documentElement?.getAttribute('data-theme') === 'dark';
-  if (isDark) {
-    return {
-      url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd'
-    };
-  }
   return {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
-    subdomains: 'abcd'
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap',
+    subdomains: 'abc'
   };
 }
 
@@ -77,8 +67,8 @@ export default function RideLiveMap({
   const onMapPickRef = useRef(onMapPick);
   const pinModeRef = useRef(pinMode);
 
-  const [mapStyle, setMapStyle] = useState('voyager');
-  const [crosshairActive, setCrosshairActive] = useState(fullScreen);
+  const [mapStyle, setMapStyle] = useState('streets');
+  const [crosshairActive, setCrosshairActive] = useState(false);
 
   useEffect(() => {
     onMapPickRef.current = onMapPick;
@@ -101,17 +91,11 @@ export default function RideLiveMap({
     });
     mapRef.current = map;
 
-    const cfg = getTileConfig('voyager');
+    const cfg = getTileConfig('streets');
     const tile = L.tileLayer(cfg.url, {
       maxZoom: 19,
       subdomains: cfg.subdomains || 'abc',
       attribution: cfg.attribution
-    });
-    tile.on('tileerror', () => {
-      // Fallback cleanly to standard OSM tiles if Voyager CDN is unreachable
-      if (tileRef.current && tile._url !== 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png') {
-        tile.setUrl('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png');
-      }
     });
     tile.addTo(map);
     tileRef.current = tile;
@@ -339,7 +323,7 @@ export default function RideLiveMap({
           <button
             type="button"
             className="ary-map-icon-btn"
-            onClick={() => setMapStyle(s => (s === 'voyager' ? 'satellite' : 'voyager'))}
+            onClick={() => setMapStyle(s => (s === 'streets' ? 'satellite' : 'streets'))}
             title="Switch map style"
             aria-label="Switch map style"
           >
