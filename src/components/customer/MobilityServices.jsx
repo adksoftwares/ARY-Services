@@ -566,6 +566,7 @@ export default function MobilityServices({
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(!fullScreenRide);
   const [showRideOptions, setShowRideOptions] = useState(false);
   const [editingPickup, setEditingPickup] = useState(false);
+  const [routeExpanded, setRouteExpanded] = useState(() => Boolean(dropoffCoords?.lat && dropoffCoords?.lng));
   const quickDestinations = useMemo(
     () =>
       ['kollupitiya', 'kandy', 'batticaloa', 'galle', 'jaffna']
@@ -573,8 +574,12 @@ export default function MobilityServices({
         .filter(Boolean),
     []
   );
-  const hasDestination = Boolean((dropoffCoords?.lat && dropoffCoords?.lng) || String(form.destination || '').trim());
-  const isInitialWhereToStep = fullScreenRide && mode === 'ride' && !hasDestination && !activeOngoingJob && !editingPickup;
+  useEffect(() => {
+    if ((dropoffCoords?.lat && dropoffCoords?.lng) || activeOngoingJob || editingPickup) {
+      setRouteExpanded(true);
+    }
+  }, [dropoffCoords?.lat, dropoffCoords?.lng, activeOngoingJob, editingPickup]);
+  const isInitialWhereToStep = fullScreenRide && mode === 'ride' && !routeExpanded && !activeOngoingJob && !editingPickup;
 
   useEffect(() => {
     const modeParam = searchParams.get('mode');
@@ -977,8 +982,8 @@ export default function MobilityServices({
                       {fareEstimate
                         ? `${fareEstimate.distanceKm} km distance tariff`
                         : dropoffCoords && !(pickupCoords || gps)
-                          ? 'Tap GPS or pickup location for distance fare'
-                          : 'Set pickup & drop-off for live distance fare'}
+                          ? 'Tap GPS or pickup location'
+                          : 'Pick destination for live fare'}
                     </small>
                   </div>
 

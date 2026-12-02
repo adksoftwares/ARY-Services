@@ -33,6 +33,7 @@ export default function AddressAutocompleteField({
 }) {
   const inputId = useId();
   const containerRef = useRef(null);
+  const fieldRef = useRef(null);
   const debounceRef = useRef(null);
   const requestRef = useRef(0);
 
@@ -285,6 +286,7 @@ export default function AddressAutocompleteField({
 
         {multiline ? (
           <textarea
+            ref={fieldRef}
             id={inputId}
             rows={rows}
             required={required}
@@ -302,6 +304,7 @@ export default function AddressAutocompleteField({
           />
         ) : (
           <input
+            ref={fieldRef}
             id={inputId}
             type="text"
             required={required}
@@ -330,6 +333,7 @@ export default function AddressAutocompleteField({
               onChange?.('');
               setSuggestions([]);
               setDropdownOpen(false);
+              fieldRef.current?.focus();
             }}
             aria-label="Clear address"
             style={{

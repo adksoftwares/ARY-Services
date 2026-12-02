@@ -4221,6 +4221,7 @@
 .ary-vehicle-tier-heading span {
   font-size: 0.85rem;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .ary-vehicle-tier-heading small {
@@ -4243,10 +4244,10 @@
 }
 
 .ary-vehicle-card {
-  min-width: 104px;
-  flex: 1 0 104px;
+  min-width: 112px;
+  flex: 1 0 112px;
   text-align: left;
-  padding: 8px 9px;
+  padding: 8px 10px;
   border-radius: 14px;
   border: 1.5px solid var(--border-subtle, #e2e8f0);
   background: var(--surface-secondary, #f8fafc);
@@ -4767,15 +4768,15 @@
 /* Progressive Step 1 (60% Map / 40% Clean Where-to Sheet) */
 @media (max-width: 960px) {
   .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-pickme-map-pane {
-    flex: 1 1 54dvh;
-    min-height: 48dvh;
+    flex: 1 1 48dvh;
+    min-height: 34dvh;
   }
   .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-ride-map-shell.fullscreen-ride-map,
   .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-ride-map-shell.fullscreen-ride-map .ary-ride-leaflet-canvas {
-    min-height: 48dvh !important;
+    min-height: 34dvh !important;
   }
   .ary-pickme-stage.is-fullscreen.is-step1-whereto .ary-pickme-sheet {
-    max-height: 46dvh;
+    max-height: 64dvh;
   }
 }
 
