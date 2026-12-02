@@ -2525,7 +2525,13 @@ footer.site-footer-modern,
  border-color:#a9cbb6; background:var(--ary-brand-soft); color:var(--ary-brand-strong);
 }
 .ary-auth-modal-card .modal-form { display:flex; flex-direction:column; gap:14px; padding:16px 20px 24px; }
-.ary-auth-modal-card .modal-form > * { flex-shrink:0; position:relative; }
+.ary-auth-modal-card .modal-form > *,
+.ary-auth-modal-card form > div:last-child {
+ flex-shrink:0;
+ position:static !important;
+ bottom:auto !important;
+ z-index:auto !important;
+}
 .ary-auth-modal-card .modal-form label { display:flex; flex-direction:column; gap:6px; color:var(--ary-muted); font-size:.82rem; font-weight:700; }
 .ary-auth-modal-card .modal-form :where(input,select) {
  width:100%; min-height:45px; padding:10px 12px; border:1px solid var(--ary-border);
@@ -2562,7 +2568,11 @@ footer.site-footer-modern,
  .ary-site-footer .footer-main-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @media(max-width:560px) {
- .ary-auth-modal-card { width:calc(100vw - 18px); max-height:calc(100dvh - 16px); border-radius:18px; margin:auto; }
+ .modal-backdrop {
+  padding: max(32px, env(safe-area-inset-top, 14px)) 10px max(12px, env(safe-area-inset-bottom, 12px)) !important;
+  align-items:center !important;
+ }
+ .ary-auth-modal-card { width:calc(100vw - 20px); max-height:calc(100dvh - 46px); border-radius:18px; margin:auto; }
  .ary-auth-modal-card .modal-header { padding:15px 16px 12px; }
  .ary-auth-modal-card .modal-form { padding:14px 16px 22px; }
  .ary-auth-modal-card .auth-tabs { margin:10px 14px 0; padding:4px; }

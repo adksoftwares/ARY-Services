@@ -805,14 +805,15 @@ button, input, select, textarea, .btn, .nav-link-btn {
 .modal-backdrop,
 .modal-overlay,
 .dialog-backdrop {
-  z-index: 10000 !important;
+  z-index: 100000 !important;
 }
 
 .ds-modal-dialog,
 .modal-dialog,
 .modal-content,
-.dialog-content {
-  z-index: 10001 !important;
+.dialog-content,
+.ary-auth-modal-card {
+  z-index: 100001 !important;
 }
 
 @media (max-width: 640px) {
