@@ -206,6 +206,28 @@ export default function AdminOverview({
             <span>{Number(cashSummary.pendingCount || 0)} pending · LKR {Number(cashSummary.totalPending || 0).toLocaleString('en-LK')} outstanding</span>
           </div>
         </div>
+
+        {/* Super Admin 10% Profit */}
+        <div
+          className="admin-kpi-card interactive"
+          onClick={() => onNavigateTab?.('cash_payments')}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onNavigateTab?.('cash_payments'); } }}
+        >
+          <div className="admin-kpi-header">
+            <span className="admin-kpi-label">Super Admin Profit (10%)</span>
+            <div className="admin-kpi-icon-box brand">
+              <Wallet size={18} />
+            </div>
+          </div>
+          <div className="admin-kpi-value" style={{ fontSize: '1.65rem', color: 'var(--color-brand-700, #174d3d)' }}>
+            LKR {Number(cashSummary.superAdminCommissionCollected || 0).toLocaleString('en-LK')}
+          </div>
+          <div className="admin-kpi-subtext">
+            <span>10% incoming share · LKR {Number(cashSummary.superAdminCommissionPending || 0).toLocaleString('en-LK')} pending</span>
+          </div>
+        </div>
       </div>
 
       {/* 2. Charts Section */}

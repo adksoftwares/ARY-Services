@@ -33,6 +33,14 @@ async function isGroceryOrderReadyForDriver(orderReference) {
 
 const id=prefix=>prefix+'_'+crypto.randomUUID().replaceAll('-','').slice(0,12);
 const types=['food_delivery','ride','parcel_delivery'];
+const SUPER_ADMIN_COMMISSION_RATE = 0.10;
+function computeCommissionSplit(amount) {
+  const gross = Number(amount);
+  if (!Number.isFinite(gross) || gross <= 0) return { gross: 0, superAdminCommission: 0, netShare: 0 };
+  const superAdminCommission = Math.round(gross * SUPER_ADMIN_COMMISSION_RATE);
+  const netShare = Math.max(0, Number((gross - superAdminCommission).toFixed(2)));
+  return { gross: Number(gross.toFixed(2)), superAdminCommission, netShare };
+}
 const cleanCoordinates = cleanSriLankaCoordinates;
 const makePin = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
 const pinDigest = pin => crypto.scryptSync(String(pin), process.env.OTP_SHIELD_SECRET, 32).toString('hex');
@@ -51,11 +59,18 @@ async function updateGroceryDeliveryStatus(job, deliveryStatus, broadcastEvent) 
     if (!current) return null;
     current.deliveryStatus = deliveryStatus;
     if (deliveryStatus === 'delivered') {
+      const grossAmount = Number(job.cashCollectedAmount || current.total || 0);
+      const split = computeCommissionSplit(grossAmount);
       current.status = 'delivered';
       current.paymentMethod = 'cash_on_delivery';
       current.paymentStatus = 'cash_collected';
       current.cashCollectionStatus = 'collected';
-      current.cashCollectedAmount = Number(job.cashCollectedAmount || current.total || 0);
+      current.cashCollectedAmount = split.gross;
+      current.platformFeeRate = SUPER_ADMIN_COMMISSION_RATE;
+      current.platformFee = split.superAdminCommission;
+      current.platformFeeDue = split.superAdminCommission;
+      current.providerPayout = split.netShare;
+      current.providerNetCash = split.netShare;
       current.cashCollectedAt = job.cashCollectedAt || new Date().toISOString();
       current.cashCollectedBy = job.driverId;
     }
@@ -444,6 +459,9 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       distanceKm,
       estimatedFareLkr:estimatedFare?.total??null,
       cashAmount:estimatedFare?.total??null,
+      platformFeeRate:SUPER_ADMIN_COMMISSION_RATE,
+      platformFee:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).superAdminCommission:null,
+      driverPayout:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).netShare:null,
       passengerCount:count,
       notes:String(notes).slice(0,500),
       paymentMethod:'cash',
@@ -478,7 +496,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       estimatedFare=configuredFare(distanceKm,'parcel_delivery',tier.id);
     }
     const pickupPin=makePin(),deliveryPin=makePin();
-    const job={id:id('parcel'),serviceType:'parcel_delivery',vehicleType:tier.id,vehicleLabel:tier.label,customerId:req.user.id,customerName:req.user.fullName,pickupAddress:pickupAddress.slice(0,500),destinationAddress:destinationAddress.slice(0,500),pickupContact,recipientContact,parcelType:String(req.body?.parcelType||'standard').slice(0,60),weightKg,notes:String(req.body?.notes||'').slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,distanceKm,estimatedFareLkr:estimatedFare?.total??null,cashAmount:estimatedFare?.total??null,driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
+    const job={id:id('parcel'),serviceType:'parcel_delivery',vehicleType:tier.id,vehicleLabel:tier.label,customerId:req.user.id,customerName:req.user.fullName,pickupAddress:pickupAddress.slice(0,500),destinationAddress:destinationAddress.slice(0,500),pickupContact,recipientContact,parcelType:String(req.body?.parcelType||'standard').slice(0,60),weightKg,notes:String(req.body?.notes||'').slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,distanceKm,estimatedFareLkr:estimatedFare?.total??null,cashAmount:estimatedFare?.total??null,platformFeeRate:SUPER_ADMIN_COMMISSION_RATE,platformFee:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).superAdminCommission:null,driverPayout:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).netShare:null,driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
     await mutateJobs(state=>{state.jobs.unshift(job);});
     broadcastEvent?.('driver:job_created',{job:safeMobilityJob(job),customerId:job.customerId,driverId:job.driverId});
     return res.status(201).json({job:safeMobilityJob(job,req.user.id)});
@@ -630,13 +648,21 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         job.deliveryPinAttempts = (job.deliveryPinAttempts || 0) + 1;
         return { status: 400, error: 'Incorrect delivery PIN.' };
       }
+      const split = computeCommissionSplit(cashAmount);
       job.status = job.serviceType === 'ride' ? 'completed' : 'delivered';
       job.completedAt = new Date().toISOString();
       job.deliveryVerifiedAt = job.completedAt;
       job.deliveryPinAttempts = 0;
       job.paymentMethod = job.serviceType === 'food_delivery' ? 'cash_on_delivery' : 'cash';
       job.paymentStatus = 'cash_collected';
-      job.cashCollectedAmount = Number(cashAmount.toFixed(2));
+      job.cashCollectedAmount = split.gross;
+      if (!isLinkedGroceryOrder) {
+        job.platformFeeRate = SUPER_ADMIN_COMMISSION_RATE;
+        job.platformFee = split.superAdminCommission;
+        job.platformFeeDue = split.superAdminCommission;
+        job.driverPayout = split.netShare;
+        job.driverNetCash = split.netShare;
+      }
       job.cashCollectedAt = job.completedAt;
       job.cashCollectedBy = req.user.id;
       return { status: 200, job };
@@ -677,12 +703,18 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
                 throw error;
               }
               const now = result.job.completedAt;
+              const orderSplit = computeCommissionSplit(cashAmount);
               order.status = 'delivered';
               order.deliveryStatus = 'delivered';
               order.paymentMethod = 'cash_on_delivery';
               order.paymentStatus = 'cash_collected';
               order.cashCollectionStatus = 'collected';
-              order.cashCollectedAmount = Number(cashAmount.toFixed(2));
+              order.cashCollectedAmount = orderSplit.gross;
+              order.platformFeeRate = SUPER_ADMIN_COMMISSION_RATE;
+              order.platformFee = orderSplit.superAdminCommission;
+              order.platformFeeDue = orderSplit.superAdminCommission;
+              order.providerPayout = orderSplit.netShare;
+              order.providerNetCash = orderSplit.netShare;
               order.cashCollectedAt = now;
               order.cashCollectedBy = req.user.id;
               order.updatedAt = now;
@@ -717,52 +749,69 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         getBookings(),getUsers(),readJobs(),readPersistentState('grocery_orders',groceryOrdersFile,[])
       ]);
       const userNames=new Map(users.map(user=>[user.id,user.fullName||user.name||'Platform user']));
+      const buildCommissionFields = (amountValue, storedFee) => {
+        if (!Number.isFinite(amountValue) || amountValue <= 0) {
+          return { amount: null, superAdminCommission: null, partnerNetAmount: null, commissionRatePercent: 10 };
+        }
+        const feeNum = Number(storedFee);
+        const commission = Number.isFinite(feeNum) && feeNum > 0 ? feeNum : computeCommissionSplit(amountValue).superAdminCommission;
+        const partnerNetAmount = Math.max(0, Number((amountValue - commission).toFixed(2)));
+        return { amount: amountValue, superAdminCommission: commission, partnerNetAmount, commissionRatePercent: 10 };
+      };
       const records=[];
       for(const booking of bookings||[]){
         const amount=Number(booking.baseAmount);
         const cancelled=['cancelled','rejected','refunded'].includes(booking.status);
+        const commissionMeta = buildCommissionFields(amount, booking.platformFee);
         records.push({
           id:booking.id,reference:booking.id,source:'service_booking',serviceType:booking.serviceName||booking.categoryName||'Service booking',
           customerName:booking.customerName||'Customer',collectorName:userNames.get(booking.cashCollectedBy)||null,
-          providerName:booking.providerName||'Provider',amount:Number.isFinite(amount)&&amount>0?amount:null,currency:'LKR',
+          providerName:booking.providerName||'Provider',...commissionMeta,currency:'LKR',
           paymentMethod:'cash',paymentStatus:booking.paymentStatus||(amount>0?'pending_cash':'pending_quote'),
           status:booking.status||'unknown',createdAt:booking.createdAt||booking.bookingDate||null,
           collectedAt:booking.cashCollectedAt||null,collectorRole:booking.cashCollectedByRole||null
         });
-        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected')records[records.length-1].paymentStatus='not_due';
+        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;}
       }
       for(const order of groceryOrders||[]){
         const cancelled=order.status==='cancelled';
+        const orderAmount=Number(order.total);
+        const commissionMeta = buildCommissionFields(orderAmount, order.platformFee);
         records.push({
           id:order.id,reference:order.id,source:'grocery_order',serviceType:'Grocery order',
           customerName:order.customerName||'Customer',collectorName:userNames.get(order.cashCollectedBy)||null,
-          providerName:order.providerName||'Grocery provider',amount:Number.isFinite(Number(order.total))&&Number(order.total)>0?Number(order.total):null,currency:order.currency||'LKR',
+          providerName:order.providerName||'Grocery provider',...commissionMeta,currency:order.currency||'LKR',
           paymentMethod:'cash_on_delivery',paymentStatus:order.paymentStatus||'unpaid',status:order.status||'unknown',
           createdAt:order.createdAt||null,collectedAt:order.cashCollectedAt||null,collectorRole:order.cashCollectedBy?'provider_or_driver':null
         });
-        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected')records[records.length-1].paymentStatus='not_due';
+        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;}
       }
       for(const job of driverState.jobs||[]){
         if(String(job.orderReference||'').startsWith('gord-'))continue;
         const cancelled=['cancelled','failed_attempt','returned'].includes(job.status);
         const amount=Number(job.cashCollectedAmount??job.cashAmount);
+        const commissionMeta = buildCommissionFields(amount, job.platformFee);
         records.push({
           id:job.id,reference:job.id,source:'driver_job',serviceType:job.serviceType==='ride'?'Passenger ride':job.serviceType==='parcel_delivery'?'Parcel delivery':'Food delivery',
           customerName:job.customerName||'Customer',collectorName:job.driverName||userNames.get(job.cashCollectedBy)||null,
-          providerName:job.driverName||'Assigned driver',amount:Number.isFinite(amount)&&amount>0?amount:null,currency:'LKR',
+          providerName:job.driverName||'Assigned driver',...commissionMeta,currency:'LKR',
           paymentMethod:job.paymentMethod||'cash',paymentStatus:job.paymentStatus||'pending_cash',status:job.status||'unknown',
           createdAt:job.createdAt||null,collectedAt:job.cashCollectedAt||null,collectorRole:'driver'
         });
-        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected')records[records.length-1].paymentStatus='not_due';
+        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;}
       }
       records.sort((a,b)=>Date.parse(b.createdAt||'')-Date.parse(a.createdAt||''));
       const collected=records.filter(item=>item.paymentStatus==='cash_collected');
       const pending=records.filter(item=>['pending_cash','unpaid'].includes(item.paymentStatus)&&Number(item.amount)>0);
       return res.json({
-        policy:'cash_only',currency:'LKR',records,
+        policy:'cash_only',currency:'LKR',commissionRatePercent:10,records,
         summary:{
+          commissionRatePercent:10,
           totalCollected:collected.reduce((sum,item)=>sum+Number(item.amount||0),0),
           totalPending:pending.reduce((sum,item)=>sum+Number(item.amount||0),0),
+          superAdminCommissionCollected:collected.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0),
+          superAdminCommissionPending:pending.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0),
+          partnerNetCollected:collected.reduce((sum,item)=>sum+Number(item.partnerNetAmount||0),0),
           collectedCount:collected.length,pendingCount:pending.length,
           totalRecords:records.length
         }

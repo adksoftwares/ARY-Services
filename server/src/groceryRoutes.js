@@ -337,6 +337,8 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               lineTotal: Number((product.price * quantity).toFixed(2))
             }));
             const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
+            const platformFee = Math.round(total * 0.10);
+            const providerPayout = Number((total - platformFee).toFixed(2));
             selected.forEach(({ product, quantity }) => {
               product.stock -= quantity;
               product.updatedAt = new Date().toISOString();
@@ -346,6 +348,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               id: 'gord-' + crypto.randomUUID(), customerId: req.user.id, customerName: req.user.fullName,
               customerPhone: phone, providerId: providerIds[0], providerName: selected[0].product.providerName,
               items, subtotal: total, deliveryFee: 0, total, currency: 'LKR', deliveryAddress,
+              platformFeeRate: 0.10, platformFee, providerPayout,
               notes: String(req.body?.notes || '').trim().slice(0, 500),
               paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid', cashCollectionStatus: 'pending',
               status: 'pending', statusHistory: [{ status: 'pending', at: now, by: req.user.id }],
@@ -430,10 +433,18 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       if (!Number.isFinite(receivedAmount) || receivedAmount <= 0 || Number(receivedAmount.toFixed(2)) !== Number(Number(order.total).toFixed(2))) return { invalidAmount: true, expected: Number(order.total) };
       if (order.paymentStatus === 'cash_collected') return { order, alreadyCollected: true };
       const now = new Date().toISOString();
+      const collectedGross = Number(receivedAmount.toFixed(2));
+      const platformFee = Math.round(collectedGross * 0.10);
+      const providerPayout = Math.max(0, Number((collectedGross - platformFee).toFixed(2)));
       order.paymentMethod = 'cash_on_delivery';
       order.paymentStatus = 'cash_collected';
       order.cashCollectionStatus = 'collected';
-      order.cashCollectedAmount = Number(receivedAmount.toFixed(2));
+      order.cashCollectedAmount = collectedGross;
+      order.platformFeeRate = 0.10;
+      order.platformFee = platformFee;
+      order.platformFeeDue = platformFee;
+      order.providerPayout = providerPayout;
+      order.providerNetCash = providerPayout;
       order.cashCollectedAt = now;
       order.cashCollectedBy = req.user.id;
       order.status = 'delivered';

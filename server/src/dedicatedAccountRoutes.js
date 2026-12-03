@@ -823,9 +823,21 @@ export function registerDedicatedAccountRoutes(app, {
           }
         }
 
+        const grossAmount = Number(job.cashCollectedAmount ?? job.cashAmount ?? job.estimatedFareLkr ?? job.fare ?? 0);
+        const safeGross = Number.isFinite(grossAmount) && grossAmount > 0 ? grossAmount : 0;
+        const superAdminFee = safeGross > 0 ? Math.round(safeGross * 0.10) : 0;
+        const driverNet = safeGross > 0 ? Math.max(0, Number((safeGross - superAdminFee).toFixed(2))) : 0;
         job.status = job.serviceType === 'ride' ? 'completed' : 'delivered';
         job.completedAt = new Date().toISOString();
         job.paymentStatus = 'cash_collected';
+        if (safeGross > 0) {
+          job.cashCollectedAmount = safeGross;
+          job.platformFeeRate = 0.10;
+          job.platformFee = superAdminFee;
+          job.platformFeeDue = superAdminFee;
+          job.driverPayout = driverNet;
+          job.driverNetCash = driverNet;
+        }
         job.updatedAt = new Date().toISOString();
         completedJob = job;
       });
@@ -861,8 +873,20 @@ export function registerDedicatedAccountRoutes(app, {
       const driverState = await getDriverState();
       const myJobs = (driverState.jobs || []).filter(j => j.driverId === req.user.id && (j.status === 'completed' || j.status === 'delivered'));
 
-      const totalEarnings = myJobs.reduce((sum, j) => sum + (Number(j.fare) || Number(j.driverPayout) || 0), 0);
+      const grossEarnings = myJobs.reduce((sum, j) => {
+        const val = Number(j.cashCollectedAmount ?? j.cashAmount ?? j.estimatedFareLkr ?? j.fare ?? 0);
+        return sum + (Number.isFinite(val) && val > 0 ? val : 0);
+      }, 0);
+      const superAdminCommission = myJobs.reduce((sum, j) => {
+        const gross = Number(j.cashCollectedAmount ?? j.cashAmount ?? j.estimatedFareLkr ?? j.fare ?? 0);
+        const fee = Number(j.platformFee ?? (Number.isFinite(gross) && gross > 0 ? Math.round(gross * 0.10) : 0));
+        return sum + (Number.isFinite(fee) && fee >= 0 ? fee : 0);
+      }, 0);
+      const totalEarnings = Math.max(0, Number((grossEarnings - superAdminCommission).toFixed(2)));
       res.json({
+        grossEarnings,
+        superAdminCommission,
+        commissionRatePercent: 10,
         totalEarnings,
         completedTrips: myJobs.length,
         trips: myJobs.slice(0, 20)
@@ -879,35 +903,62 @@ export function registerDedicatedAccountRoutes(app, {
   // GET /api/admin/executive-dashboard - Consolidated Executive Financials & Platform Pulse
   app.get('/api/admin/executive-dashboard', requireAdmin, async (_req, res) => {
     try {
-      const users = await getUsers();
-      const bookings = await getBookings();
-      const driverState = await getDriverState();
+      const [users, bookings, driverState, groceryOrders] = await Promise.all([
+        getUsers(),
+        getBookings(),
+        getDriverState(),
+        getGroceryOrders()
+      ]);
 
       const customers = users.filter(u => u.accountType === 'customer' || !u.accountType);
       const providers = users.filter(u => u.accountType === 'provider');
       const drivers = users.filter(u => u.accountType === 'driver' || (u.roles || []).includes('driver'));
       const admins = users.filter(u => u.accountType === 'admin');
 
-      const totalVolume = bookings.reduce((sum, b) => sum + (Number(b.baseAmount) || 0), 0);
-      const platformFees = bookings
-        .filter(b => b.status === 'completed')
-        .reduce((sum, b) => sum + (Number(b.platformFee) || 0), 0);
+      const commissionFor = (gross, storedFee) => {
+        const g = Number(gross || 0);
+        if (!Number.isFinite(g) || g <= 0) return 0;
+        const s = Number(storedFee);
+        return Number.isFinite(s) && s > 0 ? s : Math.round(g * 0.10);
+      };
+
+      const bookingVolume = bookings.reduce((sum, b) => sum + (Number(b.baseAmount) || 0), 0);
+      const groceryVolume = groceryOrders.filter(o => o.status !== 'cancelled').reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+      const driverVolume = (driverState.jobs || [])
+        .filter(j => !String(j.orderReference || '').startsWith('gord-') && !['cancelled', 'failed_attempt', 'returned'].includes(j.status))
+        .reduce((sum, j) => sum + (Number(j.cashCollectedAmount ?? j.cashAmount ?? j.estimatedFareLkr ?? 0) || 0), 0);
+      const totalVolume = Number((bookingVolume + groceryVolume + driverVolume).toFixed(2));
+
+      const completedBookingsFees = bookings
+        .filter(b => b.status === 'completed' || b.paymentStatus === 'cash_collected')
+        .reduce((sum, b) => sum + commissionFor(b.baseAmount, b.platformFee), 0);
+      const collectedGroceryFees = groceryOrders
+        .filter(o => o.status === 'delivered' || o.paymentStatus === 'cash_collected')
+        .reduce((sum, o) => sum + commissionFor(o.cashCollectedAmount ?? o.total, o.platformFee), 0);
+      const completedDriverFees = (driverState.jobs || [])
+        .filter(j => !String(j.orderReference || '').startsWith('gord-') && (['completed', 'delivered'].includes(j.status) || j.paymentStatus === 'cash_collected'))
+        .reduce((sum, j) => sum + commissionFor(j.cashCollectedAmount ?? j.cashAmount, j.platformFee), 0);
+      const platformFees = Number((completedBookingsFees + collectedGroceryFees + completedDriverFees).toFixed(2));
 
       const escrowLocked = bookings
         .filter(b => ['accepted', 'in_progress', 'quoted'].includes(b.status))
         .reduce((sum, b) => sum + (Number(b.baseAmount) || 0), 0);
 
-      const totalSettled = bookings
-        .filter(b => b.status === 'completed')
-        .reduce((sum, b) => sum + (Number(b.providerPayout) || Number(b.baseAmount) || 0), 0);
+      const totalSettled = Math.max(0, Number((
+        bookings.filter(b => b.status === 'completed').reduce((sum, b) => sum + (Number(b.providerPayout) || (Number(b.baseAmount || 0) - commissionFor(b.baseAmount, b.platformFee))), 0) +
+        groceryOrders.filter(o => o.status === 'delivered').reduce((sum, o) => sum + (Number(o.providerPayout) || (Number(o.total || 0) - commissionFor(o.total, o.platformFee))), 0) +
+        (driverState.jobs || []).filter(j => !String(j.orderReference || '').startsWith('gord-') && ['completed', 'delivered'].includes(j.status)).reduce((sum, j) => sum + (Number(j.driverPayout) || (Number(j.cashCollectedAmount ?? j.cashAmount ?? 0) - commissionFor(j.cashCollectedAmount ?? j.cashAmount, j.platformFee))), 0)
+      ).toFixed(2)));
 
       const activeDisputes = bookings.filter(b => b.status === 'disputed' || b.disputeStatus === 'opened').length;
       const activeDispatches = (driverState.jobs || []).filter(j => ['assigned', 'in_transit', 'picking_up'].includes(j.status)).length;
 
       const executive = {
         financials: {
+          commissionRatePercent: 10,
           totalVolume,
           platformFees,
+          superAdminCommission: platformFees,
           escrowLocked,
           totalSettled
         },

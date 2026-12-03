@@ -97,13 +97,13 @@ export default function ProviderWallet({
           padding: '18px 20px'
         }}>
           <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-neutral-600, #475569)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Banknote size={16} color="#64748b" /> Platform Commission on Collected Cash
+            <Banknote size={16} color="#64748b" /> Super Admin Commission (10%)
           </span>
           <div style={{ fontSize: '1.9rem', fontWeight: 800, color: 'var(--color-neutral-800, #1e293b)', marginTop: 6, letterSpacing: '-0.02em' }}>
             LKR {totalPlatformFees.toLocaleString()}
           </div>
           <small style={{ fontSize: '0.75rem', color: 'var(--color-neutral-500, #64748b)' }}>
-            Calculated from bookings where the provider confirmed cash received.
+            10% Super Admin share on cash received by the partner (90% net partner share).
           </small>
         </Card>
       </div>
@@ -122,7 +122,7 @@ export default function ProviderWallet({
       }}>
         <Info size={18} color="var(--color-brand-600, #174d3d)" style={{ flexShrink: 0 }} />
         <div>
-          <b>Booking financial breakdown:</b> Commission and provider payout values are shown only when supplied by the booking or ledger records. Rates and settlement timing depend on the recorded transaction; this screen does not initiate transfers.
+          <b>Revenue &amp; 10% Super Admin Split:</b> Every incoming platform payment allocates a <b>10% Super Admin share</b> and <b>90% partner net payout</b> based on recorded booking or order totals.
         </div>
       </div>
 

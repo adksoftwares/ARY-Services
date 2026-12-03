@@ -29,6 +29,13 @@ export default function DriverEarningsSummary({
     const fare = Number(job.cashCollectedAmount ?? job.cashAmount ?? job.estimatedFareLkr ?? job.fare ?? job.baseCharge);
     return sum + (Number.isFinite(fare) && fare >= 0 ? fare : 0);
   }, 0), [safeCompletedJobs]);
+  const totalSuperAdminCommission = useMemo(() => safeCompletedJobs.reduce((sum, job) => {
+    const fare = Number(job.cashCollectedAmount ?? job.cashAmount ?? job.estimatedFareLkr ?? job.fare ?? job.baseCharge);
+    const safeFare = Number.isFinite(fare) && fare >= 0 ? fare : 0;
+    const fee = Number.isFinite(Number(job.platformFee)) ? Number(job.platformFee) : Math.round(safeFare * 0.10);
+    return sum + fee;
+  }, 0), [safeCompletedJobs]);
+  const netDriverEarnings = Math.max(0, totalEarnings - totalSuperAdminCommission);
   const filteredHistory = useMemo(() => {
     const query = historySearch.trim().toLocaleLowerCase();
     return safeCompletedJobs.filter(job => {
@@ -94,14 +101,43 @@ export default function DriverEarningsSummary({
               <DollarSign size={16} />
             </div>
             <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-brand-800, #154636)' }}>
-              Recorded Fares
+              Driver Net (90%)
             </span>
           </div>
           <div style={{ fontSize: '1.7rem', fontWeight: 800, color: 'var(--color-brand-700, #174d3d)', letterSpacing: '-0.02em' }}>
-            LKR {totalEarnings.toLocaleString()}
+            LKR {netDriverEarnings.toLocaleString()}
           </div>
           <small style={{ fontSize: '0.72rem', color: 'var(--color-brand-700, #1b5e4b)' }}>
-            Completed-job fare records; this is not a bank payout confirmation.
+            Gross LKR {totalEarnings.toLocaleString()} · 10% Super Admin fee LKR {totalSuperAdminCommission.toLocaleString()}
+          </small>
+        </Card>
+
+        <Card style={{
+          background: 'var(--color-surface, #fff)',
+          padding: '16px 18px',
+          border: '1px solid var(--color-border-subtle, #e2e8f0)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+            <div style={{
+              width: 30,
+              height: 30,
+              borderRadius: 'var(--radius-sm, 6px)',
+              background: 'var(--color-warning-50, #fffbeb)',
+              color: 'var(--color-warning-700, #b45309)',
+              display: 'grid',
+              placeItems: 'center'
+            }}>
+              <DollarSign size={16} />
+            </div>
+            <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--color-neutral-600, #475569)' }}>
+              Super Admin Fee (10%)
+            </span>
+          </div>
+          <div style={{ fontSize: '1.7rem', fontWeight: 800, color: 'var(--color-warning-700, #b45309)', letterSpacing: '-0.02em' }}>
+            LKR {totalSuperAdminCommission.toLocaleString()}
+          </div>
+          <small style={{ fontSize: '0.72rem', color: 'var(--color-neutral-500, #64748b)' }}>
+            10% platform commission across completed trips
           </small>
         </Card>
 
@@ -215,6 +251,11 @@ export default function DriverEarningsSummary({
                       <b style={{ fontSize: '0.95rem', color: 'var(--color-success-700, #047857)' }}>
                         {fare != null ? `LKR ${fare.toLocaleString()}` : 'Fare not recorded'}
                       </b>
+                      {fare != null ? (
+                        <div style={{ fontSize: '0.72rem', color: 'var(--color-neutral-600, #475569)' }}>
+                          Net LKR {(fare - (Number.isFinite(Number(job.platformFee)) ? Number(job.platformFee) : Math.round(fare * 0.10))).toLocaleString()} · 10% fee LKR {(Number.isFinite(Number(job.platformFee)) ? Number(job.platformFee) : Math.round(fare * 0.10)).toLocaleString()}
+                        </div>
+                      ) : null}
                       <div style={{ fontSize: '0.72rem', color: 'var(--color-neutral-400, #94a3b8)' }}>
                         {job.updatedAt || job.createdAt ? (Number.isFinite(new Date(job.updatedAt || job.createdAt).getTime()) ? new Date(job.updatedAt || job.createdAt).toLocaleString() : 'Time unavailable') : 'Time unavailable'}
                       </div>

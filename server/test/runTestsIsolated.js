@@ -58,6 +58,7 @@ try {
   await runTest('test/persistentStateFile.js');
   await runTest('test/mobilityPinSecurity.js');
   await runTest('test/mobilityFareDistance.js');
+  await runTest('test/superAdminCommission.js');
   await runTest('test/dedicatedAccountRoutes.js');
   console.log('\n🎉 ALL INTEGRATION TESTS COMPLETED SUCCESSFULLY IN ISOLATED SANDBOX!\n');
 } finally {

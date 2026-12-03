@@ -438,6 +438,17 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
     }, 0);
   }, [todayCompletedJobs]);
 
+  const todaySuperAdminCommission = useMemo(() => {
+    return todayCompletedJobs.reduce((sum, j) => {
+      const gross = Number(j.cashCollectedAmount ?? j.cashAmount ?? j.estimatedFareLkr ?? j.fare ?? j.baseCharge ?? 0);
+      const safeGross = Number.isFinite(gross) && gross > 0 ? gross : 0;
+      const fee = Number.isFinite(Number(j.platformFee)) ? Number(j.platformFee) : Math.round(safeGross * 0.10);
+      return sum + fee;
+    }, 0);
+  }, [todayCompletedJobs]);
+
+  const todayNetEarnings = Math.max(0, todayEarnings - todaySuperAdminCommission);
+
   const gpsInfo = getGpsFreshness(presence.updatedAt, presence.accuracyM);
 
   return (
@@ -753,6 +764,9 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
               <div className="driver-stat-value highlight-green">
                 LKR {todayEarnings.toLocaleString()}
               </div>
+              <small style={{ fontSize: '0.72rem', color: 'var(--color-neutral-500, #64748b)' }}>
+                Net (90%): LKR {todayNetEarnings.toLocaleString()} · 10% Super Admin: LKR {todaySuperAdminCommission.toLocaleString()}
+              </small>
             </div>
             <div className="driver-stat-card">
               <span className="driver-stat-label">Completed</span>
