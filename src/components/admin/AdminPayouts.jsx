@@ -31,6 +31,8 @@ export default function AdminPayouts({
   const [recordingProviderId, setRecordingProviderId] = useState(null);
   const [payoutSearch, setPayoutSearch] = useState('');
   const [payoutFilter, setPayoutFilter] = useState('all');
+  const [commissionPolicy, setCommissionPolicy] = useState(null);
+  const [commissionPolicyError, setCommissionPolicyError] = useState('');
   const minThreshold = 1000;
 
   async function loadPayoutPreview() {
@@ -66,6 +68,23 @@ export default function AdminPayouts({
   }
 
   useEffect(() => { loadPayoutPreview(); }, [currentUser?.token]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCommissionPolicy() {
+      if (!currentUser?.token) return;
+      try {
+        const response = await fetch(`${API_BASE}/admin/commission-policy`, { headers: { Authorization: `Bearer ${currentUser.token}` } });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not load commission rates.');
+        if (!cancelled) { setCommissionPolicy(data); setCommissionPolicyError(''); }
+      } catch (error) {
+        if (!cancelled) setCommissionPolicyError(error.message || 'Could not load commission rates.');
+      }
+    }
+    loadCommissionPolicy();
+    return () => { cancelled = true; };
+  }, [currentUser?.token]);
   const pendingSettlements = preview.candidates || [];
   const eligibleSettlements = pendingSettlements.filter(item => item.balance >= minThreshold && item.bankDetailsComplete);
   const totalEligibleAmount = eligibleSettlements.reduce((sum, item) => sum + item.balance, 0);
@@ -132,6 +151,33 @@ export default function AdminPayouts({
 
   return (
     <div className="admin-payouts-view" style={{ display: 'grid', gap: '16px' }}>
+      <Card style={{ padding: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--color-neutral-900, #0f172a)' }}>ARY Commission Policy</h3>
+            <p style={{ margin: '4px 0 0', color: 'var(--color-neutral-500, #64748b)', fontSize: '0.8rem' }}>Commission is paid by the provider or driver. Customers pay no separate ARY platform fee.</p>
+          </div>
+          <Badge variant={commissionPolicy?.campaign?.active ? 'success' : 'info'} dot={false}>
+            {commissionPolicy?.campaign?.pendingStart ? 'Launch offer starts with first priced transaction' : commissionPolicy?.campaign?.active ? '3-month launch offer active' : 'Standard rates active'}
+          </Badge>
+        </div>
+        {commissionPolicyError && <p role="alert" style={{ color: 'var(--color-danger-700, #b91c1c)', fontSize: '0.82rem' }}>{commissionPolicyError}</p>}
+        {commissionPolicy?.rates?.length > 0 && (
+          <div style={{ overflowX: 'auto', marginTop: 14 }}>
+            <table style={{ width: '100%', minWidth: 520, borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--color-neutral-500, #64748b)' }}>
+                <th style={{ padding: '9px 10px' }}>Service</th><th style={{ padding: '9px 10px' }}>Launch (3 months)</th><th style={{ padding: '9px 10px' }}>Standard</th><th style={{ padding: '9px 10px' }}>Current</th>
+              </tr></thead>
+              <tbody>{commissionPolicy.rates.map(rate => (
+                <tr key={rate.category} style={{ borderTop: '1px solid var(--color-border-subtle, #e2e8f0)' }}>
+                  <td style={{ padding: '10px' }}>{rate.label}</td><td style={{ padding: '10px' }}>{rate.launchRate}%</td><td style={{ padding: '10px' }}>{rate.standardRate}%</td><td style={{ padding: '10px', fontWeight: 800 }}>{rate.activeRate}%</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        {commissionPolicy?.campaign?.startedAt && <p style={{ margin: '10px 0 0', fontSize: '0.76rem', color: 'var(--color-neutral-500, #64748b)' }}>Launch period: {new Date(commissionPolicy.campaign.startedAt).toLocaleDateString('en-LK')} – {new Date(commissionPolicy.campaign.endsAt).toLocaleDateString('en-LK')}</p>}
+      </Card>
       {/* 1. Manual Bank Transfer Control */}
       <Card style={{ padding: '22px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
