@@ -612,6 +612,13 @@ export default function ProviderJobs({
                               }}><CheckCheck size={14} /> Confirm Cash Received</Button>
                             </div>
                           )}
+                          {Number(b.platformFee || 0) > 0 && (
+                            <div style={{ padding: '9px 11px', borderRadius: 8, background: 'var(--color-surface-subtle, #f8fafc)', border: '1px solid var(--color-border-subtle, #e2e8f0)', fontSize: '0.78rem', color: 'var(--color-neutral-700, #334155)' }}>
+                              ARY commission ({Number(b.commissionRate || 0)}%): <b>LKR {Number(b.platformFee).toLocaleString('en-LK')}</b>
+                              {b.paymentStatus === 'cash_collected' ? ' · Payable to ARY' : ' · Due after cash collection'}
+                              <span style={{ display: 'block', marginTop: 3, color: 'var(--color-neutral-500, #64748b)' }}>Your amount after commission: LKR {Number(b.providerPayout ?? (Number(b.baseAmount || 0) - Number(b.platformFee || 0))).toLocaleString('en-LK')}</span>
+                            </div>
+                          )}
                         </div>
                       )}
 

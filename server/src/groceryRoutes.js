@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mutatePersistentState, mutatePersistentStates, readPersistentState } from './storage.js';
+import { calculateCommission } from './commissionPolicy.js';
 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -321,7 +322,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
           collection: COLLECTION,
           fallbackFile: dataFile,
           fallbackValue: EMPTY_PRODUCTS,
-          mutator: products => {
+          mutator: async products => {
             if (!Array.isArray(products)) throw new Error('Grocery inventory storage is invalid.');
             const selected = [...quantities].map(([productId, quantity]) => {
               const product = products.find(item => item.id === productId && item.isAvailable === true);
@@ -337,6 +338,9 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               lineTotal: Number((product.price * quantity).toFixed(2))
             }));
             const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
+            const commission = total > 0
+              ? await calculateCommission({ amount: Math.round(total), source: 'grocery' })
+              : { rate: 0, category: 'grocery', fee: 0, providerNet: 0, campaign: null };
             selected.forEach(({ product, quantity }) => {
               product.stock -= quantity;
               product.updatedAt = new Date().toISOString();
@@ -346,6 +350,9 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               id: 'gord-' + crypto.randomUUID(), customerId: req.user.id, customerName: req.user.fullName,
               customerPhone: phone, providerId: providerIds[0], providerName: selected[0].product.providerName,
               items, subtotal: total, deliveryFee: 0, total, currency: 'LKR', deliveryAddress,
+              commissionRate: commission.rate, commissionCategory: commission.category,
+              platformFee: commission.fee, platformFeeDue: 0, providerNetAmount: commission.providerNet,
+              commissionCampaign: commission.campaign, commissionPayer: 'provider',
               notes: String(req.body?.notes || '').trim().slice(0, 500),
               paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid', cashCollectionStatus: 'pending',
               status: 'pending', statusHistory: [{ status: 'pending', at: now, by: req.user.id }],
@@ -436,6 +443,8 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       order.cashCollectedAmount = Number(receivedAmount.toFixed(2));
       order.cashCollectedAt = now;
       order.cashCollectedBy = req.user.id;
+      order.platformFeeDue = Number(order.platformFee || 0);
+      order.providerNetCash = Math.max(0, receivedAmount - Number(order.platformFee || 0));
       order.status = 'delivered';
       order.deliveryStatus = 'customer_pickup';
       order.updatedAt = now;

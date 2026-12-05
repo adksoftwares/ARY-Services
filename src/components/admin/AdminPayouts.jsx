@@ -10,7 +10,8 @@ import {
   FileSpreadsheet,
   AlertCircle,
   Clock,
-  ArrowRight
+  ArrowRight,
+  RefreshCw
 } from 'lucide-react';
 import { Card, Badge, Button, EmptyState, Modal, ConfirmDialog } from '../../design-system';
 import { API_BASE } from '../../config';
@@ -31,6 +32,12 @@ export default function AdminPayouts({
   const [recordingProviderId, setRecordingProviderId] = useState(null);
   const [payoutSearch, setPayoutSearch] = useState('');
   const [payoutFilter, setPayoutFilter] = useState('all');
+  const [commissionPolicy, setCommissionPolicy] = useState(null);
+  const [commissionPolicyError, setCommissionPolicyError] = useState('');
+  const [commissionRequests, setCommissionRequests] = useState([]);
+  const [commissionRequestsLoading, setCommissionRequestsLoading] = useState(false);
+  const [commissionRequestsError, setCommissionRequestsError] = useState('');
+  const [reviewingCommissionId, setReviewingCommissionId] = useState(null);
   const minThreshold = 1000;
 
   async function loadPayoutPreview() {
@@ -66,6 +73,69 @@ export default function AdminPayouts({
   }
 
   useEffect(() => { loadPayoutPreview(); }, [currentUser?.token]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCommissionPolicy() {
+      if (!currentUser?.token) return;
+      try {
+        const response = await fetch(`${API_BASE}/admin/commission-policy`, { headers: { Authorization: `Bearer ${currentUser.token}` } });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not load commission rates.');
+        if (!cancelled) { setCommissionPolicy(data); setCommissionPolicyError(''); }
+      } catch (error) {
+        if (!cancelled) setCommissionPolicyError(error.message || 'Could not load commission rates.');
+      }
+    }
+    loadCommissionPolicy();
+    return () => { cancelled = true; };
+  }, [currentUser?.token]);
+  const loadCommissionRequests = async () => {
+    if (!currentUser?.token) return;
+    setCommissionRequestsLoading(true);
+    setCommissionRequestsError('');
+    try {
+      const response = await fetch(`${API_BASE}/admin/commission-settlements`, { headers: { Authorization: `Bearer ${currentUser.token}` } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not load commission transfer requests.');
+      setCommissionRequests(Array.isArray(data.requests) ? data.requests : []);
+    } catch (error) {
+      setCommissionRequestsError(error.message || 'Could not load commission transfer requests.');
+    } finally {
+      setCommissionRequestsLoading(false);
+    }
+  };
+
+  useEffect(() => { loadCommissionRequests(); }, [currentUser?.token]);
+
+  async function reviewCommissionRequest(requestId, decision) {
+    if (!currentUser?.token || reviewingCommissionId) return;
+    const reviewNote = window.prompt(decision === 'approve'
+      ? 'Confirm you have checked the ARY bank statement and the credit is received. Add an optional note:'
+      : 'Enter the reason for rejecting this transfer reference:');
+    if (reviewNote === null) return;
+    if (decision === 'reject' && !reviewNote.trim()) {
+      setCommissionRequestsError('Add a reason before rejecting a transfer request.');
+      return;
+    }
+    setReviewingCommissionId(requestId);
+    setCommissionRequestsError('');
+    try {
+      const response = await fetch(`${API_BASE}/admin/commission-settlements/${encodeURIComponent(requestId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body: JSON.stringify({ decision, reviewNote })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not review commission transfer.');
+      await loadCommissionRequests();
+    } catch (error) {
+      setCommissionRequestsError(error.message || 'Could not review commission transfer.');
+    } finally {
+      setReviewingCommissionId(null);
+    }
+  }
+
   const pendingSettlements = preview.candidates || [];
   const eligibleSettlements = pendingSettlements.filter(item => item.balance >= minThreshold && item.bankDetailsComplete);
   const totalEligibleAmount = eligibleSettlements.reduce((sum, item) => sum + item.balance, 0);
@@ -132,6 +202,66 @@ export default function AdminPayouts({
 
   return (
     <div className="admin-payouts-view" style={{ display: 'grid', gap: '16px' }}>
+      <Card style={{ padding: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Provider & Driver Commission Transfers</h3>
+            <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--color-neutral-500, #64748b)' }}>Match each submitted reference against ARY's bank statement before verifying payment.</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={loadCommissionRequests} loading={commissionRequestsLoading}><RefreshCw size={14} /> Refresh requests</Button>
+        </div>
+        {commissionRequestsError && <p role="alert" style={{ color: 'var(--color-danger-700, #b91c1c)', fontSize: '0.82rem' }}>{commissionRequestsError}</p>}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginTop: 12 }}>
+          <div style={{ padding: 11, borderRadius: 8, background: 'var(--color-surface-subtle, #f8fafc)' }}><small>Pending requests</small><div style={{ fontSize: '1.2rem', fontWeight: 800 }}>{commissionRequests.filter(item => item.status === 'pending').length}</div></div>
+          <div style={{ padding: 11, borderRadius: 8, background: 'var(--color-surface-subtle, #f8fafc)' }}><small>Pending amount</small><div style={{ fontSize: '1.2rem', fontWeight: 800 }}>LKR {commissionRequests.filter(item => item.status === 'pending').reduce((sum, item) => sum + Number(item.amount || 0), 0).toLocaleString('en-LK')}</div></div>
+        </div>
+        {commissionRequests.filter(item => item.status === 'pending').length === 0 ? (
+          <p style={{ color: 'var(--color-neutral-500, #64748b)', fontSize: '0.84rem', marginBottom: 0 }}>{commissionRequestsLoading ? 'Loading transfer requests…' : 'No commission transfers are waiting for review.'}</p>
+        ) : (
+          <div style={{ display: 'grid', gap: 9, marginTop: 13 }}>
+            {commissionRequests.filter(item => item.status === 'pending').map(item => (
+              <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: 12, border: '1px solid var(--color-border-subtle, #e2e8f0)', borderRadius: 9 }}>
+                <div style={{ minWidth: 190, flex: 1 }}>
+                  <b>{item.partnerName}</b> <Badge variant="info" dot={false}>{item.partnerType}</Badge>
+                  <div style={{ fontSize: '0.8rem', marginTop: 3 }}>LKR {Number(item.amount || 0).toLocaleString('en-LK')} · Bank ref: <code>{item.bankReference}</code></div>
+                  <small style={{ color: 'var(--color-neutral-500, #64748b)' }}>Submitted {item.submittedAt ? new Date(item.submittedAt).toLocaleString('en-LK') : '—'}</small>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Button size="sm" variant="primary" disabled={reviewingCommissionId !== null} loading={reviewingCommissionId === item.id} onClick={() => reviewCommissionRequest(item.id, 'approve')}><CheckCircle2 size={14} /> Verify bank credit</Button>
+                  <Button size="sm" variant="danger" disabled={reviewingCommissionId !== null} onClick={() => reviewCommissionRequest(item.id, 'reject')}>Reject</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Card style={{ padding: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--color-neutral-900, #0f172a)' }}>ARY Commission Policy</h3>
+            <p style={{ margin: '4px 0 0', color: 'var(--color-neutral-500, #64748b)', fontSize: '0.8rem' }}>Commission is paid by the provider or driver. Customers pay no separate ARY platform fee.</p>
+          </div>
+          <Badge variant={commissionPolicy?.campaign?.active ? 'success' : 'info'} dot={false}>
+            {commissionPolicy?.campaign?.pendingStart ? 'Launch offer starts with first priced transaction' : commissionPolicy?.campaign?.active ? '3-month launch offer active' : 'Standard rates active'}
+          </Badge>
+        </div>
+        {commissionPolicyError && <p role="alert" style={{ color: 'var(--color-danger-700, #b91c1c)', fontSize: '0.82rem' }}>{commissionPolicyError}</p>}
+        {commissionPolicy?.rates?.length > 0 && (
+          <div style={{ overflowX: 'auto', marginTop: 14 }}>
+            <table style={{ width: '100%', minWidth: 520, borderCollapse: 'collapse', fontSize: '0.84rem' }}>
+              <thead><tr style={{ textAlign: 'left', color: 'var(--color-neutral-500, #64748b)' }}>
+                <th style={{ padding: '9px 10px' }}>Service</th><th style={{ padding: '9px 10px' }}>Launch (3 months)</th><th style={{ padding: '9px 10px' }}>Standard</th><th style={{ padding: '9px 10px' }}>Current</th>
+              </tr></thead>
+              <tbody>{commissionPolicy.rates.map(rate => (
+                <tr key={rate.category} style={{ borderTop: '1px solid var(--color-border-subtle, #e2e8f0)' }}>
+                  <td style={{ padding: '10px' }}>{rate.label}</td><td style={{ padding: '10px' }}>{rate.launchRate}%</td><td style={{ padding: '10px' }}>{rate.standardRate}%</td><td style={{ padding: '10px', fontWeight: 800 }}>{rate.activeRate}%</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+        {commissionPolicy?.campaign?.startedAt && <p style={{ margin: '10px 0 0', fontSize: '0.76rem', color: 'var(--color-neutral-500, #64748b)' }}>Launch period: {new Date(commissionPolicy.campaign.startedAt).toLocaleDateString('en-LK')} – {new Date(commissionPolicy.campaign.endsAt).toLocaleDateString('en-LK')}</p>}
+      </Card>
       {/* 1. Manual Bank Transfer Control */}
       <Card style={{ padding: '22px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
