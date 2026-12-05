@@ -14,6 +14,7 @@ import {
   DollarSign
 } from 'lucide-react';
 import { Card, Badge, Button, StatusPill, EmptyState, SegmentedControl } from '../../design-system';
+import PartnerCommissionSettlement from '../common/PartnerCommissionSettlement';
 
 export default function ProviderWallet({
   bookings = [],
