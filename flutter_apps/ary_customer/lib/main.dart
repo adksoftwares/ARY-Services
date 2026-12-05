@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import 'screens/mart_screen.dart';
 import 'screens/ride_screen.dart';
+import 'screens/services_screen.dart';
 import 'services/ary_api.dart';
 
 void main() async {
@@ -41,11 +43,49 @@ class _CustomerShellState extends State<CustomerShell> {
   int _tabIndex = 0;
   String? _destLabel;
   LatLng? _destCoords;
+  String _servicesCategory = 'all';
+  String _servicesQuery = '';
+  int _activitySection = 0; // 0: Services, 1: Rides, 2: Mart
+
+  List<dynamic> _featuredProviders = [];
+  bool _loadingProviders = true;
+  final TextEditingController _homeSearchCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFeaturedProviders();
+  }
+
+  @override
+  void dispose() {
+    _homeSearchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadFeaturedProviders() async {
+    setState(() => _loadingProviders = true);
+    try {
+      final list = await AryCustomerApi.fetchProviders();
+      if (mounted) setState(() => _featuredProviders = list);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingProviders = false);
+    }
+  }
 
   void _openRides({SriLankaPlace? preset}) {
     setState(() {
       _destLabel = preset?.name;
       _destCoords = preset != null ? LatLng(preset.lat, preset.lng) : null;
+      _tabIndex = 2;
+    });
+  }
+
+  void _openServices({String category = 'all', String query = ''}) {
+    setState(() {
+      _servicesCategory = category;
+      _servicesQuery = query;
       _tabIndex = 1;
     });
   }
@@ -79,7 +119,7 @@ class _CustomerShellState extends State<CustomerShell> {
                     if (mounted) setState(() {});
                   } catch (e) {
                     if (ctx.mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
+                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
                     }
                   }
                 },
@@ -100,11 +140,27 @@ class _CustomerShellState extends State<CustomerShell> {
         index: _tabIndex,
         children: [
           _buildHomeTab(isSignedIn),
+          ServicesScreen(
+            initialCategory: _servicesCategory,
+            initialQuery: _servicesQuery,
+            onRequireLogin: _showLoginDialog,
+            onBookingCreated: () => setState(() {
+              _activitySection = 0;
+              _tabIndex = 4;
+            }),
+          ),
           RideScreen(
             key: ValueKey('${_destLabel ?? 'none'}_${_destCoords?.latitude ?? 0}'),
             onRequireLogin: _showLoginDialog,
             initialDestinationLabel: _destLabel,
             initialDestinationCoords: _destCoords,
+          ),
+          MartScreen(
+            onRequireLogin: _showLoginDialog,
+            onOrderPlaced: () => setState(() {
+              _activitySection = 2;
+              _tabIndex = 4;
+            }),
           ),
           _buildActivityTab(isSignedIn),
         ],
@@ -114,7 +170,9 @@ class _CustomerShellState extends State<CustomerShell> {
         onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.handyman_outlined), selectedIcon: Icon(Icons.handyman), label: 'Services'),
           NavigationDestination(icon: Icon(Icons.directions_car_outlined), selectedIcon: Icon(Icons.directions_car), label: 'Rides'),
+          NavigationDestination(icon: Icon(Icons.shopping_bag_outlined), selectedIcon: Icon(Icons.shopping_bag), label: 'Mart'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
         ],
       ),
@@ -123,87 +181,199 @@ class _CustomerShellState extends State<CustomerShell> {
 
   Widget _buildHomeTab(bool isSignedIn) {
     return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('ARY Services', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF174D3D))),
-              isSignedIn
-                  ? ActionChip(
-                      avatar: const Icon(Icons.verified_user, size: 16, color: Color(0xFF15803D)),
-                      label: Text((AryCustomerApi.currentUser?['fullName'] ?? 'Customer').toString()),
-                      onPressed: () async {
-                        await AryCustomerApi.clearSession();
-                        setState(() {});
-                      },
-                    )
-                  : ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
-                      onPressed: _showLoginDialog,
-                      child: const Text('Sign In'),
+      child: RefreshIndicator(
+        onRefresh: _loadFeaturedProviders,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('ARY Services', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF174D3D))),
+                    Text('Verified Sri Lankan Pros · Rides · Mart', style: TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600)),
+                  ],
+                ),
+                isSignedIn
+                    ? ActionChip(
+                        avatar: const Icon(Icons.verified_user, size: 16, color: Color(0xFF15803D)),
+                        label: Text((AryCustomerApi.currentUser?['fullName'] ?? 'Customer').toString()),
+                        onPressed: () async {
+                          await AryCustomerApi.clearSession();
+                          setState(() {});
+                        },
+                      )
+                    : ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
+                        onPressed: _showLoginDialog,
+                        child: const Text('Sign In'),
+                      ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            // Super-app Ride Where-to Pill
+            InkWell(
+              onTap: () => _openRides(),
+              borderRadius: BorderRadius.circular(99),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8)],
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.search, color: Color(0xFF174D3D)),
+                    const SizedBox(width: 10),
+                    const Expanded(child: Text('Where to? Book Tuk, Bike or Car', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700))),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(color: const Color(0xFF15803D), borderRadius: BorderRadius.circular(99)),
+                      child: const Text('🛺 Ride', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
                     ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          InkWell(
-            onTap: () => _openRides(),
-            borderRadius: BorderRadius.circular(99),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(99),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8)],
+                  ],
+                ),
               ),
-              child: Row(
-                children: [
-                  const Icon(Icons.search, color: Color(0xFF174D3D)),
-                  const SizedBox(width: 10),
-                  const Expanded(child: Text('Where to?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(color: const Color(0xFF15803D), borderRadius: BorderRadius.circular(99)),
-                    child: const Text('🛺 Book Ride', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+            ),
+            const SizedBox(height: 14),
+            // 4 Core Super-App Tiles
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 4,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 0.9,
+              children: [
+                _serviceTile('🔧', 'Services', 'Home & Care', () => _openServices(category: 'all')),
+                _serviceTile('🛺', 'Rides', 'Tuk · Bike · Car', () => _openRides()),
+                _serviceTile('🍔', 'Food', 'Shops & Meals', () => _openServices(category: 'food-shops')),
+                _serviceTile('🛒', 'Mart', 'Fresh groceries', () => setState(() => _tabIndex = 3)),
+              ],
+            ),
+            const SizedBox(height: 18),
+            // Core Home Services Categories Section
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Home & Local Services', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                TextButton(onPressed: () => _openServices(category: 'all'), child: const Text('See All')),
+              ],
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _homeSearchCtrl,
+                    onSubmitted: (val) => _openServices(category: 'all', query: val),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search),
+                      hintText: 'Search electrician, plumber, AC, salon...',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
                   ),
-                ],
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white, minimumSize: const Size(56, 46)),
+                  onPressed: () => _openServices(category: 'all', query: _homeSearchCtrl.text),
+                  child: const Text('Find'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 4,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+              childAspectRatio: 0.88,
+              children: [
+                _categoryTile(Icons.bolt_rounded, 'Electrician', 'Wiring & Fans', const Color(0xFFD97706), () => _openServices(category: 'electrical-repair')),
+                _categoryTile(Icons.water_drop_rounded, 'Plumbing', 'Pipes & Taps', const Color(0xFF0284C7), () => _openServices(category: 'plumbing')),
+                _categoryTile(Icons.cleaning_services_rounded, 'AC & Repair', 'Cleaning & Fix', const Color(0xFF7C3AED), () => _openServices(category: 'other-services')),
+                _categoryTile(Icons.spa_rounded, 'Beauty', 'Salon & Care', const Color(0xFFDB2777), () => _openServices(category: 'beauty-personal-care')),
+              ],
+            ),
+            const SizedBox(height: 18),
+            // Verified Providers Near You
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Verified Pros Near You', style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900)),
+                TextButton(onPressed: _loadFeaturedProviders, child: const Text('Refresh')),
+              ],
+            ),
+            if (_loadingProviders)
+              const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
+            else if (_featuredProviders.isEmpty)
+              Card(
+                elevation: 0,
+                child: ListTile(
+                  title: const Text('Explore all service technicians'),
+                  subtitle: const Text('Tap Services tab to browse categories'),
+                  trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+                  onTap: () => _openServices(),
+                ),
+              )
+            else
+              ..._featuredProviders.take(4).whereType<Map>().map((raw) {
+                final p = Map<String, dynamic>.from(raw);
+                return Card(
+                  elevation: 0,
+                  color: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: const Color(0xFFD9EBE1),
+                      child: Text(
+                        (p['fullName'] ?? 'P').toString().substring(0, 1).toUpperCase(),
+                        style: const TextStyle(color: Color(0xFF174D3D), fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                    title: Row(
+                      children: [
+                        Flexible(child: Text((p['fullName'] ?? 'Partner').toString(), style: const TextStyle(fontWeight: FontWeight.w800), overflow: TextOverflow.ellipsis)),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.verified, size: 15, color: Color(0xFF15803D)),
+                      ],
+                    ),
+                    subtitle: Text('${p['categoryName'] ?? 'Services'} · ${p['location'] ?? 'Sri Lanka'}'),
+                    trailing: Text(
+                      (p['baseCharge'] ?? 'Book').toString(),
+                      style: const TextStyle(color: Color(0xFF174D3D), fontWeight: FontWeight.w900, fontSize: 12),
+                    ),
+                    onTap: () => _openServices(category: (p['category'] ?? 'all').toString()),
+                  ),
+                );
+              }),
+            const SizedBox(height: 18),
+            const Text('Quick Sri Lanka Ride Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            ...kSriLankaQuickPlaces.take(3).map(
+              (p) => Card(
+                elevation: 0,
+                color: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                child: ListTile(
+                  leading: const Icon(Icons.place, color: Color(0xFF15803D)),
+                  title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(p.subtitle),
+                  trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+                  onTap: () => _openRides(preset: p),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 18),
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 4,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            childAspectRatio: 0.9,
-            children: [
-              _serviceTile('🛺', 'Rides', 'Tuk · Bike · Car', () => _openRides()),
-              _serviceTile('📦', 'Courier', 'Parcel express', () => _openRides()),
-              _serviceTile('🍔', 'Food', 'Delivery', () => _openRides()),
-              _serviceTile('🛒', 'Mart', 'Fresh groceries', () => _openRides()),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const Text('Quick Sri Lanka Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          ...kSriLankaQuickPlaces.map(
-            (p) => Card(
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-              child: ListTile(
-                leading: const Icon(Icons.place, color: Color(0xFF15803D)),
-                title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(p.subtitle),
-                trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-                onTap: () => _openRides(preset: p),
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -232,17 +402,141 @@ class _CustomerShellState extends State<CustomerShell> {
     );
   }
 
+  Widget _categoryTile(IconData icon, String title, String sub, Color tint, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+              child: Icon(icon, color: tint, size: 22),
+            ),
+            const SizedBox(height: 5),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(sub, style: const TextStyle(fontSize: 9.5, color: Colors.black54), textAlign: TextAlign.center, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildActivityTab(bool isSignedIn) {
     if (!isSignedIn) {
       return Center(
-        child: ElevatedButton(onPressed: _showLoginDialog, child: const Text('Sign In to View Trips')),
+        child: ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
+          onPressed: _showLoginDialog,
+          child: const Text('Sign In to View Bookings & Trips'),
+        ),
       );
     }
+
+    return SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('My Bookings & Orders', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: Color(0xFF174D3D))),
+                const SizedBox(height: 10),
+                SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('Services')),
+                    ButtonSegment(value: 1, label: Text('Rides')),
+                    ButtonSegment(value: 2, label: Text('Mart')),
+                  ],
+                  selected: {_activitySection},
+                  onSelectionChanged: (sel) => setState(() => _activitySection = sel.first),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _activitySection == 0
+                ? _buildServiceBookingsList()
+                : _activitySection == 1
+                    ? _buildRidesHistoryList()
+                    : _buildGroceryOrdersList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildServiceBookingsList() {
+    return FutureBuilder<List<dynamic>>(
+      future: AryCustomerApi.fetchMyBookings(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        final bookings = snap.data ?? [];
+        if (bookings.isEmpty) return const Center(child: Text('No home service bookings yet.'));
+        return RefreshIndicator(
+          onRefresh: () async => setState(() {}),
+          child: ListView.builder(
+            padding: const EdgeInsets.all(16),
+            itemCount: bookings.length,
+            itemBuilder: (_, i) {
+              final b = Map<String, dynamic>.from(bookings[i] as Map);
+              final status = (b['status'] ?? 'requested').toString();
+              return Card(
+                color: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text((b['serviceName'] ?? b['categoryName'] ?? 'Service Booking').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                          Chip(label: Text(status.replaceAll('_', ' ').toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800))),
+                        ],
+                      ),
+                      Text('Pro: ${b['providerName'] ?? 'Provider'} · ${b['bookingDate'] ?? ''} ${b['bookingTime'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                      const SizedBox(height: 4),
+                      Text((b['problemDescription'] ?? '').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      if (status == 'requested')
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () async {
+                              await AryCustomerApi.cancelBooking(b['id'].toString());
+                              setState(() {});
+                            },
+                            child: const Text('Cancel Request', style: TextStyle(color: Colors.red)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildRidesHistoryList() {
     return FutureBuilder<List<dynamic>>(
       future: AryCustomerApi.fetchMyJobs(),
       builder: (context, snap) {
-        final items = snap.data ?? [];
         if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        final items = snap.data ?? [];
         if (items.isEmpty) return const Center(child: Text('No mobility trips yet.'));
         return ListView.builder(
           padding: const EdgeInsets.all(16),
@@ -250,9 +544,39 @@ class _CustomerShellState extends State<CustomerShell> {
           itemBuilder: (_, i) {
             final job = items[i] as Map<String, dynamic>;
             return Card(
+              color: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
               child: ListTile(
                 title: Text('${job['pickupAddress'] ?? ''} → ${job['destinationAddress'] ?? ''}', maxLines: 2),
                 subtitle: Text('Status: ${job['status']} · LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}'),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildGroceryOrdersList() {
+    return FutureBuilder<List<dynamic>>(
+      future: AryCustomerApi.fetchMyGroceryOrders(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        final orders = snap.data ?? [];
+        if (orders.isEmpty) return const Center(child: Text('No Mart orders placed yet.'));
+        return ListView.builder(
+          padding: const EdgeInsets.all(16),
+          itemCount: orders.length,
+          itemBuilder: (_, i) {
+            final o = orders[i] as Map<String, dynamic>;
+            return Card(
+              color: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+              child: ListTile(
+                title: Text('${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}'),
+                subtitle: Text('Status: ${o['status']} · ${o['deliveryAddress'] ?? ''}'),
               ),
             );
           },

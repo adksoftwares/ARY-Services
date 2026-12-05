@@ -60,6 +60,134 @@ class AryCustomerApi {
     return data;
   }
 
+  // ── Home & Verified Service Providers ──────────────────────────────────────
+  static Future<List<dynamic>> fetchProviders({
+    String category = 'all',
+    String query = '',
+    double? lat,
+    double? lng,
+  }) async {
+    final params = <String, String>{};
+    if (category.isNotEmpty && category != 'all') params['category'] = category;
+    if (query.trim().isNotEmpty) params['query'] = query.trim();
+    if (lat != null && lng != null) {
+      params['lat'] = lat.toString();
+      params['lng'] = lng.toString();
+    }
+    final uri = Uri.parse('$baseUrl/api/providers').replace(queryParameters: params.isEmpty ? null : params);
+    final res = await http.get(uri);
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not load service providers');
+    }
+    return (data['providers'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<Map<String, dynamic>> createBooking({
+    required String providerId,
+    required String categorySlug,
+    String? serviceId,
+    required String serviceAddress,
+    required String bookingDate,
+    required String bookingTime,
+    required String problemDescription,
+  }) async {
+    final payload = <String, dynamic>{
+      'providerId': providerId,
+      'categorySlug': categorySlug,
+      'serviceAddress': serviceAddress.trim(),
+      'bookingDate': bookingDate,
+      'bookingTime': bookingTime,
+      'problemDescription': problemDescription.trim(),
+      'paymentMethod': 'cash',
+    };
+    if (serviceId != null && serviceId.isNotEmpty) payload['serviceId'] = serviceId;
+
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/bookings'),
+      headers: _headers,
+      body: jsonEncode(payload),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not submit service booking');
+    }
+    return data;
+  }
+
+  static Future<List<dynamic>> fetchMyBookings() async {
+    if (token == null || token!.isEmpty) return [];
+    final res = await http.get(Uri.parse('$baseUrl/api/bookings'), headers: _headers);
+    if (res.statusCode >= 400) return [];
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['bookings'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<void> cancelBooking(String bookingId) async {
+    final res = await http.patch(
+      Uri.parse('$baseUrl/api/bookings/$bookingId/cancel'),
+      headers: _headers,
+      body: jsonEncode({'reason': 'Customer cancelled via mobile app'}),
+    );
+    if (res.statusCode >= 400) {
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      throw Exception(data['error'] ?? 'Could not cancel booking');
+    }
+  }
+
+  static Future<void> submitBookingReview(String bookingId, int rating, String comment) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/reviews'),
+      headers: _headers,
+      body: jsonEncode({'bookingId': bookingId, 'rating': rating, 'comment': comment.trim()}),
+    );
+    if (res.statusCode >= 400) {
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      throw Exception(data['error'] ?? 'Could not submit review');
+    }
+  }
+
+  // ── Grocery & Mart ────────────────────────────────────────────────────────
+  static Future<List<dynamic>> fetchGroceryProducts() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/grocery/products'));
+    if (res.statusCode >= 400) return [];
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['products'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<Map<String, dynamic>> placeGroceryOrder({
+    required List<Map<String, dynamic>> items,
+    required String deliveryAddress,
+    required String phone,
+    String notes = '',
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/grocery/orders'),
+      headers: _headers,
+      body: jsonEncode({
+        'items': items,
+        'deliveryAddress': deliveryAddress.trim(),
+        'phone': phone.trim(),
+        'paymentMethod': 'cash_on_delivery',
+        'notes': notes.trim(),
+      }),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not place grocery order');
+    }
+    return data;
+  }
+
+  static Future<List<dynamic>> fetchMyGroceryOrders() async {
+    if (token == null || token!.isEmpty) return [];
+    final res = await http.get(Uri.parse('$baseUrl/api/grocery/orders/mine'), headers: _headers);
+    if (res.statusCode >= 400) return [];
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['orders'] as List<dynamic>?) ?? [];
+  }
+
+  // ── Mobility Rides & Parcels ──────────────────────────────────────────────
   static Future<Map<String, dynamic>> fetchFareEstimate({
     required double pickupLat,
     required double pickupLng,
