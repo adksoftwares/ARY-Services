@@ -10,7 +10,8 @@ import {
   FileSpreadsheet,
   AlertCircle,
   Clock,
-  ArrowRight
+  ArrowRight,
+  RefreshCw
 } from 'lucide-react';
 import { Card, Badge, Button, EmptyState, Modal, ConfirmDialog } from '../../design-system';
 import { API_BASE } from '../../config';
@@ -227,7 +228,7 @@ export default function AdminPayouts({
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Button size="sm" variant="primary" disabled={reviewingCommissionId !== null} loading={reviewingCommissionId === item.id} onClick={() => reviewCommissionRequest(item.id, 'approve')}><CheckCircle2 size={14} /> Verify bank credit</Button>
-                  <Button size="sm" variant="outline" color="danger" disabled={reviewingCommissionId !== null} onClick={() => reviewCommissionRequest(item.id, 'reject')}>Reject</Button>
+                  <Button size="sm" variant="danger" disabled={reviewingCommissionId !== null} onClick={() => reviewCommissionRequest(item.id, 'reject')}>Reject</Button>
                 </div>
               </div>
             ))}
