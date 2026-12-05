@@ -471,6 +471,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
           id:booking.id,reference:booking.id,source:'service_booking',serviceType:booking.serviceName||booking.categoryName||'Service booking',
           customerName:booking.customerName||'Customer',collectorName:userNames.get(booking.cashCollectedBy)||null,
           providerName:booking.providerName||'Provider',amount:Number.isFinite(amount)&&amount>0?amount:null,currency:'LKR',
+          commissionRate:Number(booking.commissionRate || 0),commissionDue:Number(booking.platformFeeDue ?? booking.platformFee ?? 0),commissionCategory:booking.commissionCategory || null,commissionPayer:'provider',
           paymentMethod:'cash',paymentStatus:booking.paymentStatus||(amount>0?'pending_cash':'pending_quote'),
           status:booking.status||'unknown',createdAt:booking.createdAt||booking.bookingDate||null,
           collectedAt:booking.cashCollectedAt||null,collectorRole:booking.cashCollectedByRole||null
