@@ -1,6 +1,12 @@
 .git
 .github
 .agents
+.planning
+flutter_apps
+mobile
 server/test
 server/node_modules
+server/data
+.env
+.env.local
 *.log
