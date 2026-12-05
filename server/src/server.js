@@ -396,6 +396,12 @@ app.post('/api/partner/commission-settlements', requireAuth, async (req, res) =>
     const due = items.reduce((sum, item) => sum + item.amount, 0);
     const request = await mutatePersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState, state => {
       state.requests = Array.isArray(state.requests) ? state.requests : [];
+      const duplicateReference = state.requests.some(item => String(item.bankReference || '').toLowerCase() === bankReference.toLowerCase() && ['pending', 'paid'].includes(item.status));
+      if (duplicateReference) {
+        const error = new Error('This bank transfer reference has already been submitted. Check your receipt or contact ARY Admin.');
+        error.status = 409;
+        throw error;
+      }
       const paid = state.requests.filter(item => item.partnerId === req.user.id && item.status === 'paid').reduce((sum, item) => sum + Number(item.amount || 0), 0);
       const pending = state.requests.filter(item => item.partnerId === req.user.id && item.status === 'pending').reduce((sum, item) => sum + Number(item.amount || 0), 0);
       const available = Math.max(0, due - paid - pending);
