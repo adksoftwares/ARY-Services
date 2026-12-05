@@ -29,6 +29,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
 import { subscribeToAppEvents } from '../../utils/events';
+import { subscribeRealtimeEvents, emitDriverTelemetry, declineOfferViaSocket } from '../../utils/realtimeSocket';
 import { getGpsFreshness } from '../../utils/location';
 import { StatusPill, Skeleton } from '../../design-system';
 
@@ -90,9 +91,13 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
   const [jobFilter, setJobFilter] = useState('all');
   const [jobSearch, setJobSearch] = useState('');
   const [incomingOfferJob, setIncomingOfferJob] = useState(null);
+  const [activeOffer, setActiveOffer] = useState(null);
+  const [offerRemainingMs, setOfferRemainingMs] = useState(0);
   const refreshRequestRef = useRef(0);
   const seenJobIdsRef = useRef(new Set());
   const lastGpsPushRef = useRef(0);
+  const lastRestPresencePushRef = useRef(0);
+  const lastCoordsRef = useRef(null);
 
   // Modals state
   const [gpsModalOpen, setGpsModalOpen] = useState(false);
@@ -149,6 +154,11 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
       if (data.presence && typeof data.presence === 'object' && !Array.isArray(data.presence)) {
         setPresence(prev => ({ ...prev, ...data.presence, online: data.presence.online === true }));
       }
+      if (data.activeOffer && data.activeOffer.expiresAt > Date.now()) {
+        setActiveOffer(data.activeOffer);
+      } else {
+        setActiveOffer(null);
+      }
     } catch (err) {
       if (requestId === refreshRequestRef.current) {
         setError(getFriendlyErrorMessage(err, 'Could not load driver jobs.'));
@@ -166,43 +176,109 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
   useEffect(() => {
     if (!currentUser?.token) return undefined;
     const handleEvent = () => refresh();
-    return subscribeToAppEvents(currentUser.token, {
+    const unsubSse = subscribeToAppEvents(currentUser.token, {
       'driver:job_created': handleEvent,
       'driver:job_updated': handleEvent,
       'driver:job_requeued': handleEvent,
       'driver:application_reviewed': handleEvent
     });
+    const unsubSocket = subscribeRealtimeEvents(currentUser.token, {
+      'offer:new': (offer) => {
+        if (!offer?.jobId) return;
+        setActiveOffer(offer);
+        setIncomingOfferJob(offer.job || null);
+        playDispatchChime();
+        refresh();
+      },
+      'offer:expired': (payload) => {
+        setActiveOffer(prev => (prev?.jobId === payload?.jobId ? null : prev));
+      },
+      'offer:cleared': (payload) => {
+        setActiveOffer(prev => (prev?.jobId === payload?.jobId ? null : prev));
+        setIncomingOfferJob(prev => (prev?.id === payload?.jobId ? null : prev));
+      },
+      'ride:status_updated': handleEvent
+    });
+    return () => {
+      unsubSse?.();
+      unsubSocket?.();
+    };
   }, [currentUser?.token, refresh]);
 
-  // Continuous live GPS stream while driver is Online (keeps dispatch fresh & updates Customer live map)
+  // Live 15-second SVG countdown timer for targeted dispatch offer
+  useEffect(() => {
+    if (!activeOffer?.expiresAt) {
+      setOfferRemainingMs(0);
+      return undefined;
+    }
+    const tick = () => {
+      const remaining = Math.max(0, Number(activeOffer.expiresAt) - Date.now());
+      setOfferRemainingMs(remaining);
+      if (remaining <= 0) {
+        setActiveOffer(null);
+      }
+    };
+    tick();
+    const interval = setInterval(tick, 200);
+    return () => clearInterval(interval);
+  }, [activeOffer]);
+
+  // High-frequency Socket.IO GPS telemetry (every 3s) + REST presence sync (every 30s) while driver is Online
   useEffect(() => {
     if (!currentUser?.token || !presence.online || typeof navigator === 'undefined' || !navigator.geolocation?.watchPosition) {
       return undefined;
     }
 
+    const computeBearing = (from, to) => {
+      if (!from || !to) return 0;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLon = toRad(to.lng - from.lng);
+      const lat1 = toRad(from.lat);
+      const lat2 = toRad(to.lat);
+      const y = Math.sin(dLon) * Math.cos(lat2);
+      const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+      const brng = (Math.atan2(y, x) * 180) / Math.PI;
+      return (brng + 360) % 360;
+    };
+
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const now = Date.now();
-        if (now - lastGpsPushRef.current < 15000) return;
+        if (now - lastGpsPushRef.current < 3000) return;
         lastGpsPushRef.current = now;
-        const coords = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracyM: pos.coords.accuracy
+        const nextCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        const derivedHeading = Number.isFinite(pos.coords.heading) && pos.coords.heading >= 0
+          ? pos.coords.heading
+          : lastCoordsRef.current
+            ? computeBearing(lastCoordsRef.current, nextCoords)
+            : 0;
+        lastCoordsRef.current = nextCoords;
+        const speedKmh = Number.isFinite(pos.coords.speed) && pos.coords.speed >= 0
+          ? Number((pos.coords.speed * 3.6).toFixed(1))
+          : 0;
+        const telemetryPayload = {
+          lat: nextCoords.lat,
+          lng: nextCoords.lng,
+          heading: Number(derivedHeading.toFixed(1)),
+          speedKmh,
+          accuracyM: pos.coords.accuracy,
+          online: true
         };
-        fetch(`${API_BASE}/driver-presence`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-          body: JSON.stringify({ online: true, ...coords })
-        })
-          .then(res => (res.ok ? res.json() : null))
-          .then(data => {
-            if (data?.presence) setPresence(prev => ({ ...prev, ...data.presence }));
-          })
-          .catch(() => {});
+
+        setPresence(prev => ({ ...prev, ...telemetryPayload, updatedAt: new Date().toISOString() }));
+        emitDriverTelemetry(currentUser.token, telemetryPayload);
+
+        if (now - lastRestPresencePushRef.current >= 25000) {
+          lastRestPresencePushRef.current = now;
+          fetch(`${API_BASE}/driver-presence`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+            body: JSON.stringify(telemetryPayload)
+          }).catch(() => {});
+        }
       },
       () => {},
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
     );
 
     return () => {
@@ -292,6 +368,8 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Failed to claim dispatch.');
       onNotice?.('Dispatch claimed successfully! Head to pickup location.');
+      setActiveOffer(null);
+      setIncomingOfferJob(null);
       await refresh();
       onSelectTab?.('cockpit');
     } catch (err) {
@@ -300,6 +378,20 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
       setJobActionBusy(false);
       setBusyJobId(null);
     }
+  }
+
+  async function declineIncomingOffer(jobId) {
+    if (!jobId) return;
+    setActiveOffer(null);
+    setIncomingOfferJob(null);
+    if (currentUser?.token) {
+      declineOfferViaSocket(currentUser.token, jobId);
+      fetch(`${API_BASE}/driver-jobs/${encodeURIComponent(jobId)}/decline`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${currentUser.token}` }
+      }).catch(() => {});
+    }
+    onNotice?.('Offer declined — passed to next nearby driver.');
   }
 
   async function updateStatus(jobId, status) {
@@ -532,59 +624,101 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
           {(presence.online || activeTrip) && (
             <Suspense fallback={<Skeleton height={220} />}>
               <DriverDispatchMap
-                driverLocation={presence?.lat && presence?.lng ? { lat: presence.lat, lng: presence.lng } : null}
+                driverLocation={presence?.lat && presence?.lng ? { lat: presence.lat, lng: presence.lng, heading: presence.heading } : null}
                 activeTrip={activeTrip}
                 availableJobs={availableJobs}
               />
             </Suspense>
           )}
 
-          {/* 1C. High-Priority Incoming Dispatch Ring Offer */}
-          {incomingOfferJob && !activeTrip && (
-            <section className="driver-offer-alert-card" role="alert" aria-live="assertive">
-              <div className="driver-offer-alert-head">
-                <div className="driver-offer-ring-badge">
-                  <Volume2 size={16} />
-                  <span>NEW DISPATCH OFFER</span>
+          {/* 1C. High-Priority Sequential 15-Second Countdown Dispatch Offer */}
+          {(activeOffer?.job || incomingOfferJob) && !activeTrip && (() => {
+            const offerJob = activeOffer?.job || incomingOfferJob;
+            const totalDuration = activeOffer?.durationMs || 15000;
+            const secLeft = activeOffer ? Math.max(1, Math.ceil(offerRemainingMs / 1000)) : null;
+            const progressRatio = activeOffer ? Math.max(0, Math.min(1, offerRemainingMs / totalDuration)) : 1;
+            const circumference = 2 * Math.PI * 18;
+            const strokeOffset = circumference * (1 - progressRatio);
+            return (
+              <section className="driver-offer-alert-card" role="alert" aria-live="assertive">
+                <div className="driver-offer-alert-head">
+                  <div className="driver-offer-ring-badge">
+                    <Volume2 size={16} />
+                    <span>{secLeft ? `PRIORITY OFFER · ${secLeft}s` : 'NEW DISPATCH OFFER'}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {secLeft !== null && (
+                      <svg width="42" height="42" viewBox="0 0 42 42" className="driver-offer-countdown-svg" aria-label={`${secLeft} seconds remaining`}>
+                        <circle cx="21" cy="21" r="18" stroke="rgba(255,255,255,0.22)" strokeWidth="3.5" fill="none" />
+                        <circle
+                          cx="21"
+                          cy="21"
+                          r="18"
+                          stroke="#22c55e"
+                          strokeWidth="3.5"
+                          fill="none"
+                          strokeDasharray={circumference}
+                          strokeDashoffset={strokeOffset}
+                          strokeLinecap="round"
+                          transform="rotate(-90 21 21)"
+                        />
+                        <text x="21" y="25" textAnchor="middle" fill="#ffffff" fontSize="12" fontWeight="800">
+                          {secLeft}
+                        </text>
+                      </svg>
+                    )}
+                    <button
+                      type="button"
+                      className="driver-offer-dismiss"
+                      onClick={() => declineIncomingOffer(offerJob.id)}
+                      aria-label="Decline offer"
+                      title="Decline offer"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  className="driver-offer-dismiss"
-                  onClick={() => setIncomingOfferJob(null)}
-                  aria-label="Dismiss offer banner"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-              <div className="driver-offer-body">
-                <div>
-                  <b>
-                    {incomingOfferJob.vehicleLabel ? `${incomingOfferJob.vehicleLabel} · ` : ''}
-                    {incomingOfferJob.serviceType === 'food_delivery'
-                      ? 'Grocery Delivery'
-                      : incomingOfferJob.serviceType === 'parcel_delivery'
-                        ? 'Express Courier'
-                        : 'Passenger Ride'}
-                  </b>
-                  <p>{incomingOfferJob.pickupAddress || 'Pickup nearby'} → {incomingOfferJob.destinationAddress || 'Dropoff'}</p>
+                <div className="driver-offer-body">
+                  <div>
+                    <b>
+                      {offerJob.vehicleLabel ? `${offerJob.vehicleLabel} · ` : ''}
+                      {offerJob.serviceType === 'food_delivery'
+                        ? 'Grocery Delivery'
+                        : offerJob.serviceType === 'parcel_delivery'
+                          ? 'Express Courier'
+                          : 'Passenger Ride'}
+                    </b>
+                    <p>{offerJob.pickupAddress || 'Pickup nearby'} → {offerJob.destinationAddress || 'Dropoff'}</p>
+                  </div>
+                  <div className="driver-offer-fare">
+                    {Number(offerJob.fare || offerJob.cashAmount || offerJob.estimatedFareLkr) > 0
+                      ? `LKR ${Number(offerJob.fare || offerJob.cashAmount || offerJob.estimatedFareLkr).toLocaleString()}`
+                      : 'Cash Fare'}
+                  </div>
                 </div>
-                <div className="driver-offer-fare">
-                  {Number(incomingOfferJob.fare || incomingOfferJob.cashAmount || incomingOfferJob.estimatedFareLkr) > 0
-                    ? `LKR ${Number(incomingOfferJob.fare || incomingOfferJob.cashAmount || incomingOfferJob.estimatedFareLkr).toLocaleString()}`
-                    : 'Cash Fare'}
+                <div className="driver-offer-cta-row">
+                  <button
+                    type="button"
+                    className="driver-offer-decline-btn"
+                    onClick={() => declineIncomingOffer(offerJob.id)}
+                    disabled={jobActionBusy}
+                  >
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    className="driver-job-claim-btn"
+                    style={{ flex: 1 }}
+                    onClick={() => claimJob(offerJob.id)}
+                    disabled={jobActionBusy}
+                  >
+                    <ArrowUpRight size={16} />
+                    <span>{jobActionBusy && busyJobId === offerJob.id ? 'Claiming…' : 'ACCEPT DISPATCH'}</span>
+                  </button>
                 </div>
-              </div>
-              <button
-                type="button"
-                className="driver-job-claim-btn"
-                onClick={() => claimJob(incomingOfferJob.id)}
-                disabled={jobActionBusy}
-              >
-                <ArrowUpRight size={16} />
-                <span>{jobActionBusy && busyJobId === incomingOfferJob.id ? 'Claiming…' : 'ACCEPT DISPATCH NOW (1-TAP)'}</span>
-              </button>
-            </section>
-          )}
+              </section>
+            );
+          })()}
 
           {/* 2. Active Trip HUD Card (High Priority Field Tracker) */}
           {activeTrip && (

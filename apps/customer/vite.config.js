@@ -9,6 +9,7 @@ const repositoryRoot = resolve(appRoot, '../..');
 export default defineConfig({
   root: appRoot,
   plugins: [react()],
+  optimizeDeps: { exclude: ['maplibre-gl'] },
   server: { fs: { allow: [repositoryRoot] } },
   build: {
     outDir: resolve(repositoryRoot, 'dist/apps/customer'),
@@ -18,7 +19,8 @@ export default defineConfig({
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
           'vendor-icons': ['lucide-react'],
-          'vendor-maps': ['leaflet']
+          'vendor-maps': ['leaflet', 'maplibre-gl'],
+          'vendor-socket': ['socket.io-client']
         }
       }
     }

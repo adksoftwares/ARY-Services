@@ -19,15 +19,34 @@ import {
   RefreshCw,
   Phone,
   Sparkles,
-  Users
+  Users,
+  Star,
+  Tag,
+  Home,
+  Briefcase
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../config';
 import { subscribeToAppEvents } from '../../utils/events';
+import { subscribeRealtimeEvents, subscribeToRideChannel } from '../../utils/realtimeSocket';
 import { reverseGeocodeCoordsApi, SRI_LANKA_PRESET_LOCATIONS } from '../../utils/location';
 import { Button, Input, Select, Badge, SegmentedControl, Stepper, ConfirmDialog, EmptyState } from '../../design-system';
 import AddressAutocompleteField from '../common/AddressAutocompleteField';
 import RideLiveMap from './RideLiveMap';
+
+const SAVED_PLACES_KEY = 'ary_saved_places_v1';
+function loadSavedPlaces() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(SAVED_PLACES_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      home: parsed?.home?.coords ? parsed.home : null,
+      work: parsed?.work?.coords ? parsed.work : null
+    };
+  } catch {
+    return { home: null, work: null };
+  }
+}
 
 const DEFAULT_VEHICLE_TIERS = [
   { id: 'tuk', label: 'Tuk', emoji: '🛺', tagline: '3 seats · Fast', capacity: 3, baseFare: 150, perKmRate: 95, minLkr: 180, parcelBaseFare: 200, parcelPerKmRate: 90, parcelMinLkr: 250, etaMinutes: 3 },
@@ -135,10 +154,21 @@ export default function MobilityServices({
   const [routeGeometry, setRouteGeometry] = useState(null);
   const [estimatingFare, setEstimatingFare] = useState(false);
   const [nearbyDrivers, setNearbyDrivers] = useState([]);
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState('');
+  const [promoMeta, setPromoMeta] = useState(null);
+  const [liveTelemetry, setLiveTelemetry] = useState(null);
+  const [matchingProgress, setMatchingProgress] = useState(null);
+  const [savedPlaces, setSavedPlaces] = useState(() => loadSavedPlaces());
+  const [sheetSnap, setSheetSnap] = useState('default');
+  const [ratingStars, setRatingStars] = useState(5);
+  const [ratingComment, setRatingComment] = useState('');
+  const [ratingBusy, setRatingBusy] = useState(false);
 
   const jobsRequestRef = useRef(0);
   const fareRequestRef = useRef(0);
   const pickupInitializedRef = useRef(false);
+  const sheetTouchStartYRef = useRef(null);
 
   const change = (key, value) => setForm(old => ({ ...old, [key]: value }));
 
@@ -242,12 +272,53 @@ export default function MobilityServices({
   useEffect(() => {
     if (!currentUser?.token) return undefined;
     const refresh = () => refreshJobs();
-    return subscribeToAppEvents(currentUser?.token, {
+    const unsubSse = subscribeToAppEvents(currentUser?.token, {
       'driver:job_created': refresh,
       'driver:job_updated': refresh,
       'driver:presence_updated': refresh
     });
-  }, [currentUser?.token, refreshJobs]);
+    const unsubSocket = subscribeRealtimeEvents(currentUser?.token, {
+      'driver:location_updated': (payload) => {
+        if (!payload?.driverLocation) return;
+        setLiveTelemetry({
+          jobId: payload.jobId || null,
+          driverId: payload.driverId || null,
+          driverLocation: payload.driverLocation,
+          driverEtaMinutes: payload.driverEtaMinutes ?? null,
+          driverDistanceKm: payload.driverDistanceKm ?? null
+        });
+      },
+      'ride:matched': (payload) => {
+        if (payload?.job?.id) {
+          setMatchingProgress(null);
+          if (payload.driverLocation) {
+            setLiveTelemetry({
+              jobId: payload.job.id,
+              driverId: payload.job.driverId || null,
+              driverLocation: payload.driverLocation,
+              driverEtaMinutes: payload.job.driverEtaMinutes ?? null,
+              driverDistanceKm: payload.job.driverDistanceKm ?? null
+            });
+          }
+          onNotice?.(`Driver matched: ${payload.job.driverName || 'Assigned driver'}`);
+          refresh();
+        }
+      },
+      'ride:status_updated': () => {
+        refresh();
+      },
+      'matching:progress': (payload) => {
+        if (payload?.jobId) setMatchingProgress(payload);
+      },
+      'matching:exhausted': (payload) => {
+        if (payload?.jobId) setMatchingProgress({ ...payload, exhausted: true });
+      }
+    });
+    return () => {
+      unsubSse?.();
+      unsubSocket?.();
+    };
+  }, [currentUser?.token, refreshJobs, onNotice]);
 
   // Automatic PickMe-style route + fare calculation whenever pickup, dropoff, mode, or vehicle changes
   useEffect(() => {
@@ -300,6 +371,7 @@ export default function MobilityServices({
       serviceType: activeServiceType,
       vehicleType: selectedVehicle
     });
+    if (appliedPromo) params.set('promoCode', appliedPromo);
 
     fetch(`${API_BASE}/mobility/fare-estimate?${params.toString()}`)
       .then(async res => {
@@ -312,6 +384,12 @@ export default function MobilityServices({
         setFareEstimate(data.estimate || previewEstimate);
         setVehicleOptions(Array.isArray(data.vehicleOptions) && data.vehicleOptions.length > 0 ? data.vehicleOptions : previewOptions);
         setRouteGeometry(Array.isArray(data.routeGeometry) ? data.routeGeometry : null);
+        setPromoMeta(
+          data.promo ||
+          (Number(data.estimate?.discountLkr) > 0
+            ? { applied: true, code: data.estimate.promoCode || appliedPromo, discountLkr: data.estimate.discountLkr }
+            : null)
+        );
       })
       .catch(() => {
         if (cancelled || requestId !== fareRequestRef.current) return;
@@ -322,6 +400,7 @@ export default function MobilityServices({
         } else {
           setFareEstimate(null);
         }
+        setPromoMeta(null);
       })
       .finally(() => {
         if (!cancelled && requestId === fareRequestRef.current) {
@@ -332,12 +411,31 @@ export default function MobilityServices({
     return () => {
       cancelled = true;
     };
-  }, [pickupCoords, dropoffCoords, gps, mode, selectedVehicle]);
+  }, [pickupCoords, dropoffCoords, gps, mode, selectedVehicle, appliedPromo]);
 
   const activeOngoingJob = useMemo(
     () => myJobs.find(job => ONGOING_JOB_STATUSES.has(job.status)) || null,
     [myJobs]
   );
+
+  const latestUnratedCompletedJob = useMemo(
+    () => myJobs.find(job => ['completed', 'delivered'].includes(job.status) && !job.customerRating) || null,
+    [myJobs]
+  );
+
+  useEffect(() => {
+    if (currentUser?.token && activeOngoingJob?.id) {
+      subscribeToRideChannel(currentUser.token, activeOngoingJob.id);
+    }
+  }, [currentUser?.token, activeOngoingJob?.id]);
+
+  const effectiveActiveDriverLocation = useMemo(() => {
+    if (!activeOngoingJob) return null;
+    if (liveTelemetry?.driverLocation && (!liveTelemetry.jobId || liveTelemetry.jobId === activeOngoingJob.id)) {
+      return liveTelemetry.driverLocation;
+    }
+    return activeOngoingJob.driverLocation || null;
+  }, [activeOngoingJob, liveTelemetry]);
 
   const selectedTierInfo = useMemo(() => {
     const liveMatch = vehicleOptions.find(opt => opt.id === selectedVehicle);
@@ -462,6 +560,40 @@ export default function MobilityServices({
     setTimeout(() => setCopiedPin(null), 2500);
   }
 
+  function savePlaceShortcut(slot, label, coords) {
+    if (!coords?.lat || !coords?.lng) return;
+    const next = { ...savedPlaces, [slot]: { label, coords } };
+    setSavedPlaces(next);
+    try {
+      window.localStorage.setItem(SAVED_PLACES_KEY, JSON.stringify(next));
+    } catch {}
+    onNotice?.(`Saved as ${slot === 'home' ? 'Home' : 'Work'}: ${label}`);
+  }
+
+  async function submitTripRating(jobId) {
+    if (!currentUser?.token || !jobId || ratingBusy) return;
+    setRatingBusy(true);
+    try {
+      const response = await fetch(`${API_BASE}/my-mobility-jobs/${encodeURIComponent(jobId)}/rate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${currentUser.token}`
+        },
+        body: JSON.stringify({ rating: ratingStars, comment: ratingComment.trim() })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not submit trip rating.');
+      onNotice?.(data.message || 'Thank you for rating your ride!');
+      setRatingComment('');
+      await refreshJobs();
+    } catch (err) {
+      setMessage(err.message || 'Rating failed.');
+    } finally {
+      setRatingBusy(false);
+    }
+  }
+
   async function submit(e) {
     e.preventDefault();
     if (!currentUser?.token) {
@@ -511,6 +643,7 @@ export default function MobilityServices({
               destinationLng: effectiveDropoff?.lng,
               vehicleType: selectedVehicle,
               passengerCount: Number(form.passengerCount),
+              promoCode: appliedPromo || undefined,
               notes: form.notes.trim()
             };
 
@@ -665,13 +798,14 @@ export default function MobilityServices({
           <RideLiveMap
             pickupCoords={mapPickup}
             dropoffCoords={mapDropoff}
-            driverLocation={activeOngoingJob?.driverLocation || null}
+            driverLocation={effectiveActiveDriverLocation}
             nearbyDrivers={nearbyDrivers}
             routeGeometry={activeOngoingJob ? null : routeGeometry}
             distanceKm={activeOngoingJob?.distanceKm || fareEstimate?.distanceKm || null}
-            etaMinutes={activeOngoingJob?.driverEtaMinutes || fareEstimate?.etaMinutes || null}
+            etaMinutes={liveTelemetry?.driverEtaMinutes || activeOngoingJob?.driverEtaMinutes || fareEstimate?.etaMinutes || null}
             activeVehicle={activeOngoingJob?.vehicleType || selectedVehicle}
             pinMode={pinMode}
+            searchingDriver={activeOngoingJob?.status === 'requested'}
             onChangePinMode={setPinMode}
             onMapPick={handleMapPinPick}
             onRecenterGps={useCurrentLocation}
@@ -680,9 +814,30 @@ export default function MobilityServices({
           />
         </div>
 
-        {/* Floating Bottom-Sheet Ride Card */}
-        <form onSubmit={submit} className="ary-pickme-sheet customer-mobility-form">
-          <div className="ary-sheet-handle" aria-hidden="true" />
+        {/* Floating Bottom-Sheet Ride Card (Touch Draggable Snap Sheet) */}
+        <form
+          onSubmit={submit}
+          className={`ary-pickme-sheet customer-mobility-form sheet-snap-${sheetSnap}`}
+        >
+          <div
+            className="ary-sheet-handle"
+            role="button"
+            tabIndex={0}
+            aria-label="Drag or tap to resize ride sheet"
+            onClick={() => setSheetSnap(s => (s === 'default' ? 'expanded' : s === 'expanded' ? 'collapsed' : 'default'))}
+            onTouchStart={(e) => {
+              sheetTouchStartYRef.current = e.touches?.[0]?.clientY ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startY = sheetTouchStartYRef.current;
+              const endY = e.changedTouches?.[0]?.clientY ?? null;
+              sheetTouchStartYRef.current = null;
+              if (startY === null || endY === null) return;
+              const delta = endY - startY;
+              if (delta < -35) setSheetSnap(s => (s === 'collapsed' ? 'default' : 'expanded'));
+              else if (delta > 35) setSheetSnap(s => (s === 'expanded' ? 'default' : 'collapsed'));
+            }}
+          />
 
           {/* Active Live Trip HUD (if customer currently has a live ride/delivery) */}
           {activeOngoingJob && (
@@ -717,11 +872,14 @@ export default function MobilityServices({
                     <User size={18} />
                   </div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <b>{activeOngoingJob.driverName}</b>
+                    <b>
+                      {activeOngoingJob.driverName}
+                      {activeOngoingJob.driverRating ? ` · ★ ${Number(activeOngoingJob.driverRating).toFixed(1)}` : ''}
+                    </b>
                     <span>
-                      {activeOngoingJob.driverEtaMinutes
-                        ? `~${activeOngoingJob.driverEtaMinutes} min away (${activeOngoingJob.driverDistanceKm ?? ''} km)`
-                        : 'Assigned to your request'}
+                      {(liveTelemetry?.driverEtaMinutes ?? activeOngoingJob.driverEtaMinutes)
+                        ? `~${liveTelemetry?.driverEtaMinutes ?? activeOngoingJob.driverEtaMinutes} min away (${liveTelemetry?.driverDistanceKm ?? activeOngoingJob.driverDistanceKm ?? ''} km)`
+                        : 'Live driver tracking active'}
                     </span>
                   </div>
                   {activeOngoingJob.driverPhone && (
@@ -732,7 +890,9 @@ export default function MobilityServices({
                 </div>
               ) : (
                 <p className="ary-searching-note">
-                  Broadcasting to online drivers nearby. You can cancel anytime before a driver accepts.
+                  {matchingProgress && matchingProgress.jobId === activeOngoingJob.id && !matchingProgress.exhausted
+                    ? `Offering nearest driver (${matchingProgress.candidateNumber || 1}/${matchingProgress.totalCandidates || 1}) · 15s priority dispatch...`
+                    : 'Broadcasting to online drivers nearby. You can cancel anytime before a driver accepts.'}
                 </p>
               )}
 
@@ -900,6 +1060,75 @@ export default function MobilityServices({
                 />
               </div>
 
+              {latestUnratedCompletedJob && !activeOngoingJob && (
+                <div className="ary-trip-rating-card" role="region" aria-label="Rate your recent trip">
+                  <div className="ary-rating-head">
+                    <div>
+                      <b>Rate {latestUnratedCompletedJob.driverName || 'your driver'}</b>
+                      <small>{latestUnratedCompletedJob.destinationAddress || 'Recent completed trip'}</small>
+                    </div>
+                    <div className="ary-rating-stars">
+                      {[1, 2, 3, 4, 5].map(star => (
+                        <button
+                          key={star}
+                          type="button"
+                          className={`ary-star-btn ${ratingStars >= star ? 'active' : ''}`}
+                          onClick={() => setRatingStars(star)}
+                          aria-label={`Rate ${star} stars`}
+                        >
+                          <Star size={18} fill={ratingStars >= star ? '#f59e0b' : 'none'} />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="ary-rating-submit-row">
+                    <input
+                      type="text"
+                      className="ary-rating-comment-input"
+                      value={ratingComment}
+                      onChange={e => setRatingComment(e.target.value)}
+                      placeholder="Optional compliment or feedback"
+                    />
+                    <Button type="button" size="sm" variant="primary" loading={ratingBusy} onClick={() => submitTripRating(latestUnratedCompletedJob.id)}>
+                      Submit
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              <div className="ary-saved-places-strip" aria-label="Saved places">
+                <button
+                  type="button"
+                  className="ary-saved-place-chip"
+                  onClick={() => {
+                    if (savedPlaces.home) {
+                      change('destination', savedPlaces.home.label);
+                      setDropoffCoords(savedPlaces.home.coords);
+                    } else if (pickupCoords || gps) {
+                      savePlaceShortcut('home', form.pickup || 'Saved Home', pickupCoords || gps);
+                    }
+                  }}
+                >
+                  <Home size={13} />
+                  <span>{savedPlaces.home ? `Home · ${savedPlaces.home.label.split(',')[0]}` : '+ Set Home'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="ary-saved-place-chip"
+                  onClick={() => {
+                    if (savedPlaces.work) {
+                      change('destination', savedPlaces.work.label);
+                      setDropoffCoords(savedPlaces.work.coords);
+                    } else if (pickupCoords || gps) {
+                      savePlaceShortcut('work', form.pickup || 'Saved Work', pickupCoords || gps);
+                    }
+                  }}
+                >
+                  <Briefcase size={13} />
+                  <span>{savedPlaces.work ? `Work · ${savedPlaces.work.label.split(',')[0]}` : '+ Set Work'}</span>
+                </button>
+              </div>
+
               <div className="ary-step1-places-list" aria-label="Popular Sri Lanka destinations">
                 {quickDestinations.slice(0, 4).map(loc => (
                   <button
@@ -1035,8 +1264,55 @@ export default function MobilityServices({
                     <div className="ary-fare-breakdown-strip" role="status" aria-live="polite">
                       <span>
                         <b>{fareEstimate.distanceKm} km</b> · {selectedTierInfo.label} (Base LKR {Number(selectedTierInfo.baseFare).toLocaleString()} + LKR {Number(selectedTierInfo.perKmRate).toLocaleString()}/km)
+                        {promoMeta?.applied && (
+                          <em className="ary-promo-badge"> · {promoMeta.code} -LKR {promoMeta.discountLkr}</em>
+                        )}
                       </span>
-                      <b>LKR {Number(selectedTierInfo.fareLkr).toLocaleString()}</b>
+                      <b>
+                        {selectedTierInfo.originalFareLkr && selectedTierInfo.originalFareLkr > selectedTierInfo.fareLkr && (
+                          <s className="ary-fare-strike">LKR {Number(selectedTierInfo.originalFareLkr).toLocaleString()}</s>
+                        )}{' '}
+                        LKR {Number(selectedTierInfo.fareLkr).toLocaleString()}
+                      </b>
+                    </div>
+                  )}
+
+                  {mode === 'ride' && (
+                    <div className="ary-promo-row">
+                      <Tag size={13} />
+                      <input
+                        type="text"
+                        className="ary-promo-input"
+                        value={promoCodeInput}
+                        onChange={e => setPromoCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Promo (ARY50 / WELCOME100)"
+                        aria-label="Promo code"
+                      />
+                      {appliedPromo ? (
+                        <button
+                          type="button"
+                          className="ary-promo-chip-btn active"
+                          onClick={() => {
+                            setAppliedPromo('');
+                            setPromoCodeInput('');
+                            setPromoMeta(null);
+                          }}
+                        >
+                          Remove {appliedPromo}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="ary-promo-chip-btn"
+                          onClick={() => {
+                            const code = promoCodeInput.trim().toUpperCase() || 'ARY50';
+                            setPromoCodeInput(code);
+                            setAppliedPromo(code);
+                          }}
+                        >
+                          {promoCodeInput.trim() ? 'Apply' : 'Use ARY50'}
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

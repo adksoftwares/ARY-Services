@@ -144,3 +144,8 @@
 - Rebuilt /rides into progressive 2-step PickMe/Uber flow: Step 1 gives 405px wide Map + minimal Where-to sheet + saved city rows; Step 2 smoothly reveals timeline-connected flat inputs, vehicle tier LKR quotes, and Book CTA inside a single 844px mobile viewport.
 - Redesigned Customer Home (HeroSection.jsx) with sleek PickMe Where-to bar + 4-tile Super-App strip and streamlined Driver guest onboarding cockpit & mobile header (DriverApp.jsx, driver.css).
 - Verified via 390x844 mobile screenshots (Home, /rides Step 1 & Step 2, Driver), vitest (35/35), security regression, isolated server suite, all 5 Vite builds, smoke quality gate (184.5 KB <= 200 KB), and all 4 Android APKs.
+
+## Phase A: Real-time Socket.IO + OSRM + MapLibre GL PickMe/Uber Web Upgrade
+- Server: Added Socket.IO realtime engine (O(1) spatial driver store, 15s sequential offer matching queue, ride rooms), Postgres mobility tables, OSRM Sri Lanka road routing, promo codes (ARY50/WELCOME100/PICKME50), and trip rating endpoint.
+- Web UI: Replaced Leaflet PNG tiles with MapLibre GL WebGL interactive maps + 60fps rotated SVG vehicles + OSRM road route polylines, touch-draggable bottom sheet, Home/Work saved shortcuts, promo bar, trip rating card, and Driver 15s circular countdown dispatch modal.
+- Verified: Vitest (35 passed), security regression, isolated server suite (55 + mobility/commission suites), realtimeSocketTest, all 5 Vite builds (Customer chunk 185.1 KB), smoke gate, and 390x844 headless Chromium visual screenshots.

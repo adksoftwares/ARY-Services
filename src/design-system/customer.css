@@ -4612,7 +4612,7 @@
     height: 100% !important;
   }
   .ary-ride-map-shell.fullscreen-ride-map .ary-ride-map-topbar {
-    top: calc(max(env(safe-area-inset-top, 0px), 36px) + 48px);
+    top: calc(max(env(safe-area-inset-top, 0px), 14px) + 48px);
     align-items: flex-start;
   }
   .ary-ride-map-shell.fullscreen-ride-map .ary-ride-map-actions {
@@ -4959,14 +4959,14 @@
 
 .ary-fullscreen-ride-nav {
   position: fixed;
-  top: max(env(safe-area-inset-top, 0px), 36px);
-  left: 12px;
-  right: 12px;
+  top: max(env(safe-area-inset-top, 0px), 14px);
+  left: 10px;
+  right: 10px;
   z-index: 950;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   pointer-events: none;
 }
 
@@ -5143,4 +5143,203 @@
   background: #142119 !important;
   border-color: #304435 !important;
   color: #f1f5f9 !important;
+}
+
+/* ============================================================================
+   MapLibre Vector UI, Radar Halo, Drag Sheet Snaps, Saved Places, Promo, Rating
+   ============================================================================ */
+.ary-maplibre-canvas {
+  outline: none;
+}
+
+.ary-maplibre-canvas .maplibregl-canvas {
+  outline: none;
+}
+
+.ary-ml-pickup-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.ary-ml-radar-ring {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  border-radius: 9999px;
+  background: rgba(22, 163, 74, 0.25);
+  border: 2px solid rgba(22, 163, 74, 0.55);
+  animation: ary-radar-pulse 1.6s ease-out infinite;
+  pointer-events: none;
+}
+
+@keyframes ary-radar-pulse {
+  0% { transform: scale(0.45); opacity: 0.9; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+.ary-ml-driver-vehicle {
+  filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.35));
+}
+
+.ary-ml-nearby-vehicle {
+  opacity: 0.9;
+  filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.24));
+}
+
+@media (max-width: 960px) {
+  .ary-pickme-sheet {
+    transition: max-height 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ary-pickme-stage.is-fullscreen .ary-pickme-sheet.sheet-snap-collapsed {
+    max-height: 28dvh !important;
+  }
+  .ary-pickme-stage.is-fullscreen .ary-pickme-sheet.sheet-snap-expanded {
+    max-height: 82dvh !important;
+  }
+}
+
+.ary-saved-places-strip {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ary-saved-place-chip {
+  flex: 1 1 0;
+  min-width: 120px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background: var(--surface-subtle, #f8fafc);
+  color: inherit;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ary-promo-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px dashed rgba(21, 128, 61, 0.35);
+  background: rgba(22, 163, 74, 0.05);
+}
+
+.ary-promo-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  outline: none;
+  text-transform: uppercase;
+}
+
+.ary-promo-chip-btn {
+  padding: 5px 10px;
+  border-radius: 9999px;
+  border: 1px solid #15803d;
+  background: transparent;
+  color: #15803d;
+  font-size: 0.72rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ary-promo-chip-btn.active {
+  background: #15803d;
+  color: #ffffff;
+}
+
+.ary-promo-badge {
+  font-style: normal;
+  color: #15803d;
+  font-weight: 800;
+}
+
+.ary-fare-strike {
+  opacity: 0.55;
+  font-weight: 500;
+  font-size: 0.76rem;
+}
+
+.ary-trip-rating-card {
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ary-rating-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ary-rating-head b {
+  display: block;
+  font-size: 0.84rem;
+}
+
+.ary-rating-head small {
+  display: block;
+  font-size: 0.72rem;
+  opacity: 0.75;
+}
+
+.ary-rating-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ary-star-btn {
+  background: transparent;
+  border: none;
+  padding: 2px;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.ary-star-btn.active {
+  color: #f59e0b;
+}
+
+.ary-rating-submit-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.ary-rating-comment-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: var(--surface-primary, #ffffff);
+  color: inherit;
+  font-size: 0.78rem;
+}
+
+[data-theme="dark"] .ary-saved-place-chip,
+[data-theme="dark"] .ary-rating-comment-input {
+  background: #111c16;
+  border-color: #293c2e;
 }

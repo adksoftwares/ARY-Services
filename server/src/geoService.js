@@ -107,7 +107,9 @@ export function resolveCoordinatesFromLocation(locationString) {
  * OSRM-compatible service; no public demo routing endpoint is assumed.
  */
 export async function getRoadRoute(origin, destination) {
-  const base = String(process.env.ROUTING_BASE_URL || '').trim().replace(/\/$/, '');
+  const configuredBase = String(process.env.ROUTING_BASE_URL || '').trim().replace(/\/$/, '');
+  const usePublicOsrmFallback = !configuredBase && process.env.NODE_ENV !== 'test' && process.env.DISABLE_PUBLIC_OSRM !== 'true';
+  const base = configuredBase || (usePublicOsrmFallback ? 'https://router.project-osrm.org' : '');
   if (!base) return { available: false, reason: 'routing_not_configured' };
   let parsed;
   try { parsed = new URL(base); } catch { return { available: false, reason: 'invalid_routing_configuration' }; }
@@ -126,7 +128,7 @@ export async function getRoadRoute(origin, destination) {
   url.searchParams.set('geometries', 'geojson');
   url.searchParams.set('steps', 'false');
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
+  const timeout = setTimeout(() => controller.abort(), 4500);
   try {
     const response = await fetch(url, { signal: controller.signal, headers: { Accept: 'application/json' } });
     if (!response.ok) return { available: false, reason: 'routing_provider_unavailable' };
@@ -144,7 +146,7 @@ export async function getRoadRoute(origin, destination) {
       distanceKm: Math.round((route.distance / 1000) * 10) / 10,
       durationMinutes: Math.max(1, Math.round(route.duration / 60)),
       geometry,
-      provider: 'OSRM-compatible routing service'
+      provider: configuredBase ? 'OSRM-compatible routing service' : 'OpenStreetMap OSRM'
     };
   } catch {
     return { available: false, reason: 'routing_provider_unavailable' };

@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
 import pg from 'pg';
@@ -42,7 +43,8 @@ import { sendOtp, verifyOtp, normalizePhone, setOtpStoragePool } from './otpServ
 import { subscribeToEvents, broadcastEvent } from './eventHub.js';
 import { calculateDistanceKm, estimateEtaMinutes, resolveCoordinatesFromLocation, searchSriLankaLocations, reverseGeocodeLocation } from './geoService.js';
 import { issueSecurityChallenge, verifySecurityChallenge, setSecurityChallengeStoragePool } from './securityShield.js';
-import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, syncDriverApplicationsForUser, removeDriverRecordsForUser } from './driverServiceRoutes.js';
+import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, syncDriverApplicationsForUser, removeDriverRecordsForUser, readJobsSnapshot } from './driverServiceRoutes.js';
+import { initRealtimeSocket } from './realtimeEngine.js';
 import { registerGroceryRoutes } from './groceryRoutes.js';
 import { registerRoleAccessRoutes } from './roleAccessRoutes.js';
 import { registerDedicatedAccountRoutes } from './dedicatedAccountRoutes.js';
@@ -96,14 +98,17 @@ const allowedOrigins = [
 
 // Strict CORS: only explicitly configured production origins and local development origins.
 const nativeOrigins = ['capacitor://localhost', 'ionic://localhost'];
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (origin === 'null') return false;
+  const isLocalDevelopmentOrigin = process.env.NODE_ENV !== 'production' &&
+    /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+)(:\d+)?$/.test(origin);
+  return nativeOrigins.includes(origin) || allowedOrigins.includes(origin) || isLocalDevelopmentOrigin;
+}
 app.use(cors({
   origin: (origin, callback) => {
     // Native clients commonly omit Origin. Sandboxed "null" origins are not trusted.
-    if (!origin) return callback(null, true);
-    if (origin === 'null') return callback(new Error('Origin is not allowed by CORS.'));
-    const isLocalDevelopmentOrigin = process.env.NODE_ENV !== 'production' &&
-      /^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+)(:\d+)?$/.test(origin);
-    if (nativeOrigins.includes(origin) || allowedOrigins.includes(origin) || isLocalDevelopmentOrigin) {
+    if (isAllowedOrigin(origin)) {
       return callback(null, true);
     }
     return callback(new Error('Origin is not allowed by CORS.'));
@@ -114,7 +119,7 @@ app.use(express.json({ limit: '4mb' }));
 
 // Path normalizer: ensures Express routes with /api prefix match even if Vercel Services rewrite strips /api
 app.use((req, _res, next) => {
-  if (req.url && !req.url.startsWith('/api') && !req.url.startsWith('/healthz')) {
+  if (req.url && !req.url.startsWith('/api') && !req.url.startsWith('/healthz') && !req.url.startsWith('/socket.io')) {
     req.url = '/api' + (req.url.startsWith('/') ? req.url : '/' + req.url);
   }
   next();
@@ -2664,7 +2669,14 @@ app.use((err, _req, res, _next) => {
 // Listen when executed standalone, via npm start, or in Vercel Services mode where PORT is defined
 const isDirectServerRun = Boolean(process.argv[1] && process.argv[1].includes('server.js'));
 if (isDirectServerRun || (process.env.NODE_ENV !== 'test' && (process.env.PORT || !process.env.VERCEL))) {
-  app.listen(port, () => {
+  const httpServer = http.createServer(app);
+  initRealtimeSocket(httpServer, {
+    verifyToken,
+    getUsers,
+    isAllowedOrigin,
+    readJobsSnapshot
+  });
+  httpServer.listen(port, () => {
     console.log(`ARY Services API listening on port ${port}`);
   });
 }

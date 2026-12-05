@@ -1,10 +1,21 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readPersistentState, mutatePersistentState, mutatePersistentStates } from './storage.js';
+import { readPersistentState, mutatePersistentState, mutatePersistentStates, syncMobilityRideToPostgres } from './storage.js';
 import { cleanSriLankaCoordinates, isDriverPresenceFresh, rankJobsForDriver, buildAdminDispatchSnapshot, summarizeDriverReliability, isDriverEligibleForRequeuedJob } from './mobilityDispatch.js';
 import { MOBILITY_PIN_TTL_MS, isMobilityPinExpired } from './mobilityPinSecurity.js';
 import { calculateDistanceKm, estimateEtaMinutes, getRoadRoute } from './geoService.js';
+import {
+  upsertDriverTelemetry,
+  getLiveDriverLocation,
+  getNearbyDriversSnapshot,
+  startSequentialMatching,
+  declineOffer,
+  clearMatch,
+  getPendingOfferForDriver,
+  emitToUser,
+  emitToRide
+} from './realtimeEngine.js';
 
 const baseDataDir = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const dataFile = path.join(baseDataDir, 'driver-services.json');
@@ -22,6 +33,32 @@ async function mutateJobs(mutator) {
 async function readJobs() {
   const state = await readPersistentState('driver-services', dataFile, emptyDriverState);
   return { applications: state.applications || [], jobs: state.jobs || [], presence: state.presence || {} };
+}
+
+export async function readJobsSnapshot() {
+  return readJobs();
+}
+
+const PROMO_CODES = {
+  ARY50: { code: 'ARY50', discountLkr: 50, label: 'LKR 50 Off Ride' },
+  WELCOME100: { code: 'WELCOME100', discountLkr: 100, label: 'LKR 100 Welcome Off' },
+  PICKME50: { code: 'PICKME50', discountLkr: 50, label: 'LKR 50 Quick Discount' }
+};
+
+function applyPromoDiscount(rawFareLkr, promoCode = '') {
+  const cleanCode = String(promoCode || '').trim().toUpperCase();
+  const promo = PROMO_CODES[cleanCode];
+  if (!promo || !Number.isFinite(Number(rawFareLkr)) || Number(rawFareLkr) <= 0) {
+    return { total: rawFareLkr, discountLkr: 0, promoCode: null };
+  }
+  const maxDiscount = Math.floor(Number(rawFareLkr) * 0.4);
+  const appliedDiscount = Math.min(promo.discountLkr, maxDiscount);
+  const finalTotal = Math.max(100, Math.ceil((Number(rawFareLkr) - appliedDiscount) / 10) * 10);
+  return {
+    total: finalTotal,
+    discountLkr: Math.max(0, Number(rawFareLkr) - finalTotal),
+    promoCode: promo.code
+  };
 }
 
 const groceryOrdersFile = path.join(baseDataDir, 'grocery-orders.json');
@@ -364,28 +401,20 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
   app.get('/api/mobility/nearby-drivers',async(req,res)=>{
     const center=cleanCoordinates(req.query.lat,req.query.lng);
     const d=await readJobs();
-    const vehicleCycle=['tuk','bike','mini','car'];
-    const drivers=[];
-    let index=0;
-    for(const [driverId,pres] of Object.entries(d.presence||{})){
-      if(!isDriverPresenceFresh(pres))continue;
-      const busy=d.jobs.some(j=>j.driverId===driverId&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status));
-      if(busy)continue;
-      const distanceKm=center?calculateDistanceKm(center.lat,center.lng,pres.lat,pres.lng):null;
-      if(distanceKm!==null&&distanceKm>25)continue;
-      const apps=d.applications.filter(a=>a.userId===driverId&&a.status==='approved').map(a=>a.driverType);
-      drivers.push({
-        lat:Number(Number(pres.lat).toFixed(3)),
-        lng:Number(Number(pres.lng).toFixed(3)),
-        vehicleType:vehicleCycle[index%vehicleCycle.length],
-        services:apps,
-        distanceKm,
-        etaMinutes:rideEtaMinutes(distanceKm??1.2,1)
-      });
-      index+=1;
+    const activeDriverIds=new Set(
+      (d.jobs||[])
+        .filter(j=>j.driverId&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status))
+        .map(j=>j.driverId)
+    );
+    const servicesByDriver=new Map();
+    for(const appItem of d.applications||[]){
+      if(appItem.status!=='approved')continue;
+      const existing=servicesByDriver.get(appItem.userId)||[];
+      existing.push(appItem.driverType);
+      servicesByDriver.set(appItem.userId,existing);
     }
-    drivers.sort((a,b)=>(a.distanceKm??99)-(b.distanceKm??99));
-    return res.json({drivers:drivers.slice(0,25),count:drivers.length});
+    const drivers=getNearbyDriversSnapshot(center,d.presence,activeDriverIds,servicesByDriver);
+    return res.json({drivers,count:drivers.length});
   });
 
   app.get('/api/mobility/fare-estimate',async(req,res)=>{
@@ -394,11 +423,14 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     if(!pickup||!destination)return res.status(400).json({error:'Select valid pickup and destination GPS coordinates to calculate an indicative fare.'});
     const serviceType=req.query.serviceType==='parcel_delivery'?'parcel_delivery':'ride';
     const vehicleType=VEHICLE_TIERS[req.query.vehicleType]?req.query.vehicleType:'tuk';
+    const promoCode=req.query.promoCode||'';
     const metrics=await computeMobilityRouteMetrics(pickup,destination);
     const fare=configuredFare(metrics.distanceKm,serviceType,vehicleType);
     if(!fare)return res.status(503).json({error:'Fare pricing is not configured. ARY cannot show an estimate yet.'});
+    const promoResult=applyPromoDiscount(fare.total,promoCode);
     const vehicleOptions=Object.values(VEHICLE_TIERS).map(tier=>{
       const tierFare=configuredFare(metrics.distanceKm,serviceType,tier.id);
+      const tierPromo=applyPromoDiscount(tierFare?.total??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),promoCode);
       return {
         id:tier.id,
         label:tier.label,
@@ -408,7 +440,9 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         perKmRate:tierFare?.perKmRate??(serviceType==='parcel_delivery'?tier.parcelPerKmRate:tier.perKmRate),
         minimumFare:tierFare?.minimumFare??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),
         distanceCharge:tierFare?.distanceCharge??0,
-        fareLkr:tierFare?.total??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),
+        originalFareLkr:tierFare?.total??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),
+        discountLkr:tierPromo.discountLkr,
+        fareLkr:tierPromo.total,
         etaMinutes:tier.etaBaseMin,
         tripMinutes:metrics.durationMinutes,
         distanceKm:metrics.distanceKm
@@ -417,11 +451,16 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     return res.json({
       estimate:{
         ...fare,
+        originalTotal:fare.total,
+        total:promoResult.total,
+        discountLkr:promoResult.discountLkr,
+        promoCode:promoResult.promoCode,
         etaMinutes:metrics.durationMinutes,
         pickupEtaMinutes:VEHICLE_TIERS[vehicleType]?.etaBaseMin||3,
         roadRouted:metrics.roadRouted,
         disclaimer:'Indicative fare estimate in LKR. Pay cash on trip completion.'
       },
+      promo:promoResult.promoCode?{applied:true,code:promoResult.promoCode,discountLkr:promoResult.discountLkr}:null,
       vehicleOptions,
       routeGeometry:metrics.routeGeometry
     });
@@ -429,7 +468,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
 
   app.post('/api/ride-trips',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='customer')return res.status(403).json({error:'Customer account required.'});
-    const {pickupAddress,destinationAddress,passengerCount=1,notes='',vehicleType='tuk'}=req.body||{};
+    const {pickupAddress,destinationAddress,passengerCount=1,notes='',vehicleType='tuk',promoCode=''}=req.body||{};
     const count=Number(passengerCount);
     const tier=VEHICLE_TIERS[vehicleType]||VEHICLE_TIERS.tuk;
     if(!pickupAddress||!destinationAddress||!Number.isInteger(count)||count<1||count>7)return res.status(400).json({error:'Valid pickup, destination and passenger count (1-7) are required.'});
@@ -437,11 +476,16 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const destination=cleanCoordinates(req.body?.destinationLat,req.body?.destinationLng);
     let distanceKm=null;
     let estimatedFare=null;
+    let promoApplied={total:null,discountLkr:0,promoCode:null};
     if(pickup&&destination){
       const metrics=await computeMobilityRouteMetrics(pickup,destination);
       distanceKm=metrics.distanceKm;
       estimatedFare=configuredFare(distanceKm,'ride',tier.id);
+      if(estimatedFare?.total){
+        promoApplied=applyPromoDiscount(estimatedFare.total,promoCode);
+      }
     }
+    const finalFare=promoApplied.total??estimatedFare?.total??null;
     const startPin=makePin(),deliveryPin=makePin();
     const job={
       id:id('ride'),
@@ -457,11 +501,13 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       destinationLat:destination?.lat??null,
       destinationLng:destination?.lng??null,
       distanceKm,
-      estimatedFareLkr:estimatedFare?.total??null,
-      cashAmount:estimatedFare?.total??null,
+      estimatedFareLkr:finalFare,
+      promoCode:promoApplied.promoCode,
+      discountLkr:promoApplied.discountLkr,
+      cashAmount:finalFare,
       platformFeeRate:SUPER_ADMIN_COMMISSION_RATE,
-      platformFee:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).superAdminCommission:null,
-      driverPayout:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).netShare:null,
+      platformFee:finalFare?computeCommissionSplit(finalFare).superAdminCommission:null,
+      driverPayout:finalFare?computeCommissionSplit(finalFare).netShare:null,
       passengerCount:count,
       notes:String(notes).slice(0,500),
       paymentMethod:'cash',
@@ -477,8 +523,28 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       deliveryPinAttempts:0,
       createdAt:new Date().toISOString()
     };
-    await mutateJobs(d=>{d.jobs.unshift(job);});
-    broadcastEvent?.('driver:job_created',{job:safeMobilityJob(job),customerId:job.customerId,driverId:job.driverId});res.status(201).json({job:safeMobilityJob(job,req.user.id)});
+    const state=await mutateJobs(d=>{
+      d.jobs.unshift(job);
+      return d;
+    });
+    syncMobilityRideToPostgres(job).catch(()=>{});
+    const safeForBroadcast=safeMobilityJob(job);
+    const activeDriverIds=new Set((state?.jobs||[]).filter(j=>j.driverId&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status)).map(j=>j.driverId));
+    const approvedRideDrivers=new Set((state?.applications||[]).filter(a=>a.driverType==='ride'&&a.status==='approved').map(a=>a.userId));
+    const candidates=[...approvedRideDrivers]
+      .filter(drvId=>!activeDriverIds.has(drvId)&&isDriverPresenceFresh(state?.presence?.[drvId]))
+      .map(drvId=>{
+        const loc=getLiveDriverLocation(drvId,state?.presence?.[drvId]);
+        const dist=pickup&&loc?calculateDistanceKm(pickup.lat,pickup.lng,loc.lat,loc.lng):99;
+        return {drvId,dist};
+      })
+      .sort((a,b)=>a.dist-b.dist)
+      .map(item=>item.drvId);
+    if(candidates.length>0){
+      startSequentialMatching(job,candidates,safeForBroadcast);
+    }
+    broadcastEvent?.('driver:job_created',{job:safeForBroadcast,customerId:job.customerId,driverId:job.driverId});
+    res.status(201).json({job:safeMobilityJob(job,req.user.id),matchingDriversCount:candidates.length});
   });
   app.post('/api/parcels',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='customer')return res.status(403).json({error:'Customer account required.'});
@@ -512,13 +578,27 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       const approved=d.applications.filter(a=>a.userId===req.user.id&&a.status==='approved').map(a=>a.driverType);
       if(online&&!approved.length)return {error:'Admin approval is required before going online.',status:403};
       const previous=d.presence[req.user.id]||{};
-      const next=online?{online:true,lat:Number(lat),lng:Number(lng),accuracyM:Number.isFinite(Number(req.body?.accuracyM))?Math.max(0,Number(req.body.accuracyM)):null,updatedAt:new Date().toISOString()}:{...previous,online:false,updatedAt:new Date().toISOString()};
+      const next=online?{
+        online:true,
+        lat:Number(lat),
+        lng:Number(lng),
+        heading:Number.isFinite(Number(req.body?.heading))?Number(req.body.heading):(previous.heading||0),
+        speedKmh:Number.isFinite(Number(req.body?.speedKmh))?Math.max(0,Number(req.body.speedKmh)):0,
+        vehicleType:['bike','tuk','mini','car','van'].includes(req.body?.vehicleType)?req.body.vehicleType:(previous.vehicleType||'tuk'),
+        accuracyM:Number.isFinite(Number(req.body?.accuracyM))?Math.max(0,Number(req.body.accuracyM)):null,
+        updatedAt:new Date().toISOString()
+      }:{...previous,online:false,updatedAt:new Date().toISOString()};
       d.presence[req.user.id]=next;
       const activeJob=d.jobs.find(j=>j.driverId===req.user.id&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status));
-      return {presence:next,activeCustomerId:activeJob?.customerId||null};
+      return {presence:next,activeJob,approved};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
-    broadcastEvent?.('driver:presence_updated',{driverId:req.user.id,customerId:result.activeCustomerId,online:result.presence.online});
+    upsertDriverTelemetry(req.user.id,{...result.presence,services:result.approved,activeJobId:result.activeJob?.id||null});
+    if(result.activeJob){
+      emitToUser(result.activeJob.customerId,'driver:location_updated',{jobId:result.activeJob.id,driverLocation:getLiveDriverLocation(req.user.id,result.presence)});
+      emitToRide(result.activeJob.id,'driver:location_updated',{jobId:result.activeJob.id,driverLocation:getLiveDriverLocation(req.user.id,result.presence)});
+    }
+    broadcastEvent?.('driver:presence_updated',{driverId:req.user.id,customerId:result.activeJob?.customerId||null,online:result.presence.online});
     return res.json({presence:result.presence});
   });
   app.get('/api/driver-presence',requireAuth,async(req,res)=>{
@@ -535,6 +615,9 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       job.status='cancelled';job.cancelledAt=new Date().toISOString();return {status:200,job};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
+    clearMatch(result.job.id);
+    syncMobilityRideToPostgres(result.job).catch(()=>{});
+    emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
     broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.job.driverId});
     return res.json({job:safeMobilityJob(result.job,req.user.id)});
   });
@@ -544,7 +627,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const jobs=d.jobs.filter(job=>job.customerId===req.user.id).map(job=>{
       const assigned=job.driverId?d.presence[job.driverId]:null;
       const driverUser=job.driverId?usersById.get(job.driverId):null;
-      const freshLoc=isDriverPresenceFresh(assigned)?{lat:assigned.lat,lng:assigned.lng,updatedAt:assigned.updatedAt}:null;
+      const freshLoc=job.driverId?getLiveDriverLocation(job.driverId,assigned):null;
       const activeTargetLat=['in_progress','in_transit','picked_up'].includes(job.status)?job.destinationLat:job.pickupLat;
       const activeTargetLng=['in_progress','in_transit','picked_up'].includes(job.status)?job.destinationLng:job.pickupLng;
       const driverDistanceKm=freshLoc&&Number.isFinite(Number(activeTargetLat))&&Number.isFinite(Number(activeTargetLng))
@@ -554,6 +637,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       return {
         ...safeMobilityJob(job,req.user.id),
         driverPhone:isOngoing&&driverUser?.phone?driverUser.phone:null,
+        driverRating:driverUser?.rating??null,
+        driverReviewCount:driverUser?.reviewCount??0,
         driverLocation:freshLoc,
         driverDistanceKm,
         driverEtaMinutes:driverDistanceKm!==null?rideEtaMinutes(driverDistanceKm,0):null
@@ -561,17 +646,54 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     });
     return res.json({jobs});
   });
+  app.post('/api/my-mobility-jobs/:id/rate',requireAuth,async(req,res)=>{
+    const rating=Number(req.body?.rating);
+    const comment=String(req.body?.comment||'').trim().slice(0,500);
+    if(!Number.isInteger(rating)||rating<1||rating>5)return res.status(400).json({error:'Select a rating between 1 and 5 stars.'});
+    const result=await mutateJobs(d=>{
+      const job=d.jobs.find(item=>item.id===req.params.id);
+      if(!job)return {status:404,error:'Ride not found.'};
+      if(job.customerId!==req.user.id)return {status:403,error:'Only the customer who booked this trip can rate it.'};
+      if(!['completed','delivered'].includes(job.status))return {status:409,error:'Ratings are enabled after the trip finishes.'};
+      if(job.customerRating)return {status:409,error:'You have already rated this trip.'};
+      job.customerRating=rating;
+      job.customerReview=comment||null;
+      job.ratedAt=new Date().toISOString();
+      return {status:200,job};
+    });
+    if(result.error)return res.status(result.status).json({error:result.error});
+    if(result.job.driverId){
+      await updateUser(result.job.driverId,driver=>{
+        const prevCount=Number(driver.reviewCount||0);
+        const prevRating=Number(driver.rating||5);
+        const nextCount=prevCount+1;
+        const nextAvg=prevCount>0?Number(((prevRating*prevCount+rating)/nextCount).toFixed(1)):rating;
+        driver.reviewCount=nextCount;
+        driver.rating=nextAvg;
+        return driver;
+      }).catch(()=>{});
+    }
+    return res.json({job:safeMobilityJob(result.job,req.user.id),message:'Thank you for rating your ride!'});
+  });
   app.get('/api/driver-jobs',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='driver')return res.status(403).json({error:'Driver account required.'});
     const d=await readJobs();const approved=d.applications.filter(a=>a.userId===req.user.id&&a.status==='approved').map(a=>a.driverType);
     const presence=d.presence[req.user.id]||{online:false};
-    const freshPresence=isDriverPresenceFresh(presence);
+    const liveLoc=getLiveDriverLocation(req.user.id,presence);
+    const mergedPresence=liveLoc?{...presence,...liveLoc,online:true}:presence;
+    const freshPresence=isDriverPresenceFresh(mergedPresence);
     const eligibleJobs = await Promise.all(d.jobs.map(async job => ({ job, ready: await isGroceryOrderReadyForDriver(job.orderReference) })));
     const jobs=rankJobsForDriver(
       eligibleJobs.filter(item=>item.ready).map(item=>item.job).filter(j=>approved.includes(j.serviceType)&&(j.driverId===req.user.id||(j.status==='requested'&&freshPresence))),
-      presence
+      mergedPresence
     );
-    res.json({jobs:jobs.map(job=>safeMobilityJob(job,req.user.id)),approvedDriverTypes:approved,presence:{...presence,online:freshPresence}});
+    const activeOffer=getPendingOfferForDriver(req.user.id);
+    res.json({jobs:jobs.map(job=>safeMobilityJob(job,req.user.id)),approvedDriverTypes:approved,presence:{...mergedPresence,online:freshPresence},activeOffer});
+  });
+  app.post('/api/driver-jobs/:id/decline',requireAuth,async(req,res)=>{
+    if(req.user.accountType!=='driver')return res.status(403).json({error:'Driver account required.'});
+    const cascaded=declineOffer(req.params.id,req.user.id);
+    return res.json({status:'ok',cascaded});
   });
   app.post('/api/driver-jobs/:id/claim',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='driver')return res.status(403).json({error:'Driver account required.'});
@@ -591,7 +713,14 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         job.driverId=req.user.id;job.driverName=req.user.fullName;job.status='accepted';job.acceptedAt=new Date().toISOString();return {status:200,job};
       });
       if(result.error)return res.status(result.status).json({error:result.error});
-      broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.job.driverId});return res.json({job:safeMobilityJob(result.job,req.user.id)});
+      clearMatch(result.job.id);
+      upsertDriverTelemetry(req.user.id,{activeJobId:result.job.id});
+      syncMobilityRideToPostgres(result.job).catch(()=>{});
+      const matchedPayload=safeMobilityJob(result.job);
+      emitToUser(result.job.customerId,'ride:matched',{job:matchedPayload,driverLocation:getLiveDriverLocation(req.user.id,existingState.presence?.[req.user.id])});
+      emitToRide(result.job.id,'ride:status_updated',{job:matchedPayload});
+      broadcastEvent?.('driver:job_updated',{job:matchedPayload,customerId:result.job.customerId,driverId:result.job.driverId});
+      return res.json({job:safeMobilityJob(result.job,req.user.id)});
     }catch(error){return res.status(500).json({error:'Could not claim driver job.'});}
   });
   app.patch('/api/driver-jobs/:id/status',requireAuth,async(req,res)=>{
@@ -605,6 +734,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       job.status=status;job.updatedAt=new Date().toISOString();return {status:200,job};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
+    syncMobilityRideToPostgres(result.job).catch(()=>{});
+    emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
     broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.job.driverId});res.json({job:safeMobilityJob(result.job,req.user.id)});
   });
   app.post('/api/driver-jobs/:id/verify-pickup',requireAuth,async(req,res)=>{
@@ -612,6 +743,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const result=await mutateJobs(state=>{const job=state.jobs.find(item=>item.id===req.params.id);if(!job)return {status:404,error:'Job not found.'};if(job.driverId!==req.user.id)return {status:403,error:'Only the assigned driver can verify pickup.'};const expected=job.serviceType==='ride'?'arrived':'arrived_pickup';if(job.status!==expected)return {status:409,error:'Driver must mark arrival before pickup verification.'};if(isMobilityPinExpired(job))return {status:410,error:'Pickup PIN expired. Contact ARY support before continuing.'};if((job.pinAttempts||0)>=5)return {status:429,error:'Pickup PIN attempts exceeded. Contact ARY support.'};const hash=job.serviceType==='ride'?job.startPinHash:job.pickupPinHash;if(!pinMatches(req.body?.pin,hash)){job.pinAttempts=(job.pinAttempts||0)+1;return {status:400,error:'Incorrect pickup PIN.'};}job.status=job.serviceType==='ride'?'in_progress':'picked_up';job.pickupVerifiedAt=new Date().toISOString();job.pinAttempts=0;return {status:200,job};});
     if(result.error)return res.status(result.status).json({error:result.error});
     await updateGroceryDeliveryStatus(result.job,'picked_up',broadcastEvent);
+    syncMobilityRideToPostgres(result.job).catch(()=>{});
+    emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
     broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.job.driverId});return res.json({job:safeMobilityJob(result.job,req.user.id)});
   });
   app.post('/api/driver-jobs/:id/verify-delivery',requireAuth,async(req,res)=>{
@@ -738,6 +871,10 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     } else {
       await updateGroceryDeliveryStatus(result.job, 'delivered', broadcastEvent);
     }
+    clearMatch(result.job.id);
+    upsertDriverTelemetry(req.user.id, { activeJobId: null });
+    syncMobilityRideToPostgres(result.job).catch(() => {});
+    emitToRide(result.job.id, 'ride:status_updated', { job: safeMobilityJob(result.job) });
     broadcastEvent?.('driver:job_updated', { job: safeMobilityJob(result.job), customerId: result.job.customerId, driverId: result.job.driverId });
     return res.json({ job: safeMobilityJob(result.job, req.user.id), message: 'Cash received and delivery completion recorded.' });
   });
@@ -855,6 +992,16 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       return {status:200,job,previousDriverId:req.user.id};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
+    upsertDriverTelemetry(req.user.id,{activeJobId:null});
+    syncMobilityRideToPostgres(result.job).catch(()=>{});
+    emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
+    if(result.job.serviceType==='ride'){
+      const dAfter=await readJobs();
+      const activeIds=new Set((dAfter.jobs||[]).filter(j=>j.driverId&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status)).map(j=>j.driverId));
+      const approvedIds=new Set((dAfter.applications||[]).filter(a=>a.driverType==='ride'&&a.status==='approved').map(a=>a.userId));
+      const candidates=[...approvedIds].filter(drvId=>drvId!==result.previousDriverId&&!activeIds.has(drvId)&&isDriverPresenceFresh(dAfter.presence?.[drvId]));
+      if(candidates.length>0)startSequentialMatching(result.job,candidates,safeMobilityJob(result.job));
+    }
     broadcastEvent?.('driver:job_requeued',{job:safeMobilityJob(result.job),customerId:result.job.customerId,previousDriverId:result.previousDriverId});
     broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:null});
     return res.json({job:safeMobilityJob(result.job,req.user.id),requeued:true,previousDriverId:result.previousDriverId});

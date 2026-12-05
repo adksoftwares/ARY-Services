@@ -9,6 +9,7 @@ const repositoryRoot = resolve(appRoot, '../..');
 export default defineConfig({
   root: appRoot,
   plugins: [react()],
+  optimizeDeps: { exclude: ['maplibre-gl'] },
   server: { fs: { allow: [repositoryRoot] } },
   build: {
     outDir: resolve(repositoryRoot, 'dist/apps/driver'),
@@ -17,7 +18,9 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-icons': ['lucide-react']
+          'vendor-icons': ['lucide-react'],
+          'vendor-maps': ['leaflet', 'maplibre-gl'],
+          'vendor-socket': ['socket.io-client']
         }
       }
     }

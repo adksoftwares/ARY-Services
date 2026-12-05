@@ -4,6 +4,9 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: {
+    exclude: ['maplibre-gl']
+  },
   server: {
     watch: {
       ignored: ['**/mobile/**', '**/android/**', '**/server/data/**', '**/.planning/**']
@@ -21,7 +24,9 @@ export default defineConfig({
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
-          'vendor-icons': ['lucide-react']
+          'vendor-icons': ['lucide-react'],
+          'vendor-maps': ['leaflet', 'maplibre-gl'],
+          'vendor-socket': ['socket.io-client']
         }
       }
     }
