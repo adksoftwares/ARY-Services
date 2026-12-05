@@ -83,7 +83,7 @@ export async function getCommissionPolicy(now = new Date()) {
   const campaign = { startedAt, endsAt, durationMonths: 3, active, pendingStart };
   return {
     currency: 'LKR',
-    payer: 'provider',
+    payer: 'service_partner',
     customerPlatformFee: 0,
     campaign,
     rates: Object.entries(COMMISSION_RATES).map(([category, item]) => ({
