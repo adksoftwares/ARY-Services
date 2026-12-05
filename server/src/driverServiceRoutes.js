@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readPersistentState, mutatePersistentState, mutatePersistentStates } from './storage.js';
 import { cleanSriLankaCoordinates, isDriverPresenceFresh, rankJobsForDriver, buildAdminDispatchSnapshot, summarizeDriverReliability, isDriverEligibleForRequeuedJob } from './mobilityDispatch.js';
 import { MOBILITY_PIN_TTL_MS, isMobilityPinExpired } from './mobilityPinSecurity.js';
+import { calculateCommission } from './commissionPolicy.js';
 import { calculateDistanceKm, estimateEtaMinutes, getRoadRoute } from './geoService.js';
 
 const baseDataDir = process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data');
@@ -347,6 +348,9 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     }
     if(expectedCashAmount!==null&&Number(cashAmount.toFixed(2))!==Number(expectedCashAmount.toFixed(2)))return res.status(400).json({error:`The cash amount must match the agreed fare/order total of LKR ${expectedCashAmount.toLocaleString('en-LK')}.`});
     const isLinkedGroceryOrder = candidate.serviceType === 'food_delivery' && String(candidate.orderReference || '').startsWith('gord-');
+    const mobilityCommission = ['ride', 'parcel_delivery'].includes(candidate.serviceType)
+      ? await calculateCommission({ amount: Math.round(cashAmount), serviceType: candidate.serviceType })
+      : null;
     let result = null;
     let completedOrder = null;
     const completeJob = state => {
@@ -370,6 +374,15 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       job.cashCollectedAmount = Number(cashAmount.toFixed(2));
       job.cashCollectedAt = job.completedAt;
       job.cashCollectedBy = req.user.id;
+      if (mobilityCommission) {
+        job.commissionRate = mobilityCommission.rate;
+        job.commissionCategory = mobilityCommission.category;
+        job.commissionCampaign = mobilityCommission.campaign;
+        job.commissionPayer = 'driver';
+        job.platformFee = mobilityCommission.fee;
+        job.platformFeeDue = mobilityCommission.fee;
+        job.driverNetCash = mobilityCommission.providerNet;
+      }
       return { status: 200, job };
     };
 
@@ -416,6 +429,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
               order.cashCollectedAmount = Number(cashAmount.toFixed(2));
               order.cashCollectedAt = now;
               order.cashCollectedBy = req.user.id;
+              order.platformFeeDue = Number(order.platformFee || 0);
+              order.providerNetCash = Math.max(0, Number(order.total || 0) - Number(order.platformFee || 0));
               order.updatedAt = now;
               order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
               order.statusHistory.push({ status: 'delivered', deliveryStatus: 'delivered', paymentStatus: 'cash_collected', at: now, by: req.user.id });
@@ -468,6 +483,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
           id:order.id,reference:order.id,source:'grocery_order',serviceType:'Grocery order',
           customerName:order.customerName||'Customer',collectorName:userNames.get(order.cashCollectedBy)||null,
           providerName:order.providerName||'Grocery provider',amount:Number.isFinite(Number(order.total))&&Number(order.total)>0?Number(order.total):null,currency:order.currency||'LKR',
+          commissionRate:Number(order.commissionRate || 0),commissionDue:Number(order.platformFeeDue || 0),commissionCategory:order.commissionCategory || 'grocery',commissionPayer:'provider',
           paymentMethod:'cash_on_delivery',paymentStatus:order.paymentStatus||'unpaid',status:order.status||'unknown',
           createdAt:order.createdAt||null,collectedAt:order.cashCollectedAt||null,collectorRole:order.cashCollectedBy?'provider_or_driver':null
         });
@@ -481,6 +497,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
           id:job.id,reference:job.id,source:'driver_job',serviceType:job.serviceType==='ride'?'Passenger ride':job.serviceType==='parcel_delivery'?'Parcel delivery':'Food delivery',
           customerName:job.customerName||'Customer',collectorName:job.driverName||userNames.get(job.cashCollectedBy)||null,
           providerName:job.driverName||'Assigned driver',amount:Number.isFinite(amount)&&amount>0?amount:null,currency:'LKR',
+          commissionRate:Number(job.commissionRate || 0),commissionDue:Number(job.platformFeeDue || 0),commissionCategory:job.commissionCategory || null,commissionPayer:job.commissionPayer || 'driver',
           paymentMethod:job.paymentMethod||'cash',paymentStatus:job.paymentStatus||'pending_cash',status:job.status||'unknown',
           createdAt:job.createdAt||null,collectedAt:job.cashCollectedAt||null,collectorRole:'driver'
         });
@@ -495,7 +512,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
           totalCollected:collected.reduce((sum,item)=>sum+Number(item.amount||0),0),
           totalPending:pending.reduce((sum,item)=>sum+Number(item.amount||0),0),
           collectedCount:collected.length,pendingCount:pending.length,
-          totalRecords:records.length
+          totalRecords:records.length,
+          totalCommissionDue:collected.reduce((sum,item)=>sum+Number(item.commissionDue||0),0)
         }
       });
     }catch(error){
