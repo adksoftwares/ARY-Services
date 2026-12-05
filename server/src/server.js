@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import { findLiveUserForToken } from './sessionIdentity.js';
 import { summarizeProviderTrust } from './providerTrust.js';
 import { summarizeMarketplaceOperations } from './marketplaceOperations.js';
+import { calculateCommission, getCommissionPolicy } from './commissionPolicy.js';
 
 import {
   getUsers,
@@ -302,6 +303,15 @@ async function recordAdminAudit(req, action, targetType, targetId, details = {})
     console.error('Admin audit event persistence failed:', error.message);
   }
 }
+
+app.get('/api/admin/commission-policy', requireAdmin, async (_req, res) => {
+  try {
+    return res.json(await getCommissionPolicy());
+  } catch (error) {
+    console.error('Commission policy read failed:', error);
+    return res.status(500).json({ error: 'Could not load commission policy.' });
+  }
+});
 
 app.get('/api/admin/audit-log', requireAdmin, async (req, res) => {
   try {
@@ -1364,8 +1374,9 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
     // Use a quote-required booking when the provider has not published a starting charge.
     const rawDigits = String(selectedCharge ?? '').replace(/[^0-9]/g, '');
     const baseAmount = Number.parseInt(rawDigits, 10) || 0;
-    const platformFee = baseAmount > 0 ? Math.round(baseAmount * 0.10) : 0;
-    const providerPayout = baseAmount > 0 ? baseAmount - platformFee : 0;
+    const commission = baseAmount > 0 ? await calculateCommission({ amount: baseAmount, categorySlug: resolvedCategorySlug }) : null;
+    const platformFee = commission?.fee || 0;
+    const providerPayout = commission?.providerNet || 0;
     const requestedPaymentMethod = String(req.body?.paymentMethod || 'cash').trim().toLowerCase();
     if (!['cash', 'cash_on_completion'].includes(requestedPaymentMethod)) {
       return res.status(400).json({ error: 'ARY Services currently accepts cash payments only. Please choose cash on completion.' });
@@ -1394,6 +1405,10 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
       baseAmount,
       platformFee,
       providerPayout,
+      commissionRate: commission?.rate || 0,
+      commissionCategory: commission?.category || null,
+      commissionCampaign: commission?.campaign || null,
+      commissionPayer: 'provider',
       paymentMethod,
       paymentStatus,
       cashCollectionStatus: baseAmount > 0 ? 'pending' : 'awaiting_quote',
@@ -1662,6 +1677,9 @@ app.patch('/api/bookings/:id/quote', requireAuth, async (req, res) => {
     if (!['requested', 'accepted'].includes(booking.status)) return res.status(409).json({ error: 'This booking is no longer eligible for quote acceptance.' });
     if (booking.quote?.status !== 'pending') return res.status(409).json({ error: 'There is no pending quote to decide.' });
     if (Date.parse(booking.quote.validUntil || '') <= Date.now()) return res.status(409).json({ error: 'This quote has expired. Ask the provider for a new quote.' });
+    const acceptedCommission = decision === 'accept'
+      ? await calculateCommission({ amount: Number(booking.quote.amount), categorySlug: booking.categorySlug || '' })
+      : null;
     const updated = await updateBooking(booking.id, current => {
       current.quote.status = decision === 'accept' ? 'accepted' : 'rejected';
       current.quote.decidedAt = new Date().toISOString();
@@ -1670,8 +1688,12 @@ app.patch('/api/bookings/:id/quote', requireAuth, async (req, res) => {
         current.baseAmount = current.quote.amount;
         current.baseCharge = 'LKR ' + current.quote.amount.toLocaleString('en-LK');
         current.quoteRequired = false;
-        current.platformFee = Math.round(current.baseAmount * 0.10);
-        current.providerPayout = current.baseAmount - current.platformFee;
+        current.platformFee = acceptedCommission.fee;
+        current.providerPayout = acceptedCommission.providerNet;
+        current.commissionRate = acceptedCommission.rate;
+        current.commissionCategory = acceptedCommission.category;
+        current.commissionCampaign = acceptedCommission.campaign;
+        current.commissionPayer = 'provider';
         current.paymentMethod = 'cash';
         current.paymentStatus = 'pending_cash';
         current.cashCollectionStatus = 'pending';
