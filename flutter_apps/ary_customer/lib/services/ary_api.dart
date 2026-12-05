@@ -60,6 +60,36 @@ class AryCustomerApi {
     return data;
   }
 
+  static Future<Map<String, dynamic>> registerCustomer({
+    required String fullName,
+    required String phone,
+    String email = '',
+    String location = '',
+    required String password,
+  }) async {
+    final payload = <String, dynamic>{
+      'accountType': 'customer',
+      'fullName': fullName.trim(),
+      'phone': phone.trim(),
+      'location': location.trim(),
+      'password': password,
+    };
+    if (email.trim().isNotEmpty) payload['email'] = email.trim();
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/auth/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(payload),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Registration failed');
+    }
+    if (data['token'] is String && data['user'] is Map) {
+      await saveSession(data['token'] as String, Map<String, dynamic>.from(data['user'] as Map));
+    }
+    return data;
+  }
+
   // ── Home & Verified Service Providers ──────────────────────────────────────
   static Future<List<dynamic>> fetchProviders({
     String category = 'all',

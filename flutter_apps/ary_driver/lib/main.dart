@@ -195,38 +195,157 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   }
 
   Future<void> _showLoginSheet() async {
+    bool isRegister = false;
+    bool submitting = false;
+    String? formError;
+    String? formSuccess;
     final identCtrl = TextEditingController();
     final passCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final locCtrl = TextEditingController();
+    final nicCtrl = TextEditingController();
+    final selectedServices = <String>{'ride', 'food_delivery', 'parcel_delivery'};
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('Sign in · ARY Driver', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 12),
-            TextField(controller: identCtrl, decoration: const InputDecoration(labelText: 'Phone or Email', border: OutlineInputBorder())),
-            const SizedBox(height: 10),
-            TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
-            const SizedBox(height: 14),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
-              onPressed: () async {
-                try {
-                  await AryDriverApi.login(identCtrl.text, passCtrl.text);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  _connectDriverSystems();
-                } catch (e) {
-                  if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
-                }
-              },
-              child: const Text('Sign In to Cockpit', style: TextStyle(fontWeight: FontWeight.w800)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  isRegister ? 'Register · ARY Driver Partner' : 'Sign in · ARY Driver',
+                  style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 12),
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Sign In')),
+                    ButtonSegment(value: true, label: Text('Apply as Driver')),
+                  ],
+                  selected: {isRegister},
+                  onSelectionChanged: submitting
+                      ? null
+                      : (sel) => setSheetState(() {
+                            isRegister = sel.first;
+                            formError = null;
+                            formSuccess = null;
+                          }),
+                ),
+                if (formError != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFECACA)),
+                    ),
+                    child: Text(formError!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+                if (formSuccess != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFA7F3D0)),
+                    ),
+                    child: Text(formSuccess!, style: const TextStyle(color: Color(0xFF065F46), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                if (!isRegister) ...[
+                  TextField(controller: identCtrl, decoration: const InputDecoration(labelText: 'Phone (+94 / 07X) or Email', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
+                ] else ...[
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number (e.g. 0771234567)', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Operating City / Area (e.g. Kandy)', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  TextField(controller: nicCtrl, decoration: const InputDecoration(labelText: 'Sri Lankan NIC (9 digits+V or 12 digits)', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      FilterChip(
+                        label: const Text('Rides'),
+                        selected: selectedServices.contains('ride'),
+                        onSelected: (v) => setSheetState(() => v ? selectedServices.add('ride') : selectedServices.remove('ride')),
+                      ),
+                      FilterChip(
+                        label: const Text('Food'),
+                        selected: selectedServices.contains('food_delivery'),
+                        onSelected: (v) => setSheetState(() => v ? selectedServices.add('food_delivery') : selectedServices.remove('food_delivery')),
+                      ),
+                      FilterChip(
+                        label: const Text('Parcel'),
+                        selected: selectedServices.contains('parcel_delivery'),
+                        onSelected: (v) => setSheetState(() => v ? selectedServices.add('parcel_delivery') : selectedServices.remove('parcel_delivery')),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Password (min 6 chars)', border: OutlineInputBorder())),
+                ],
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          setSheetState(() {
+                            submitting = true;
+                            formError = null;
+                            formSuccess = null;
+                          });
+                          try {
+                            if (isRegister) {
+                              final res = await AryDriverApi.registerDriver(
+                                fullName: nameCtrl.text,
+                                phone: phoneCtrl.text,
+                                location: locCtrl.text,
+                                nicNumber: nicCtrl.text,
+                                driverServices: selectedServices.toList(),
+                                password: passCtrl.text,
+                              );
+                              if (ctx.mounted) {
+                                setSheetState(() {
+                                  formSuccess = (res['message'] ?? 'Driver application submitted! Wait for Admin approval.').toString();
+                                });
+                              }
+                            } else {
+                              await AryDriverApi.login(identCtrl.text, passCtrl.text);
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              _connectDriverSystems();
+                            }
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setSheetState(() => formError = e.toString().replaceFirst('Exception: ', ''));
+                            }
+                          } finally {
+                            if (ctx.mounted) setSheetState(() => submitting = false);
+                          }
+                        },
+                  child: submitting
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                      : Text(isRegister ? 'Submit Driver Application' : 'Sign In to Cockpit', style: const TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

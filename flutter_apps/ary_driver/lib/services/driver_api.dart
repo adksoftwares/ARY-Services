@@ -58,6 +58,35 @@ class AryDriverApi {
     return data;
   }
 
+  static Future<Map<String, dynamic>> registerDriver({
+    required String fullName,
+    required String phone,
+    required String location,
+    required String nicNumber,
+    required List<String> driverServices,
+    required String password,
+    String email = '',
+  }) async {
+    final payload = <String, dynamic>{
+      'accountType': 'driver',
+      'fullName': fullName.trim(),
+      'phone': phone.trim(),
+      'location': location.trim(),
+      'nicNumber': nicNumber.trim(),
+      'driverServices': driverServices,
+      'password': password,
+    };
+    if (email.trim().isNotEmpty) payload['email'] = email.trim();
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/auth/register'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode(payload),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Driver registration failed');
+    return data;
+  }
+
   static Future<Map<String, dynamic>> fetchDriverJobs() async {
     final res = await http.get(Uri.parse('$baseUrl/api/driver-jobs'), headers: _headers);
     final data = jsonDecode(res.body) as Map<String, dynamic>;

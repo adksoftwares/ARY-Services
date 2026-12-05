@@ -91,44 +91,164 @@ class _CustomerShellState extends State<CustomerShell> {
   }
 
   Future<void> _showLoginDialog() async {
+    bool isRegister = false;
+    bool submitting = false;
+    String? formError;
     final identCtrl = TextEditingController();
     final passCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final locationCtrl = TextEditingController();
+
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) {
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Sign in to ARY Services', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              TextField(controller: identCtrl, decoration: const InputDecoration(labelText: 'Phone (+94) or Email', border: OutlineInputBorder())),
-              const SizedBox(height: 10),
-              TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
-              const SizedBox(height: 14),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
-                onPressed: () async {
-                  try {
-                    await AryCustomerApi.login(identCtrl.text, passCtrl.text);
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (mounted) setState(() {});
-                  } catch (e) {
-                    if (ctx.mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
-                    }
-                  }
-                },
-                child: const Text('Sign In', style: TextStyle(fontWeight: FontWeight.w800)),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 16, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(99)),
+                    ),
+                  ),
+                  Text(
+                    isRegister ? 'Create ARY Customer Account' : 'Sign in to ARY Services',
+                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Sign In')),
+                      ButtonSegment(value: true, label: Text('Create Account')),
+                    ],
+                    selected: {isRegister},
+                    onSelectionChanged: submitting
+                        ? null
+                        : (sel) => setSheetState(() {
+                              isRegister = sel.first;
+                              formError = null;
+                            }),
+                  ),
+                  if (formError != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFECACA)),
+                      ),
+                      child: Text(
+                        formError!,
+                        style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (!isRegister) ...[
+                    TextField(
+                      controller: identCtrl,
+                      decoration: const InputDecoration(labelText: 'Phone (+94 / 07X) or Email', border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder()),
+                    ),
+                  ] else ...[
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: phoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Mobile Number (e.g. 0771234567)', border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'Email (Optional)', border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: locationCtrl,
+                      decoration: const InputDecoration(labelText: 'City / Town (e.g. Kandy, Colombo)', border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: passCtrl,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'Password (min 6 chars)', border: OutlineInputBorder()),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF174D3D),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(48),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: submitting
+                        ? null
+                        : () async {
+                            setSheetState(() {
+                              submitting = true;
+                              formError = null;
+                            });
+                            try {
+                              if (isRegister) {
+                                await AryCustomerApi.registerCustomer(
+                                  fullName: nameCtrl.text,
+                                  phone: phoneCtrl.text,
+                                  email: emailCtrl.text,
+                                  location: locationCtrl.text,
+                                  password: passCtrl.text,
+                                );
+                              } else {
+                                await AryCustomerApi.login(identCtrl.text, passCtrl.text);
+                              }
+                              if (ctx.mounted) Navigator.pop(ctx);
+                              if (mounted) {
+                                setState(() {});
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(isRegister ? 'Account created and signed in!' : 'Signed in successfully!')),
+                                );
+                              }
+                            } catch (e) {
+                              if (ctx.mounted) {
+                                setSheetState(() => formError = e.toString().replaceFirst('Exception: ', ''));
+                              }
+                            } finally {
+                              if (ctx.mounted) setSheetState(() => submitting = false);
+                            }
+                          },
+                    child: submitting
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                        : Text(isRegister ? 'Create Account' : 'Sign In', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
               ),
-            ],
-          ),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 
