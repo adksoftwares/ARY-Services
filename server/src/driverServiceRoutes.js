@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readPersistentState, mutatePersistentState, mutatePersistentStates, syncMobilityRideToPostgres } from './storage.js';
 import { cleanSriLankaCoordinates, isDriverPresenceFresh, rankJobsForDriver, buildAdminDispatchSnapshot, summarizeDriverReliability, isDriverEligibleForRequeuedJob } from './mobilityDispatch.js';
 import { MOBILITY_PIN_TTL_MS, isMobilityPinExpired } from './mobilityPinSecurity.js';
+import { calculateCommission } from './commissionPolicy.js';
 import { calculateDistanceKm, estimateEtaMinutes, getRoadRoute } from './geoService.js';
 import {
   upsertDriverTelemetry,
@@ -767,6 +768,9 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     }
     if(expectedCashAmount!==null&&Number(cashAmount.toFixed(2))!==Number(expectedCashAmount.toFixed(2)))return res.status(400).json({error:`The cash amount must match the agreed fare/order total of LKR ${expectedCashAmount.toLocaleString('en-LK')}.`});
     const isLinkedGroceryOrder = candidate.serviceType === 'food_delivery' && String(candidate.orderReference || '').startsWith('gord-');
+    const mobilityCommission = ['ride', 'parcel_delivery'].includes(candidate.serviceType)
+      ? await calculateCommission({ amount: Math.round(cashAmount), serviceType: candidate.serviceType })
+      : null;
     let result = null;
     let completedOrder = null;
     const completeJob = state => {
@@ -798,6 +802,17 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       }
       job.cashCollectedAt = job.completedAt;
       job.cashCollectedBy = req.user.id;
+      if (mobilityCommission) {
+        job.commissionRate = mobilityCommission.rate;
+        job.platformFeeRate = Number((mobilityCommission.rate / 100).toFixed(4));
+        job.commissionCategory = mobilityCommission.category;
+        job.commissionCampaign = mobilityCommission.campaign;
+        job.commissionPayer = 'driver';
+        job.platformFee = mobilityCommission.fee;
+        job.platformFeeDue = mobilityCommission.fee;
+        job.driverPayout = mobilityCommission.providerNet;
+        job.driverNetCash = mobilityCommission.providerNet;
+      }
       return { status: 200, job };
     };
 
@@ -843,11 +858,13 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
               order.paymentStatus = 'cash_collected';
               order.cashCollectionStatus = 'collected';
               order.cashCollectedAmount = orderSplit.gross;
-              order.platformFeeRate = SUPER_ADMIN_COMMISSION_RATE;
-              order.platformFee = orderSplit.superAdminCommission;
-              order.platformFeeDue = orderSplit.superAdminCommission;
-              order.providerPayout = orderSplit.netShare;
-              order.providerNetCash = orderSplit.netShare;
+              const hasPresetCommission = Number.isFinite(Number(order.platformFee)) && Number(order.platformFee) > 0;
+              const fee = hasPresetCommission ? Number(order.platformFee) : orderSplit.superAdminCommission;
+              order.platformFeeRate = hasPresetCommission && Number(order.commissionRate) > 0 ? Number((Number(order.commissionRate) / 100).toFixed(4)) : SUPER_ADMIN_COMMISSION_RATE;
+              order.platformFee = fee;
+              order.platformFeeDue = fee;
+              order.providerPayout = Math.max(0, Number(order.total || 0) - fee);
+              order.providerNetCash = order.providerPayout;
               order.cashCollectedAt = now;
               order.cashCollectedBy = req.user.id;
               order.updatedAt = now;
@@ -886,56 +903,60 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         getBookings(),getUsers(),readJobs(),readPersistentState('grocery_orders',groceryOrdersFile,[])
       ]);
       const userNames=new Map(users.map(user=>[user.id,user.fullName||user.name||'Platform user']));
-      const buildCommissionFields = (amountValue, storedFee) => {
+      const buildCommissionFields = (amountValue, storedFee, storedRate) => {
         if (!Number.isFinite(amountValue) || amountValue <= 0) {
           return { amount: null, superAdminCommission: null, partnerNetAmount: null, commissionRatePercent: 10 };
         }
         const feeNum = Number(storedFee);
         const commission = Number.isFinite(feeNum) && feeNum > 0 ? feeNum : computeCommissionSplit(amountValue).superAdminCommission;
         const partnerNetAmount = Math.max(0, Number((amountValue - commission).toFixed(2)));
-        return { amount: amountValue, superAdminCommission: commission, partnerNetAmount, commissionRatePercent: 10 };
+        const rateNum = Number(storedRate);
+        return { amount: amountValue, superAdminCommission: commission, partnerNetAmount, commissionRatePercent: Number.isFinite(rateNum) && rateNum > 0 ? rateNum : 10 };
       };
       const records=[];
       for(const booking of bookings||[]){
         const amount=Number(booking.baseAmount);
         const cancelled=['cancelled','rejected','refunded'].includes(booking.status);
-        const commissionMeta = buildCommissionFields(amount, booking.platformFee);
+        const commissionMeta = buildCommissionFields(amount, booking.platformFeeDue ?? booking.platformFee, booking.commissionRate);
         records.push({
           id:booking.id,reference:booking.id,source:'service_booking',serviceType:booking.serviceName||booking.categoryName||'Service booking',
           customerName:booking.customerName||'Customer',collectorName:userNames.get(booking.cashCollectedBy)||null,
           providerName:booking.providerName||'Provider',...commissionMeta,currency:'LKR',
+          commissionRate:Number(booking.commissionRate || 0),commissionDue:Number(booking.platformFeeDue ?? booking.platformFee ?? 0),commissionCategory:booking.commissionCategory || null,commissionPayer:'provider',
           paymentMethod:'cash',paymentStatus:booking.paymentStatus||(amount>0?'pending_cash':'pending_quote'),
           status:booking.status||'unknown',createdAt:booking.createdAt||booking.bookingDate||null,
           collectedAt:booking.cashCollectedAt||null,collectorRole:booking.cashCollectedByRole||null
         });
-        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;}
+        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;records[records.length-1].commissionDue=0;}
       }
       for(const order of groceryOrders||[]){
         const cancelled=order.status==='cancelled';
         const orderAmount=Number(order.total);
-        const commissionMeta = buildCommissionFields(orderAmount, order.platformFee);
+        const commissionMeta = buildCommissionFields(orderAmount, order.platformFeeDue ?? order.platformFee, order.commissionRate);
         records.push({
           id:order.id,reference:order.id,source:'grocery_order',serviceType:'Grocery order',
           customerName:order.customerName||'Customer',collectorName:userNames.get(order.cashCollectedBy)||null,
           providerName:order.providerName||'Grocery provider',...commissionMeta,currency:order.currency||'LKR',
+          commissionRate:Number(order.commissionRate || 0),commissionDue:Number(order.platformFeeDue ?? order.platformFee ?? 0),commissionCategory:order.commissionCategory || 'grocery',commissionPayer:'provider',
           paymentMethod:'cash_on_delivery',paymentStatus:order.paymentStatus||'unpaid',status:order.status||'unknown',
           createdAt:order.createdAt||null,collectedAt:order.cashCollectedAt||null,collectorRole:order.cashCollectedBy?'provider_or_driver':null
         });
-        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;}
+        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;records[records.length-1].commissionDue=0;}
       }
       for(const job of driverState.jobs||[]){
         if(String(job.orderReference||'').startsWith('gord-'))continue;
         const cancelled=['cancelled','failed_attempt','returned'].includes(job.status);
         const amount=Number(job.cashCollectedAmount??job.cashAmount);
-        const commissionMeta = buildCommissionFields(amount, job.platformFee);
+        const commissionMeta = buildCommissionFields(amount, job.platformFeeDue ?? job.platformFee, job.commissionRate);
         records.push({
           id:job.id,reference:job.id,source:'driver_job',serviceType:job.serviceType==='ride'?'Passenger ride':job.serviceType==='parcel_delivery'?'Parcel delivery':'Food delivery',
           customerName:job.customerName||'Customer',collectorName:job.driverName||userNames.get(job.cashCollectedBy)||null,
           providerName:job.driverName||'Assigned driver',...commissionMeta,currency:'LKR',
+          commissionRate:Number(job.commissionRate || 0),commissionDue:Number(job.platformFeeDue ?? job.platformFee ?? 0),commissionCategory:job.commissionCategory || null,commissionPayer:job.commissionPayer || 'driver',
           paymentMethod:job.paymentMethod||'cash',paymentStatus:job.paymentStatus||'pending_cash',status:job.status||'unknown',
           createdAt:job.createdAt||null,collectedAt:job.cashCollectedAt||null,collectorRole:'driver'
         });
-        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;}
+        if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;records[records.length-1].commissionDue=0;}
       }
       records.sort((a,b)=>Date.parse(b.createdAt||'')-Date.parse(a.createdAt||''));
       const collected=records.filter(item=>item.paymentStatus==='cash_collected');
@@ -950,7 +971,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
           superAdminCommissionPending:pending.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0),
           partnerNetCollected:collected.reduce((sum,item)=>sum+Number(item.partnerNetAmount||0),0),
           collectedCount:collected.length,pendingCount:pending.length,
-          totalRecords:records.length
+          totalRecords:records.length,
+          totalCommissionDue:collected.reduce((sum,item)=>sum+Number(item.commissionDue||0),0)
         }
       });
     }catch(error){

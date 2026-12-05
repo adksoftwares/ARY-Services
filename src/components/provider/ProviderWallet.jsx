@@ -14,6 +14,7 @@ import {
   DollarSign
 } from 'lucide-react';
 import { Card, Badge, Button, StatusPill, EmptyState, SegmentedControl } from '../../design-system';
+import PartnerCommissionSettlement from '../common/PartnerCommissionSettlement';
 
 export default function ProviderWallet({
   bookings = [],
@@ -189,6 +190,8 @@ export default function ProviderWallet({
           </div>
         </Card>
       )}
+
+      <PartnerCommissionSettlement currentUser={currentUser} partnerLabel="provider" />
 
       {/* 4. Job Payout & Escrow Breakdown Table */}
       <Card style={{ padding: '20px' }}>

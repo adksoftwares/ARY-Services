@@ -899,7 +899,7 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
                 LKR {todayEarnings.toLocaleString()}
               </div>
               <small style={{ fontSize: '0.72rem', color: 'var(--color-neutral-500, #64748b)' }}>
-                Net (90%): LKR {todayNetEarnings.toLocaleString()} · 10% Super Admin: LKR {todaySuperAdminCommission.toLocaleString()}
+                Net: LKR {todayNetEarnings.toLocaleString()} · ARY Commission: LKR {todaySuperAdminCommission.toLocaleString()}
               </small>
             </div>
             <div className="driver-stat-card">
@@ -1040,7 +1040,7 @@ export default function DriverWorkspace({ onNotice, activeTab = 'cockpit', onSel
           ==================================================================== */}
       {activeTab === 'trips' && (
         <section aria-label="Trip History & Earnings">
-          <DriverEarningsSummary completedJobs={completedJobs} presence={presence} />
+          <DriverEarningsSummary completedJobs={completedJobs} presence={presence} currentUser={currentUser} />
         </section>
       )}
 

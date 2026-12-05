@@ -13,10 +13,12 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { Card, Badge, EmptyState, SegmentedControl } from '../../design-system';
+import PartnerCommissionSettlement from '../common/PartnerCommissionSettlement';
 
 export default function DriverEarningsSummary({
   completedJobs = [],
-  presence
+  presence,
+  currentUser
 }) {
   const [historyFilter, setHistoryFilter] = useState('all'); // 'all' | 'ride' | 'food_delivery' | 'parcel_delivery'
   const [historySearch, setHistorySearch] = useState('');
@@ -170,6 +172,8 @@ export default function DriverEarningsSummary({
           </small>
         </Card>
       </div>
+
+      <PartnerCommissionSettlement currentUser={currentUser} partnerLabel="driver" />
 
       {/* 2. Completed Trip History Feed */}
       {safeCompletedJobs.length > 0 && (

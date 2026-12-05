@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mutatePersistentState, mutatePersistentStates, readPersistentState } from './storage.js';
+import { calculateCommission } from './commissionPolicy.js';
 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -314,6 +315,18 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     if ([...quantities.values()].some(quantity => quantity > 100)) return res.status(400).json({ error: 'Maximum quantity per product is 100.' });
     let order = null;
     try {
+      const snapshotProducts = await readPersistentState(COLLECTION, dataFile, EMPTY_PRODUCTS);
+      const preliminaryTotal = Array.isArray(snapshotProducts)
+        ? [...quantities].reduce((sum, [productId, quantity]) => {
+            const p = snapshotProducts.find(item => item.id === productId && item.isAvailable === true);
+            return p ? sum + Number((p.price * quantity).toFixed(2)) : sum;
+          }, 0)
+        : 0;
+      // Resolve launch commission outside mutatePersistentStates so storage mutex cannot deadlock.
+      const preCommission = preliminaryTotal > 0
+        ? await calculateCommission({ amount: Math.round(preliminaryTotal), source: 'grocery' })
+        : { rate: 0, category: 'grocery', fee: 0, providerNet: 0, campaign: null };
+
       // Reserve stock and persist the order together. A crash cannot leave stock
       // decremented without the corresponding customer order in PostgreSQL.
       await mutatePersistentStates([
@@ -337,8 +350,14 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               lineTotal: Number((product.price * quantity).toFixed(2))
             }));
             const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
-            const platformFee = Math.round(total * 0.10);
-            const providerPayout = Number((total - platformFee).toFixed(2));
+            const fee = total > 0 ? Math.round((Math.round(total) * preCommission.rate) / 100) : 0;
+            const commission = {
+              rate: total > 0 ? preCommission.rate : 0,
+              category: 'grocery',
+              fee,
+              providerNet: Math.max(0, Math.round(total) - fee),
+              campaign: total > 0 ? preCommission.campaign : null
+            };
             selected.forEach(({ product, quantity }) => {
               product.stock -= quantity;
               product.updatedAt = new Date().toISOString();
@@ -348,7 +367,11 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               id: 'gord-' + crypto.randomUUID(), customerId: req.user.id, customerName: req.user.fullName,
               customerPhone: phone, providerId: providerIds[0], providerName: selected[0].product.providerName,
               items, subtotal: total, deliveryFee: 0, total, currency: 'LKR', deliveryAddress,
-              platformFeeRate: 0.10, platformFee, providerPayout,
+              platformFeeRate: Number((commission.rate / 100).toFixed(4)),
+              commissionRate: commission.rate, commissionCategory: commission.category,
+              platformFee: commission.fee, platformFeeDue: 0, providerPayout: commission.providerNet,
+              providerNetAmount: commission.providerNet,
+              commissionCampaign: commission.campaign, commissionPayer: 'provider',
               notes: String(req.body?.notes || '').trim().slice(0, 500),
               paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid', cashCollectionStatus: 'pending',
               status: 'pending', statusHistory: [{ status: 'pending', at: now, by: req.user.id }],
@@ -434,13 +457,14 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       if (order.paymentStatus === 'cash_collected') return { order, alreadyCollected: true };
       const now = new Date().toISOString();
       const collectedGross = Number(receivedAmount.toFixed(2));
-      const platformFee = Math.round(collectedGross * 0.10);
+      const hasPresetCommission = Number.isFinite(Number(order.platformFee)) && Number(order.platformFee) > 0;
+      const platformFee = hasPresetCommission ? Number(order.platformFee) : Math.round(collectedGross * 0.10);
       const providerPayout = Math.max(0, Number((collectedGross - platformFee).toFixed(2)));
       order.paymentMethod = 'cash_on_delivery';
       order.paymentStatus = 'cash_collected';
       order.cashCollectionStatus = 'collected';
       order.cashCollectedAmount = collectedGross;
-      order.platformFeeRate = 0.10;
+      order.platformFeeRate = hasPresetCommission && Number(order.commissionRate) > 0 ? Number((Number(order.commissionRate) / 100).toFixed(4)) : 0.10;
       order.platformFee = platformFee;
       order.platformFeeDue = platformFee;
       order.providerPayout = providerPayout;

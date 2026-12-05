@@ -4,15 +4,20 @@ import express from 'express';
 import cors from 'cors';
 import pg from 'pg';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import rateLimit from 'express-rate-limit';
 import { findLiveUserForToken } from './sessionIdentity.js';
 import { summarizeProviderTrust } from './providerTrust.js';
 import { summarizeMarketplaceOperations } from './marketplaceOperations.js';
+import { calculateCommission, getCommissionPolicy } from './commissionPolicy.js';
 
 import {
   getUsers,
   saveUsers,
   addUser,
+  readPersistentState,
+  mutatePersistentState,
   updateUser,
   deleteUser,
   getBookings,
@@ -55,8 +60,15 @@ const PROVIDER_SERVICE_CATEGORIES = new Map([
   ['electrical-repair', 'Electrical Repair'],
   ['plumbing', 'Plumbing'],
   ['grocery-products', 'Grocery Products'],
-  ['other-services', 'Other Services']
+  ['other-services', 'Other Services'],
+  ['beauty-personal-care', 'Beauty & Personal Care'],
+  ['online-services', 'Online Services']
 ]);
+
+const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
+const commissionSettlementDataDir = process.env.DATA_DIR || (process.env.VERCEL ? path.join('/tmp', 'ary_data') : path.join(serverDirectory, '..', 'data'));
+const commissionSettlementFile = path.join(commissionSettlementDataDir, 'commission-settlements.json');
+const emptyCommissionSettlementState = { requests: [] };
 
 const app = express();
 app.set('trust proxy', 1);
@@ -308,6 +320,187 @@ async function recordAdminAudit(req, action, targetType, targetId, details = {})
     console.error('Admin audit event persistence failed:', error.message);
   }
 }
+
+app.get('/api/admin/commission-policy', requireAdmin, async (_req, res) => {
+  try {
+    return res.json(await getCommissionPolicy());
+  } catch (error) {
+    console.error('Commission policy read failed:', error);
+    return res.status(500).json({ error: 'Could not load commission policy.' });
+  }
+});
+
+
+async function getCommissionDueForPartner(partnerId, accountType) {
+  const [bookings, groceryOrders, driverState] = await Promise.all([
+    getBookings(),
+    readPersistentState('grocery_orders', path.join(commissionSettlementDataDir, 'grocery-orders.json'), []),
+    readPersistentState('driver-services', path.join(commissionSettlementDataDir, 'driver-services.json'), { applications: [], jobs: [], presence: {} })
+  ]);
+  const items = [];
+  if (accountType === 'provider') {
+    for (const booking of Array.isArray(bookings) ? bookings : []) {
+      if (booking.providerId !== partnerId || booking.paymentStatus !== 'cash_collected') continue;
+      const fee = Number(booking.platformFeeDue ?? booking.platformFee ?? 0);
+      if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: booking.id, source: 'service_booking', label: booking.serviceName || booking.categoryName || 'Service booking', amount: fee, collectedAt: booking.cashCollectedAt || booking.completedAt || booking.createdAt });
+    }
+    for (const order of Array.isArray(groceryOrders) ? groceryOrders : []) {
+      if (order.providerId !== partnerId || order.paymentStatus !== 'cash_collected') continue;
+      const fee = Number(order.platformFeeDue ?? order.platformFee ?? 0);
+      if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: order.id, source: 'grocery_order', label: 'Grocery / shop order', amount: fee, collectedAt: order.cashCollectedAt || order.updatedAt || order.createdAt });
+    }
+  } else if (accountType === 'driver') {
+    for (const job of Array.isArray(driverState?.jobs) ? driverState.jobs : []) {
+      if (job.driverId !== partnerId || job.paymentStatus !== 'cash_collected' || String(job.orderReference || '').startsWith('gord-')) continue;
+      const fee = Number(job.platformFeeDue ?? job.platformFee ?? 0);
+      if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: job.id, source: 'driver_job', label: job.serviceType === 'ride' ? 'Passenger ride' : 'Parcel delivery', amount: fee, collectedAt: job.cashCollectedAt || job.completedAt || job.createdAt });
+    }
+  }
+  return items;
+}
+
+function getAryCommissionBankDetails() {
+  return {
+    bankName: process.env.ARY_COMMISSION_BANK_NAME || '',
+    accountName: process.env.ARY_COMMISSION_ACCOUNT_NAME || '',
+    accountNumber: process.env.ARY_COMMISSION_ACCOUNT_NUMBER || '',
+    branch: process.env.ARY_COMMISSION_BANK_BRANCH || '',
+    instructionsConfigured: Boolean(process.env.ARY_COMMISSION_BANK_NAME && process.env.ARY_COMMISSION_ACCOUNT_NAME && process.env.ARY_COMMISSION_ACCOUNT_NUMBER)
+  };
+}
+
+app.get('/api/partner/commission-account', requireAuth, async (req, res) => {
+  try {
+    if (!['provider', 'driver'].includes(req.user.accountType)) return res.status(403).json({ error: 'Provider or Driver account required.' });
+    const [items, state] = await Promise.all([
+      getCommissionDueForPartner(req.user.id, req.user.accountType),
+      readPersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState)
+    ]);
+    const requests = (Array.isArray(state?.requests) ? state.requests : []).filter(item => item.partnerId === req.user.id);
+    const due = items.reduce((sum, item) => sum + item.amount, 0);
+    const paid = requests.filter(item => item.status === 'paid').reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    const pending = requests.filter(item => item.status === 'pending').reduce((sum, item) => sum + Number(item.amount || 0), 0);
+    return res.json({
+      currency: 'LKR', due, paid, pending, availableToSubmit: Math.max(0, due - paid - pending),
+      transactions: items, requests, bankDetails: getAryCommissionBankDetails()
+    });
+  } catch (error) {
+    console.error('Partner commission account error:', error);
+    return res.status(500).json({ error: 'Could not load commission account.' });
+  }
+});
+
+app.post('/api/partner/commission-settlements', requireAuth, async (req, res) => {
+  try {
+    if (!['provider', 'driver'].includes(req.user.accountType)) return res.status(403).json({ error: 'Provider or Driver account required.' });
+    if (!getAryCommissionBankDetails().instructionsConfigured) return res.status(503).json({ error: 'ARY commission bank details are not configured yet. Contact ARY Admin before making a transfer.' });
+    const amount = Number(req.body?.amount);
+    const bankReference = String(req.body?.bankReference || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80);
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 || bankReference.length < 3) {
+      return res.status(400).json({ error: 'Enter a valid whole-number LKR amount and a bank transfer reference.' });
+    }
+    const items = await getCommissionDueForPartner(req.user.id, req.user.accountType);
+    const due = items.reduce((sum, item) => sum + item.amount, 0);
+    const request = await mutatePersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState, state => {
+      state.requests = Array.isArray(state.requests) ? state.requests : [];
+      const duplicateReference = state.requests.some(item => String(item.bankReference || '').toLowerCase() === bankReference.toLowerCase() && ['pending', 'paid'].includes(item.status));
+      if (duplicateReference) {
+        const error = new Error('This bank transfer reference has already been submitted. Check your receipt or contact ARY Admin.');
+        error.status = 409;
+        throw error;
+      }
+      const paid = state.requests.filter(item => item.partnerId === req.user.id && item.status === 'paid').reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const pending = state.requests.filter(item => item.partnerId === req.user.id && item.status === 'pending').reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const available = Math.max(0, due - paid - pending);
+      if (amount > available) {
+        const error = new Error('The submitted amount exceeds your currently available ARY commission balance.');
+        error.status = 409;
+        throw error;
+      }
+      const record = {
+        id: 'cms-' + crypto.randomUUID(), partnerId: req.user.id,
+        partnerName: req.user.fullName || 'Service partner', partnerType: req.user.accountType,
+        amount, currency: 'LKR', bankReference,
+        status: 'pending', submittedAt: new Date().toISOString()
+      };
+      state.requests.unshift(record);
+      return record;
+    });
+    await recordAdminAudit(req, 'commission.remittance_submitted', 'commission_settlement', request.id, { amount, bankReference });
+    return res.status(201).json({ request, message: 'Transfer reference submitted. ARY Admin will verify the bank credit before marking it paid.' });
+  } catch (error) {
+    if (error.status === 409) return res.status(409).json({ error: error.message });
+    console.error('Submit commission remittance error:', error);
+    return res.status(500).json({ error: 'Could not submit commission transfer reference.' });
+  }
+});
+
+app.get('/api/admin/commission-settlements', requireAdmin, async (_req, res) => {
+  try {
+    const [state, users] = await Promise.all([
+      readPersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState),
+      getUsers()
+    ]);
+    const names = new Map(users.map(user => [user.id, user.fullName || user.name || 'Service partner']));
+    const requests = (Array.isArray(state?.requests) ? state.requests : []).map(item => ({
+      ...item, partnerName: names.get(item.partnerId) || item.partnerName || 'Service partner'
+    }));
+    return res.json({ requests, summary: {
+      pendingCount: requests.filter(item => item.status === 'pending').length,
+      pendingAmount: requests.filter(item => item.status === 'pending').reduce((sum, item) => sum + Number(item.amount || 0), 0),
+      paidAmount: requests.filter(item => item.status === 'paid').reduce((sum, item) => sum + Number(item.amount || 0), 0)
+    }});
+  } catch (error) {
+    console.error('Admin commission settlement list error:', error);
+    return res.status(500).json({ error: 'Could not load commission transfer requests.' });
+  }
+});
+
+app.patch('/api/admin/commission-settlements/:id', requireAdmin, async (req, res) => {
+  try {
+    const decision = String(req.body?.decision || '');
+    const reviewNote = String(req.body?.reviewNote || '').trim().slice(0, 300);
+    if (!['approve', 'reject'].includes(decision)) return res.status(400).json({ error: 'Choose approve or reject.' });
+    const state = await readPersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState);
+    const existing = (Array.isArray(state?.requests) ? state.requests : []).find(item => item.id === req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Commission transfer request not found.' });
+    if (existing.status !== 'pending') return res.status(409).json({ error: 'This commission transfer request has already been reviewed.' });
+    const dueItems = await getCommissionDueForPartner(existing.partnerId, existing.partnerType);
+    const due = dueItems.reduce((sum, item) => sum + item.amount, 0);
+    const updated = await mutatePersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState, current => {
+      current.requests = Array.isArray(current.requests) ? current.requests : [];
+      const record = current.requests.find(item => item.id === req.params.id);
+      if (!record || record.status !== 'pending') {
+        const error = new Error('This commission transfer request has already been reviewed.');
+        error.status = 409;
+        throw error;
+      }
+      if (decision === 'approve') {
+        const alreadyPaid = current.requests.filter(item => item.partnerId === record.partnerId && item.status === 'paid').reduce((sum, item) => sum + Number(item.amount || 0), 0);
+        if (alreadyPaid + Number(record.amount) > due) {
+          const error = new Error('The recorded commission due is lower than this payment. Reconcile the account before approval.');
+          error.status = 409;
+          throw error;
+        }
+        record.status = 'paid';
+        record.verifiedAt = new Date().toISOString();
+        record.verifiedBy = req.user.id;
+      } else {
+        record.status = 'rejected';
+        record.rejectedAt = new Date().toISOString();
+        record.rejectedBy = req.user.id;
+      }
+      record.reviewNote = reviewNote;
+      return record;
+    });
+    await recordAdminAudit(req, decision === 'approve' ? 'commission.remittance_verified' : 'commission.remittance_rejected', 'commission_settlement', updated.id, { amount: updated.amount, partnerId: updated.partnerId, reviewNote });
+    return res.json({ request: updated, message: decision === 'approve' ? 'Bank credit verified and commission marked as paid.' : 'Commission transfer request rejected.' });
+  } catch (error) {
+    if (error.status === 409) return res.status(409).json({ error: error.message });
+    console.error('Review commission transfer error:', error);
+    return res.status(500).json({ error: 'Could not review commission transfer.' });
+  }
+});
 
 app.get('/api/admin/audit-log', requireAdmin, async (req, res) => {
   try {
@@ -652,6 +845,11 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     }
     const role = ['customer', 'provider', 'driver'].includes(accountType) ? accountType : 'customer';
     const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
+    const cleanProviderCategory = role === 'provider' ? String(category || 'other-services').trim() : null;
+    if (role === 'provider' && !PROVIDER_SERVICE_CATEGORIES.has(cleanProviderCategory)) {
+      return res.status(400).json({ error: 'Choose a supported service category.' });
+    }
+    const cleanProviderCategoryName = role === 'provider' ? PROVIDER_SERVICE_CATEGORIES.get(cleanProviderCategory) : null;
     const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
     const cleanPhone = typeof phone === 'string' && phone.trim() ? phone.trim() : (cleanEmail ? cleanEmail.split('@')[0] : '');
     const cleanLocation = typeof location === 'string' ? location.trim() : '';
@@ -733,8 +931,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
         status: 'pending',
         requestedAt: new Date().toISOString(),
         details: {
-          category,
-          categoryName,
+          category: cleanProviderCategory,
+          categoryName: cleanProviderCategoryName,
           location: cleanLocation,
           baseCharge: cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null,
           nicNumber: cleanNic,
@@ -766,8 +964,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       accountType: role,
       status: initialStatus,
       driverServices: selectedDriverServices,
-      category: role === 'provider' ? category : null,
-      categoryName: role === 'provider' ? categoryName : null,
+      category: cleanProviderCategory,
+      categoryName: cleanProviderCategoryName,
       baseCharge: role === 'provider' && cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null,
       rating: null,
       reviewCount: 0,
@@ -1393,8 +1591,9 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
     // Use a quote-required booking when the provider has not published a starting charge.
     const rawDigits = String(selectedCharge ?? '').replace(/[^0-9]/g, '');
     const baseAmount = Number.parseInt(rawDigits, 10) || 0;
-    const platformFee = baseAmount > 0 ? Math.round(baseAmount * 0.10) : 0;
-    const providerPayout = baseAmount > 0 ? baseAmount - platformFee : 0;
+    const commission = baseAmount > 0 ? await calculateCommission({ amount: baseAmount, categorySlug: resolvedCategorySlug }) : null;
+    const platformFee = commission?.fee || 0;
+    const providerPayout = commission?.providerNet || 0;
     const requestedPaymentMethod = String(req.body?.paymentMethod || 'cash').trim().toLowerCase();
     if (!['cash', 'cash_on_completion'].includes(requestedPaymentMethod)) {
       return res.status(400).json({ error: 'ARY Services currently accepts cash payments only. Please choose cash on completion.' });
@@ -1423,6 +1622,10 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
       baseAmount,
       platformFee,
       providerPayout,
+      commissionRate: commission?.rate || 0,
+      commissionCategory: commission?.category || null,
+      commissionCampaign: commission?.campaign || null,
+      commissionPayer: 'provider',
       paymentMethod,
       paymentStatus,
       cashCollectionStatus: baseAmount > 0 ? 'pending' : 'awaiting_quote',
@@ -1702,6 +1905,9 @@ app.patch('/api/bookings/:id/quote', requireAuth, async (req, res) => {
     if (!['requested', 'accepted'].includes(booking.status)) return res.status(409).json({ error: 'This booking is no longer eligible for quote acceptance.' });
     if (booking.quote?.status !== 'pending') return res.status(409).json({ error: 'There is no pending quote to decide.' });
     if (Date.parse(booking.quote.validUntil || '') <= Date.now()) return res.status(409).json({ error: 'This quote has expired. Ask the provider for a new quote.' });
+    const acceptedCommission = decision === 'accept'
+      ? await calculateCommission({ amount: Number(booking.quote.amount), categorySlug: booking.categorySlug || '' })
+      : null;
     const updated = await updateBooking(booking.id, current => {
       current.quote.status = decision === 'accept' ? 'accepted' : 'rejected';
       current.quote.decidedAt = new Date().toISOString();
@@ -1710,8 +1916,12 @@ app.patch('/api/bookings/:id/quote', requireAuth, async (req, res) => {
         current.baseAmount = current.quote.amount;
         current.baseCharge = 'LKR ' + current.quote.amount.toLocaleString('en-LK');
         current.quoteRequired = false;
-        current.platformFee = Math.round(current.baseAmount * 0.10);
-        current.providerPayout = current.baseAmount - current.platformFee;
+        current.platformFee = acceptedCommission.fee;
+        current.providerPayout = acceptedCommission.providerNet;
+        current.commissionRate = acceptedCommission.rate;
+        current.commissionCategory = acceptedCommission.category;
+        current.commissionCampaign = acceptedCommission.campaign;
+        current.commissionPayer = 'provider';
         current.paymentMethod = 'cash';
         current.paymentStatus = 'pending_cash';
         current.cashCollectionStatus = 'pending';

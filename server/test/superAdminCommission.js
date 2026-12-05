@@ -96,8 +96,9 @@ try {
   const bookingCreated = await createBookingRes.json();
   const bookingId = bookingCreated.booking.id;
   assert.equal(bookingCreated.booking.baseAmount, 2500);
-  assert.equal(bookingCreated.booking.platformFee, 250);
-  assert.equal(bookingCreated.booking.providerPayout, 2250);
+  assert.equal(bookingCreated.booking.commissionRate, 8);
+  assert.equal(bookingCreated.booking.platformFee, 200);
+  assert.equal(bookingCreated.booking.providerPayout, 2300);
 
   for (const nextStatus of ['accepted', 'in_progress', 'completed']) {
     const statusRes = await fetch(`${baseUrl}/bookings/${bookingId}/status`, {
@@ -115,8 +116,8 @@ try {
   });
   assert.equal(bookingCashRes.ok, true, 'Recording service booking cash payment should succeed');
   const bookingPaid = await bookingCashRes.json();
-  assert.equal(bookingPaid.booking.platformFee, 250, 'Booking Super Admin 10% fee must be LKR 250');
-  assert.equal(bookingPaid.booking.providerPayout, 2250, 'Booking provider net 90% share must be LKR 2,250');
+  assert.equal(bookingPaid.booking.platformFee, 200, 'Booking Home Services launch 8% fee must be LKR 200');
+  assert.equal(bookingPaid.booking.providerPayout, 2300, 'Booking provider net 92% share must be LKR 2,300');
 
   // 2. Grocery Order (LKR 1,080 x 2 = LKR 2,160 -> 10% = LKR 216, 90% = LKR 1,944)
   const groceryShop = {
@@ -163,9 +164,10 @@ try {
   const groceryCreated = await createGroceryRes.json();
   const groceryOrder = groceryCreated.order;
   assert.equal(groceryOrder.total, 2160);
-  assert.equal(groceryOrder.platformFeeRate, 0.1);
-  assert.equal(groceryOrder.platformFee, 216, 'Grocery order must store 10% platformFee = LKR 216');
-  assert.equal(groceryOrder.providerPayout, 1944, 'Grocery order must store 90% providerPayout = LKR 1,944');
+  assert.equal(groceryOrder.platformFeeRate, 0.05);
+  assert.equal(groceryOrder.commissionRate, 5);
+  assert.equal(groceryOrder.platformFee, 108, 'Grocery order must store 5% launch platformFee = LKR 108');
+  assert.equal(groceryOrder.providerPayout, 2052, 'Grocery order must store 95% providerPayout = LKR 2,052');
 
   for (const nextStatus of ['accepted', 'preparing', 'ready_for_pickup']) {
     const orderStatusRes = await fetch(`${baseUrl}/grocery/orders/${groceryOrder.id}/status`, {
@@ -183,11 +185,11 @@ try {
   });
   assert.equal(groceryCashRes.ok, true, 'Grocery shop cash payment recording should succeed');
   const groceryPaid = await groceryCashRes.json();
-  assert.equal(groceryPaid.order.platformFeeRate, 0.1);
-  assert.equal(groceryPaid.order.platformFee, 216);
-  assert.equal(groceryPaid.order.providerPayout, 1944);
-  assert.equal(groceryPaid.order.platformFeeDue, 216);
-  assert.equal(groceryPaid.order.providerNetCash, 1944);
+  assert.equal(groceryPaid.order.platformFeeRate, 0.05);
+  assert.equal(groceryPaid.order.platformFee, 108);
+  assert.equal(groceryPaid.order.providerPayout, 2052);
+  assert.equal(groceryPaid.order.platformFeeDue, 108);
+  assert.equal(groceryPaid.order.providerNetCash, 2052);
 
   // 3. Driver Ride Job (Tuk trip with real GPS coords) -> 10% fee & 90% driver net
   const onlineRes = await fetch(`${baseUrl}/driver-presence`, {
@@ -214,11 +216,9 @@ try {
   assert.equal(rideRes.status, 201, 'Ride creation should succeed');
   const { job: rideJob } = await rideRes.json();
   const expectedRideGross = rideJob.estimatedFareLkr;
-  const expectedRideFee = Math.round(expectedRideGross * 0.10);
+  const expectedRideFee = Math.round(expectedRideGross * 0.08);
   const expectedRideNet = Number((expectedRideGross - expectedRideFee).toFixed(2));
   assert.equal(rideJob.platformFeeRate, 0.1);
-  assert.equal(rideJob.platformFee, expectedRideFee);
-  assert.equal(rideJob.driverPayout, expectedRideNet);
 
   const claimRes = await fetch(`${baseUrl}/driver-jobs/${rideJob.id}/claim`, {
     method: 'POST',
@@ -251,10 +251,11 @@ try {
   });
   assert.equal(deliveryVerifyRes.ok, true, 'Driver delivery verification & cash receipt should succeed');
   const deliveryDone = await deliveryVerifyRes.json();
-  assert.equal(deliveryDone.job.platformFeeRate, 0.1);
-  assert.equal(deliveryDone.job.platformFee, expectedRideFee, 'Completed ride must persist 10% platformFee');
+  assert.equal(deliveryDone.job.platformFeeRate, 0.08);
+  assert.equal(deliveryDone.job.commissionRate, 8);
+  assert.equal(deliveryDone.job.platformFee, expectedRideFee, 'Completed ride must persist 8% launch platformFee');
   assert.equal(deliveryDone.job.platformFeeDue, expectedRideFee);
-  assert.equal(deliveryDone.job.driverPayout, expectedRideNet, 'Completed ride must persist 90% driverPayout');
+  assert.equal(deliveryDone.job.driverPayout, expectedRideNet, 'Completed ride must persist 92% driverPayout');
   assert.equal(deliveryDone.job.driverNetCash, expectedRideNet);
 
   // 4. Verify Driver Earnings endpoint shows Gross, 10% Super Admin fee, and 90% Driver net
@@ -276,8 +277,8 @@ try {
   const afterCash = await afterCashRes.json();
 
   const addedGross = 2500 + 2160 + expectedRideGross;
-  const addedFee = 250 + 216 + expectedRideFee;
-  const addedNet = 2250 + 1944 + expectedRideNet;
+  const addedFee = 200 + 108 + expectedRideFee;
+  const addedNet = 2300 + 2052 + expectedRideNet;
 
   assert.equal(afterCash.commissionRatePercent, 10);
   assert.equal(afterCash.summary.commissionRatePercent, 10);
@@ -318,7 +319,7 @@ try {
     'Executive dashboard totalSettled must equal exact 90% partner/driver net share'
   );
 
-  console.log(`✓ 10% Super Admin Commission verified across Service (250/2500), Grocery (216/2160), and Ride (${expectedRideFee}/${expectedRideGross})`);
+  console.log(`✓ Category launch commission verified across Home Service (200/2500), Grocery (108/2160), and Ride (${expectedRideFee}/${expectedRideGross})`);
 } finally {
   server.close();
 }

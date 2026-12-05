@@ -66,6 +66,11 @@ export default function AdminCashPayments({ records = [], summary = {}, isLoadin
           <div style={{ marginTop: 8, fontSize: '1.45rem', fontWeight: 800, color: 'var(--color-neutral-900, #0f172a)' }}>{Number(summary.totalRecords || safeRecords.length).toLocaleString('en-LK')}</div>
           <small style={{ color: 'var(--color-neutral-500, #64748b)' }}>All cash-only transactions</small>
         </Card>
+        <Card style={{ padding: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--color-neutral-500, #64748b)', fontSize: '0.78rem' }}><Banknote size={16} /> ARY commission due</div>
+          <div style={{ marginTop: 8, fontSize: '1.45rem', fontWeight: 800, color: 'var(--color-brand-700, #174d3d)' }}>{money(summary.totalCommissionDue)}</div>
+          <small style={{ color: 'var(--color-neutral-500, #64748b)' }}>Provider / driver settlement payable</small>
+        </Card>
       </div>
 
       <div role="note" style={{ display: 'flex', gap: 9, alignItems: 'flex-start', padding: '12px 14px', borderRadius: 10, background: 'var(--color-brand-50, #edf7f2)', border: '1px solid var(--color-brand-100, #d7e9df)', color: 'var(--color-brand-800, #154636)', fontSize: '0.82rem', lineHeight: 1.5 }}>
@@ -95,9 +100,9 @@ export default function AdminCashPayments({ records = [], summary = {}, isLoadin
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 920, fontSize: '0.82rem' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 1060, fontSize: '0.82rem' }}>
               <thead><tr style={{ textAlign: 'left', color: 'var(--color-neutral-500, #64748b)', background: 'var(--color-surface-subtle, #f8fafc)' }}>
-                {['Reference / Type', 'Customer', 'Provider / Driver', 'Amount', 'Super Admin (10%)', 'Partner / Driver (90%)', 'Payment', 'Service status', 'Collected / created'].map(label => <th key={label} style={{ padding: '12px 14px', fontWeight: 700 }}>{label}</th>)}
+                {['Reference / Type', 'Customer', 'Provider / Driver', 'Amount', 'ARY commission', 'Partner Net', 'Payment', 'Service status', 'Collected / created'].map(label => <th key={label} style={{ padding: '12px 14px', fontWeight: 700 }}>{label}</th>)}
               </tr></thead>
               <tbody>
                 {visibleRecords.map(item => (
@@ -106,8 +111,8 @@ export default function AdminCashPayments({ records = [], summary = {}, isLoadin
                     <td style={{ padding: '13px 14px' }}>{item.customerName || 'Customer'}</td>
                     <td style={{ padding: '13px 14px' }}>{item.providerName || '—'}{item.collectorName && item.collectorName !== item.providerName ? <small style={{ display: 'block', color: 'var(--color-neutral-500, #64748b)', marginTop: 3 }}>Collected by {item.collectorName}</small> : null}</td>
                     <td style={{ padding: '13px 14px', fontWeight: 800, whiteSpace: 'nowrap' }}>{money(item.amount)}</td>
-                    <td style={{ padding: '13px 14px', fontWeight: 700, color: 'var(--color-brand-700, #174d3d)', whiteSpace: 'nowrap' }}>{money(item.superAdminCommission ?? (item.paymentStatus === 'not_due' ? 0 : Math.round(Number(item.amount || 0) * 0.1)))}</td>
-                    <td style={{ padding: '13px 14px', fontWeight: 700, whiteSpace: 'nowrap' }}>{money(item.partnerNetAmount ?? Math.max(0, Number(item.amount || 0) - Math.round(Number(item.amount || 0) * 0.1)))}</td>
+                    <td style={{ padding: '13px 14px', whiteSpace: 'nowrap' }}><b style={{ color: 'var(--color-brand-700, #174d3d)' }}>{money(item.commissionDue ?? item.superAdminCommission)}</b><small style={{ display: 'block', color: 'var(--color-neutral-500, #64748b)', marginTop: 3 }}>{Number(item.commissionRate ?? item.commissionRatePercent ?? 0)}% · {item.commissionPayer || 'provider'}</small></td>
+                    <td style={{ padding: '13px 14px', fontWeight: 700, whiteSpace: 'nowrap' }}>{money(item.partnerNetAmount ?? (Number.isFinite(Number(item.amount)) ? Math.max(0, Number(item.amount) - Number(item.commissionDue ?? item.superAdminCommission ?? 0)) : null))}</td>
                     <td style={{ padding: '13px 14px' }}><Badge variant={item.paymentStatus === 'cash_collected' ? 'success' : item.paymentStatus === 'not_due' ? 'neutral' : 'warning'} dot={false}>{item.paymentStatus === 'cash_collected' ? 'Cash received' : item.paymentStatus === 'not_due' ? 'Not due' : item.paymentStatus === 'pending_quote' ? 'Awaiting quote' : 'Cash pending'}</Badge></td>
                     <td style={{ padding: '13px 14px', textTransform: 'capitalize' }}>{String(item.status || '—').replaceAll('_', ' ')}</td>
                     <td style={{ padding: '13px 14px', color: 'var(--color-neutral-500, #64748b)', whiteSpace: 'nowrap' }}>{formatDate(item.collectedAt || item.createdAt)}</td>
