@@ -74,7 +74,12 @@ export async function calculateCommission({ amount, categorySlug = '', serviceTy
 }
 
 export async function getCommissionPolicy(now = new Date()) {
-  const campaign = await getCommissionCampaign(now);
+  const saved = await readPersistentState(collection, fallbackFile, {});
+  const startedAt = saved?.startedAt || null;
+  const endsAt = saved?.endsAt || null;
+  const pendingStart = !startedAt;
+  const active = Boolean(endsAt && Number.isFinite(Date.parse(endsAt)) && now.getTime() < Date.parse(endsAt));
+  const campaign = { startedAt, endsAt, durationMonths: 3, active, pendingStart };
   return {
     currency: 'LKR',
     payer: 'provider',
@@ -85,7 +90,7 @@ export async function getCommissionPolicy(now = new Date()) {
       label: item.label,
       launchRate: item.launchRate,
       standardRate: item.standardRate,
-      activeRate: campaign.active ? item.launchRate : item.standardRate
+      activeRate: pendingStart || active ? item.launchRate : item.standardRate
     }))
   };
 }
