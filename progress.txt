@@ -149,3 +149,8 @@
 - Server: Added Socket.IO realtime engine (O(1) spatial driver store, 15s sequential offer matching queue, ride rooms), Postgres mobility tables, OSRM Sri Lanka road routing, promo codes (ARY50/WELCOME100/PICKME50), and trip rating endpoint.
 - Web UI: Replaced Leaflet PNG tiles with MapLibre GL WebGL interactive maps + 60fps rotated SVG vehicles + OSRM road route polylines, touch-draggable bottom sheet, Home/Work saved shortcuts, promo bar, trip rating card, and Driver 15s circular countdown dispatch modal.
 - Verified: Vitest (35 passed), security regression, isolated server suite (55 + mobility/commission suites), realtimeSocketTest, all 5 Vite builds (Customer chunk 185.1 KB), smoke gate, and 390x844 headless Chromium visual screenshots.
+
+## Phase B: Native Flutter Customer & Driver Android Apps
+- Built flutter_apps/ary_customer (flutter_map, OSRM route geometry, Socket.IO ride/location subscriptions, DraggableScrollableSheet, ARY50 promo, 6-digit PINs).
+- Built flutter_apps/ary_driver (flutter_map cockpit, 3s Geolocator Socket.IO telemetry stream, 15s priority offer countdown, Accept/Decline cascade, PIN pickup/completion cash verification).
+- Verified: flutter analyze (0 issues on both), flutter test (passed on both), flutter build apk --debug (both debug APKs built), Vitest (35), security regression, isolated server suite, realtimeSocketTest, and smoke gate.

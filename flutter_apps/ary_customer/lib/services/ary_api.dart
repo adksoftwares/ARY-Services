@@ -1,0 +1,194 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+class AryCustomerApi {
+  static const String baseUrl = String.fromEnvironment(
+    'ARY_API_BASE',
+    defaultValue: 'https://aryservices.adksoftwares.com',
+  );
+
+  static String? token;
+  static Map<String, dynamic>? currentUser;
+  static io.Socket? _socket;
+
+  static Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+
+  static Future<void> restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    token = prefs.getString('ary_customer_token');
+    final userRaw = prefs.getString('ary_customer_user');
+    if (userRaw != null && userRaw.isNotEmpty) {
+      try {
+        currentUser = jsonDecode(userRaw) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> saveSession(String newToken, Map<String, dynamic> user) async {
+    token = newToken;
+    currentUser = user;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('ary_customer_token', newToken);
+    await prefs.setString('ary_customer_user', jsonEncode(user));
+  }
+
+  static Future<void> clearSession() async {
+    token = null;
+    currentUser = null;
+    disconnectSocket();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('ary_customer_token');
+    await prefs.remove('ary_customer_user');
+  }
+
+  static Future<Map<String, dynamic>> login(String identifier, String password) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/auth/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Login failed');
+    }
+    await saveSession(data['token'] as String, data['user'] as Map<String, dynamic>);
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> fetchFareEstimate({
+    required double pickupLat,
+    required double pickupLng,
+    required double destinationLat,
+    required double destinationLng,
+    String vehicleType = 'tuk',
+    String promoCode = '',
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/mobility/fare-estimate').replace(
+      queryParameters: {
+        'pickupLat': pickupLat.toString(),
+        'pickupLng': pickupLng.toString(),
+        'destinationLat': destinationLat.toString(),
+        'destinationLng': destinationLng.toString(),
+        'serviceType': 'ride',
+        'vehicleType': vehicleType,
+        if (promoCode.isNotEmpty) 'promoCode': promoCode,
+      },
+    );
+    final res = await http.get(uri);
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not calculate fare');
+    }
+    return data;
+  }
+
+  static Future<List<dynamic>> fetchNearbyDrivers(double lat, double lng) async {
+    final uri = Uri.parse('$baseUrl/api/mobility/nearby-drivers').replace(
+      queryParameters: {'lat': lat.toString(), 'lng': lng.toString()},
+    );
+    final res = await http.get(uri);
+    if (res.statusCode >= 400) return [];
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['drivers'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<Map<String, dynamic>> bookRide({
+    required String pickupAddress,
+    required String destinationAddress,
+    required double pickupLat,
+    required double pickupLng,
+    required double destinationLat,
+    required double destinationLng,
+    required String vehicleType,
+    String promoCode = '',
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/ride-trips'),
+      headers: _headers,
+      body: jsonEncode({
+        'pickupAddress': pickupAddress,
+        'destinationAddress': destinationAddress,
+        'pickupLat': pickupLat,
+        'pickupLng': pickupLng,
+        'destinationLat': destinationLat,
+        'destinationLng': destinationLng,
+        'vehicleType': vehicleType,
+        'passengerCount': 1,
+        if (promoCode.isNotEmpty) 'promoCode': promoCode,
+      }),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not request ride');
+    }
+    return data;
+  }
+
+  static Future<List<dynamic>> fetchMyJobs() async {
+    if (token == null || token!.isEmpty) return [];
+    final res = await http.get(Uri.parse('$baseUrl/api/my-mobility-jobs'), headers: _headers);
+    if (res.statusCode >= 400) return [];
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    return (data['jobs'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<void> cancelJob(String jobId) async {
+    final res = await http.patch(
+      Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/cancel'),
+      headers: _headers,
+    );
+    if (res.statusCode >= 400) {
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      throw Exception(data['error'] ?? 'Could not cancel ride');
+    }
+  }
+
+  static Future<void> rateTrip(String jobId, int rating, String comment) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/rate'),
+      headers: _headers,
+      body: jsonEncode({'rating': rating, 'comment': comment}),
+    );
+    if (res.statusCode >= 400) {
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      throw Exception(data['error'] ?? 'Could not submit rating');
+    }
+  }
+
+  static void connectSocket({
+    void Function(dynamic)? onDriverLocation,
+    void Function(dynamic)? onRideMatched,
+    void Function(dynamic)? onStatusUpdated,
+    void Function(dynamic)? onMatchingProgress,
+  }) {
+    if (token == null || token!.isEmpty) return;
+    disconnectSocket();
+    final socket = io.io(
+      baseUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket', 'polling'])
+          .setAuth({'token': token})
+          .enableAutoConnect()
+          .build(),
+    );
+    _socket = socket;
+    if (onDriverLocation != null) socket.on('driver:location_updated', onDriverLocation);
+    if (onRideMatched != null) socket.on('ride:matched', onRideMatched);
+    if (onStatusUpdated != null) socket.on('ride:status_updated', onStatusUpdated);
+    if (onMatchingProgress != null) socket.on('matching:progress', onMatchingProgress);
+  }
+
+  static void subscribeToRide(String jobId) {
+    _socket?.emit('ride:subscribe', {'jobId': jobId});
+  }
+
+  static void disconnectSocket() {
+    _socket?.dispose();
+    _socket = null;
+  }
+}

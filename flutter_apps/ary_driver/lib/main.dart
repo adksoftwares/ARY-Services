@@ -1,0 +1,513 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import 'services/driver_api.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AryDriverApi.restoreSession();
+  runApp(const AryDriverApp());
+}
+
+class AryDriverApp extends StatelessWidget {
+  const AryDriverApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'ARY Driver',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF15803D),
+          primary: const Color(0xFF15803D),
+        ),
+        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
+      ),
+      home: const DriverCockpitScreen(),
+    );
+  }
+}
+
+class DriverCockpitScreen extends StatefulWidget {
+  const DriverCockpitScreen({super.key});
+
+  @override
+  State<DriverCockpitScreen> createState() => _DriverCockpitScreenState();
+}
+
+class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
+  final MapController _mapController = MapController();
+  bool _online = false;
+  bool _busy = false;
+  LatLng _driverCoords = const LatLng(7.2906, 80.6337);
+  double _heading = 0;
+
+  List<dynamic> _jobs = [];
+  Map<String, dynamic>? _activeOffer;
+  int _offerRemainingSec = 0;
+  Timer? _offerTicker;
+  StreamSubscription<Position>? _gpsSub;
+  DateTime _lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
+  @override
+  void initState() {
+    super.initState();
+    if (AryDriverApi.token != null && AryDriverApi.token!.isNotEmpty) {
+      _connectDriverSystems();
+    }
+  }
+
+  @override
+  void dispose() {
+    _offerTicker?.cancel();
+    _gpsSub?.cancel();
+    AryDriverApi.disconnectSocket();
+    super.dispose();
+  }
+
+  void _connectDriverSystems() {
+    AryDriverApi.connectSocket(
+      onNewOffer: (offer) {
+        if (!mounted || offer is! Map) return;
+        setState(() => _activeOffer = Map<String, dynamic>.from(offer));
+        _startOfferCountdown();
+        _refreshJobs();
+      },
+      onOfferCleared: (_) {
+        if (mounted) setState(() => _activeOffer = null);
+      },
+      onOfferExpired: (_) {
+        if (mounted) setState(() => _activeOffer = null);
+      },
+      onRideUpdated: (_) => _refreshJobs(),
+    );
+    _refreshJobs();
+  }
+
+  void _startOfferCountdown() {
+    _offerTicker?.cancel();
+    _offerTicker = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (!mounted || _activeOffer == null) {
+        _offerTicker?.cancel();
+        return;
+      }
+      final expiresAt = (_activeOffer!['expiresAt'] as num?)?.toInt() ?? 0;
+      final remainingMs = expiresAt - DateTime.now().millisecondsSinceEpoch;
+      if (remainingMs <= 0) {
+        setState(() {
+          _activeOffer = null;
+          _offerRemainingSec = 0;
+        });
+        _offerTicker?.cancel();
+      } else {
+        setState(() => _offerRemainingSec = (remainingMs / 1000).ceil());
+      }
+    });
+  }
+
+  Future<void> _refreshJobs() async {
+    if (AryDriverApi.token == null || AryDriverApi.token!.isEmpty) return;
+    try {
+      final data = await AryDriverApi.fetchDriverJobs();
+      if (!mounted) return;
+      final pres = data['presence'] as Map<String, dynamic>?;
+      setState(() {
+        _jobs = (data['jobs'] as List<dynamic>?) ?? [];
+        _online = pres?['online'] == true;
+        if (data['activeOffer'] is Map) {
+          _activeOffer = Map<String, dynamic>.from(data['activeOffer'] as Map);
+          _startOfferCountdown();
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _toggleOnline() async {
+    if (AryDriverApi.token == null || AryDriverApi.token!.isEmpty) {
+      await _showLoginSheet();
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      if (_online) {
+        await _gpsSub?.cancel();
+        _gpsSub = null;
+        await AryDriverApi.savePresence(online: false);
+        if (mounted) setState(() => _online = false);
+      } else {
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+        if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+          throw Exception('GPS permission required to go online.');
+        }
+        final pos = await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 10)),
+        );
+        _driverCoords = LatLng(pos.latitude, pos.longitude);
+        _heading = pos.heading >= 0 ? pos.heading : 0;
+        await AryDriverApi.savePresence(
+          online: true,
+          lat: pos.latitude,
+          lng: pos.longitude,
+          heading: _heading,
+          speedKmh: pos.speed >= 0 ? pos.speed * 3.6 : 0,
+          accuracyM: pos.accuracy,
+        );
+        _startGpsStream();
+        if (mounted) setState(() => _online = true);
+        _mapController.move(_driverCoords, 15.0);
+        await _refreshJobs();
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _startGpsStream() {
+    _gpsSub?.cancel();
+    _gpsSub = Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
+    ).listen((pos) {
+      final now = DateTime.now();
+      if (now.difference(_lastEmit).inSeconds < 3) return;
+      _lastEmit = now;
+      if (mounted) {
+        setState(() {
+          _driverCoords = LatLng(pos.latitude, pos.longitude);
+          _heading = pos.heading >= 0 ? pos.heading : _heading;
+        });
+      }
+      AryDriverApi.emitTelemetry(
+        lat: pos.latitude,
+        lng: pos.longitude,
+        heading: _heading,
+        speedKmh: pos.speed >= 0 ? pos.speed * 3.6 : 0,
+        accuracyM: pos.accuracy,
+      );
+    });
+  }
+
+  Future<void> _showLoginSheet() async {
+    final identCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Sign in · ARY Driver', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 12),
+            TextField(controller: identCtrl, decoration: const InputDecoration(labelText: 'Phone or Email', border: OutlineInputBorder())),
+            const SizedBox(height: 10),
+            TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Password', border: OutlineInputBorder())),
+            const SizedBox(height: 14),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
+              onPressed: () async {
+                try {
+                  await AryDriverApi.login(identCtrl.text, passCtrl.text);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _connectDriverSystems();
+                } catch (e) {
+                  if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
+                }
+              },
+              child: const Text('Sign In to Cockpit', style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _promptPinDialog({required String title, required bool isCompletion, required String jobId, double? expectedCash}) async {
+    final pinCtrl = TextEditingController();
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: pinCtrl,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          decoration: InputDecoration(
+            hintText: '6-digit PIN',
+            helperText: isCompletion && expectedCash != null ? 'Collect Cash: LKR ${expectedCash.toStringAsFixed(0)}' : null,
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () async {
+              try {
+                if (isCompletion) {
+                  await AryDriverApi.verifyDelivery(jobId, pinCtrl.text.trim(), expectedCash ?? 250);
+                } else {
+                  await AryDriverApi.verifyPickup(jobId, pinCtrl.text.trim());
+                }
+                if (ctx.mounted) Navigator.pop(ctx);
+                _refreshJobs();
+              } catch (e) {
+                if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
+              }
+            },
+            child: const Text('Verify'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final signedIn = AryDriverApi.token != null && AryDriverApi.token!.isNotEmpty;
+    const activeStatuses = {'assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'};
+    Map<String, dynamic>? activeTrip;
+    final available = <Map<String, dynamic>>[];
+    for (final raw in _jobs) {
+      if (raw is! Map<String, dynamic>) continue;
+      if (activeStatuses.contains(raw['status']) && activeTrip == null) {
+        activeTrip = raw;
+      } else if ((raw['status'] == 'requested' || raw['status'] == 'broadcasted') && raw['driverId'] == null) {
+        available.add(raw);
+      }
+    }
+
+    final offerJob = _activeOffer?['job'] as Map<String, dynamic>?;
+
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0F172A),
+        foregroundColor: Colors.white,
+        title: const Text('ARY Driver Cockpit', style: TextStyle(fontWeight: FontWeight.w800)),
+        actions: [
+          if (signedIn)
+            IconButton(
+              icon: const Icon(Icons.logout),
+              onPressed: () async {
+                await AryDriverApi.clearSession();
+                setState(() {
+                  _online = false;
+                  _jobs = [];
+                });
+              },
+            )
+          else
+            TextButton(
+              onPressed: _showLoginSheet,
+              child: const Text('Sign In', style: TextStyle(color: Color(0xFF86EFAC), fontWeight: FontWeight.w800)),
+            ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+            color: _online ? const Color(0xFF064E3B) : const Color(0xFF1E293B),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _online ? 'ONLINE · LIVE DISPATCH' : 'OFFLINE · SHIFT PAUSED',
+                        style: TextStyle(
+                          color: _online ? const Color(0xFF86EFAC) : Colors.white70,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _online ? 'Streaming 3s Socket.IO telemetry' : 'Tap Go Online to receive 15s offers',
+                        style: const TextStyle(color: Colors.white, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _online ? Colors.red.shade600 : const Color(0xFF22C55E),
+                    foregroundColor: _online ? Colors.white : const Color(0xFF052E16),
+                  ),
+                  onPressed: _busy ? null : _toggleOnline,
+                  icon: Icon(_online ? Icons.power_settings_new : Icons.play_arrow),
+                  label: Text(_online ? 'Go Offline' : 'GO ONLINE', style: const TextStyle(fontWeight: FontWeight.w900)),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            flex: 4,
+            child: FlutterMap(
+              mapController: _mapController,
+              options: MapOptions(initialCenter: _driverCoords, initialZoom: 14.5),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.aryservices.driver',
+                ),
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: _driverCoords,
+                      width: 42,
+                      height: 42,
+                      child: Transform.rotate(
+                        angle: _heading * math.pi / 180,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1D4ED8),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 3),
+                          ),
+                          child: const Icon(Icons.navigation, color: Colors.white, size: 22),
+                        ),
+                      ),
+                    ),
+                    if (activeTrip?['pickupLat'] is num && activeTrip?['pickupLng'] is num)
+                      Marker(
+                        point: LatLng((activeTrip!['pickupLat'] as num).toDouble(), (activeTrip['pickupLng'] as num).toDouble()),
+                        width: 32,
+                        height: 32,
+                        child: Container(
+                          decoration: BoxDecoration(color: const Color(0xFF15803D), shape: BoxShape.circle, border: Border.all(color: Colors.white, width: 2)),
+                          alignment: Alignment.center,
+                          child: const Text('P', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (offerJob != null && activeTrip == null)
+            Container(
+              margin: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF064E3B),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFF22C55E), width: 2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('PRIORITY OFFER · ${_offerRemainingSec}s', style: const TextStyle(color: Color(0xFF86EFAC), fontWeight: FontWeight.w900)),
+                      Text('LKR ${offerJob['cashAmount'] ?? offerJob['estimatedFareLkr'] ?? 'Cash'}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text('${offerJob['pickupAddress'] ?? ''} → ${offerJob['destinationAddress'] ?? ''}', style: const TextStyle(color: Colors.white)),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white38)),
+                        onPressed: () {
+                          AryDriverApi.declineJob(offerJob['id'].toString());
+                          setState(() => _activeOffer = null);
+                        },
+                        child: const Text('Decline'),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22C55E), foregroundColor: const Color(0xFF052E16)),
+                          onPressed: () async {
+                            await AryDriverApi.claimJob(offerJob['id'].toString());
+                            setState(() => _activeOffer = null);
+                            _refreshJobs();
+                          },
+                          child: const Text('ACCEPT DISPATCH', style: TextStyle(fontWeight: FontWeight.w900)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else if (activeTrip != null)
+            Container(
+              margin: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFF15803D))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('ACTIVE TRIP · ${activeTrip['status'].toString().toUpperCase()}', style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 6),
+                  Text('${activeTrip['pickupAddress']} → ${activeTrip['destinationAddress']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 10),
+                  if (['assigned', 'accepted'].contains(activeTrip['status']))
+                    ElevatedButton(
+                      onPressed: () async {
+                        await AryDriverApi.updateStatus(activeTrip!['id'].toString(), activeTrip['serviceType'] == 'ride' ? 'arrived' : 'arrived_pickup');
+                        _refreshJobs();
+                      },
+                      child: const Text('Mark Arrived at Pickup'),
+                    )
+                  else if (['arrived', 'arrived_pickup'].contains(activeTrip['status']))
+                    ElevatedButton(
+                      onPressed: () => _promptPinDialog(title: 'Enter Pickup PIN', isCompletion: false, jobId: activeTrip!['id'].toString()),
+                      child: const Text('Verify Pickup PIN'),
+                    )
+                  else
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
+                      onPressed: () => _promptPinDialog(
+                        title: 'Verify Completion PIN',
+                        isCompletion: true,
+                        jobId: activeTrip!['id'].toString(),
+                        expectedCash: (activeTrip['cashAmount'] as num?)?.toDouble(),
+                      ),
+                      child: const Text('Complete Trip & Collect Cash'),
+                    ),
+                ],
+              ),
+            )
+          else
+            Expanded(
+              flex: 3,
+              child: ListView.builder(
+                padding: const EdgeInsets.all(12),
+                itemCount: available.length,
+                itemBuilder: (_, i) {
+                  final j = available[i];
+                  return Card(
+                    child: ListTile(
+                      title: Text('${j['pickupAddress'] ?? ''} → ${j['destinationAddress'] ?? ''}', maxLines: 2),
+                      subtitle: Text('LKR ${j['cashAmount'] ?? j['estimatedFareLkr'] ?? 'Cash'} · ${j['distanceKm'] ?? ''} km'),
+                      trailing: ElevatedButton(
+                        onPressed: () async {
+                          await AryDriverApi.claimJob(j['id'].toString());
+                          _refreshJobs();
+                        },
+                        child: const Text('Claim'),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

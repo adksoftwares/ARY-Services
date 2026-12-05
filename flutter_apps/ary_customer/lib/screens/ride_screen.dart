@@ -1,0 +1,659 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import '../services/ary_api.dart';
+
+class SriLankaPlace {
+  final String name;
+  final String subtitle;
+  final double lat;
+  final double lng;
+  const SriLankaPlace(this.name, this.subtitle, this.lat, this.lng);
+}
+
+const List<SriLankaPlace> kSriLankaQuickPlaces = [
+  SriLankaPlace('Colombo 03 (Kollupitiya)', 'Colombo, Western Province', 6.9147, 79.8528),
+  SriLankaPlace('Kandy City Center', 'Kandy, Central Province', 7.2906, 80.6337),
+  SriLankaPlace('Peradeniya Royal Gardens', 'Kandy District', 7.2699, 80.5955),
+  SriLankaPlace('Galle Fort & Town', 'Galle, Southern Province', 6.0329, 80.2168),
+  SriLankaPlace('Batticaloa Town', 'Batticaloa, Eastern Province', 7.7170, 81.7000),
+];
+
+const List<Map<String, dynamic>> kVehicleTiers = [
+  {'id': 'tuk', 'label': 'Tuk', 'emoji': '🛺', 'minLkr': 180, 'perKm': 95, 'eta': 3},
+  {'id': 'bike', 'label': 'Bike', 'emoji': '🛵', 'minLkr': 150, 'perKm': 65, 'eta': 2},
+  {'id': 'mini', 'label': 'Mini', 'emoji': '🚗', 'minLkr': 280, 'perKm': 135, 'eta': 4},
+  {'id': 'car', 'label': 'Car', 'emoji': '🚘', 'minLkr': 380, 'perKm': 165, 'eta': 5},
+  {'id': 'van', 'label': 'Van', 'emoji': '🚐', 'minLkr': 600, 'perKm': 230, 'eta': 7},
+];
+
+class RideScreen extends StatefulWidget {
+  final VoidCallback onRequireLogin;
+  final String? initialDestinationLabel;
+  final LatLng? initialDestinationCoords;
+
+  const RideScreen({
+    super.key,
+    required this.onRequireLogin,
+    this.initialDestinationLabel,
+    this.initialDestinationCoords,
+  });
+
+  @override
+  State<RideScreen> createState() => _RideScreenState();
+}
+
+class _RideScreenState extends State<RideScreen> {
+  final MapController _mapController = MapController();
+  final TextEditingController _destController = TextEditingController();
+  final TextEditingController _promoController = TextEditingController();
+
+  LatLng _pickupCoords = const LatLng(7.2906, 80.6337);
+  String _pickupLabel = 'Kandy City Center, Sri Lanka';
+  LatLng? _dropoffCoords;
+  String _selectedVehicle = 'tuk';
+  String _appliedPromo = '';
+  bool _busy = false;
+  bool _estimating = false;
+
+  List<LatLng> _routePoints = [];
+  List<dynamic> _vehicleQuotes = [];
+  List<dynamic> _nearbyDrivers = [];
+  Map<String, dynamic>? _estimate;
+  Map<String, dynamic>? _activeJob;
+  Map<String, dynamic>? _liveDriverLoc;
+  int? _liveDriverEta;
+  Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialDestinationLabel != null) {
+      _destController.text = widget.initialDestinationLabel!;
+    }
+    if (widget.initialDestinationCoords != null) {
+      _dropoffCoords = widget.initialDestinationCoords;
+    }
+    _initGps();
+    _loadNearbyDrivers();
+    _setupRealtime();
+    _refreshMyJobs();
+    if (_dropoffCoords != null) {
+      _loadFareEstimate();
+    }
+    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      _loadNearbyDrivers();
+      _refreshMyJobs();
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _destController.dispose();
+    _promoController.dispose();
+    AryCustomerApi.disconnectSocket();
+    super.dispose();
+  }
+
+  Future<void> _initGps() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.deniedForever || perm == LocationPermission.denied) return;
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8)),
+      );
+      if (!mounted) return;
+      setState(() {
+        _pickupCoords = LatLng(pos.latitude, pos.longitude);
+        _pickupLabel = 'Current GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
+      });
+      _mapController.move(_pickupCoords, 15.0);
+      _loadNearbyDrivers();
+      if (_dropoffCoords != null) _loadFareEstimate();
+    } catch (_) {}
+  }
+
+  void _setupRealtime() {
+    if (AryCustomerApi.token == null || AryCustomerApi.token!.isEmpty) return;
+    AryCustomerApi.connectSocket(
+      onDriverLocation: (payload) {
+        if (!mounted || payload is! Map) return;
+        final loc = payload['driverLocation'];
+        if (loc is Map) {
+          setState(() {
+            _liveDriverLoc = Map<String, dynamic>.from(loc);
+            if (payload['driverEtaMinutes'] is num) {
+              _liveDriverEta = (payload['driverEtaMinutes'] as num).toInt();
+            }
+          });
+        }
+      },
+      onRideMatched: (_) => _refreshMyJobs(),
+      onStatusUpdated: (_) => _refreshMyJobs(),
+    );
+  }
+
+  Future<void> _loadNearbyDrivers() async {
+    final drivers = await AryCustomerApi.fetchNearbyDrivers(_pickupCoords.latitude, _pickupCoords.longitude);
+    if (mounted) setState(() => _nearbyDrivers = drivers);
+  }
+
+  Future<void> _refreshMyJobs() async {
+    final jobs = await AryCustomerApi.fetchMyJobs();
+    if (!mounted) return;
+    const activeStatuses = {'requested', 'assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'};
+    Map<String, dynamic>? foundActive;
+    for (final j in jobs) {
+      if (j is Map<String, dynamic> && activeStatuses.contains(j['status'])) {
+        foundActive = j;
+        break;
+      }
+    }
+    setState(() {
+      _activeJob = foundActive;
+      if (foundActive != null && foundActive['driverLocation'] is Map && _liveDriverLoc == null) {
+        _liveDriverLoc = Map<String, dynamic>.from(foundActive['driverLocation'] as Map);
+      }
+    });
+    if (foundActive != null && foundActive['id'] != null) {
+      AryCustomerApi.subscribeToRide(foundActive['id'].toString());
+    }
+  }
+
+  Future<void> _loadFareEstimate() async {
+    if (_dropoffCoords == null) return;
+    setState(() => _estimating = true);
+    try {
+      final data = await AryCustomerApi.fetchFareEstimate(
+        pickupLat: _pickupCoords.latitude,
+        pickupLng: _pickupCoords.longitude,
+        destinationLat: _dropoffCoords!.latitude,
+        destinationLng: _dropoffCoords!.longitude,
+        vehicleType: _selectedVehicle,
+        promoCode: _appliedPromo,
+      );
+      if (!mounted) return;
+      final rawGeom = (data['routeGeometry'] as List<dynamic>?) ?? [];
+      final parsedPts = <LatLng>[];
+      for (final p in rawGeom) {
+        if (p is List && p.length >= 2) {
+          parsedPts.add(LatLng((p[0] as num).toDouble(), (p[1] as num).toDouble()));
+        }
+      }
+      setState(() {
+        _estimate = data['estimate'] as Map<String, dynamic>?;
+        _vehicleQuotes = (data['vehicleOptions'] as List<dynamic>?) ?? [];
+        _routePoints = parsedPts.isNotEmpty ? parsedPts : [_pickupCoords, _dropoffCoords!];
+      });
+      _fitRouteBounds();
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _estimating = false);
+    }
+  }
+
+  void _fitRouteBounds() {
+    if (_dropoffCoords == null) return;
+    final bounds = LatLngBounds.fromPoints([_pickupCoords, _dropoffCoords!, ..._routePoints]);
+    _mapController.fitCamera(CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.fromLTRB(48, 80, 48, 340)));
+  }
+
+  Future<void> _selectQuickPlace(SriLankaPlace place) async {
+    setState(() {
+      _destController.text = place.name;
+      _dropoffCoords = LatLng(place.lat, place.lng);
+    });
+    await _loadFareEstimate();
+  }
+
+  Future<void> _bookRide() async {
+    if (AryCustomerApi.token == null || AryCustomerApi.token!.isEmpty) {
+      widget.onRequireLogin();
+      return;
+    }
+    if (_dropoffCoords == null) return;
+    setState(() => _busy = true);
+    try {
+      await AryCustomerApi.bookRide(
+        pickupAddress: _pickupLabel,
+        destinationAddress: _destController.text.trim(),
+        pickupLat: _pickupCoords.latitude,
+        pickupLng: _pickupCoords.longitude,
+        destinationLat: _dropoffCoords!.latitude,
+        destinationLng: _dropoffCoords!.longitude,
+        vehicleType: _selectedVehicle,
+        promoCode: _appliedPromo,
+      );
+      _setupRealtime();
+      await _refreshMyJobs();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ride requested! Sequential 15s driver dispatch active.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final driverLatLng = _liveDriverLoc != null && _liveDriverLoc!['lat'] is num && _liveDriverLoc!['lng'] is num
+        ? LatLng((_liveDriverLoc!['lat'] as num).toDouble(), (_liveDriverLoc!['lng'] as num).toDouble())
+        : null;
+    final driverHeadingDeg = (_liveDriverLoc?['heading'] as num?)?.toDouble() ?? 0.0;
+
+    return Stack(
+      children: [
+        FlutterMap(
+          mapController: _mapController,
+          options: MapOptions(
+            initialCenter: _pickupCoords,
+            initialZoom: 14.2,
+            onTap: (_, point) {
+              setState(() {
+                _dropoffCoords = point;
+                _destController.text = 'Pinned (${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)})';
+              });
+              _loadFareEstimate();
+            },
+          ),
+          children: [
+            TileLayer(
+              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+              userAgentPackageName: 'com.aryservices.customer',
+            ),
+            if (_routePoints.length >= 2)
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                    points: _routePoints,
+                    color: const Color(0xFF15803D),
+                    strokeWidth: 5.0,
+                    borderColor: Colors.white,
+                    borderStrokeWidth: 2.0,
+                  ),
+                ],
+              ),
+            if (driverLatLng != null)
+              PolylineLayer(
+                polylines: [
+                  Polyline(
+                    points: [driverLatLng, _pickupCoords],
+                    color: const Color(0xFF2563EB),
+                    strokeWidth: 4.0,
+                  ),
+                ],
+              ),
+            MarkerLayer(
+              markers: [
+                Marker(
+                  point: _pickupCoords,
+                  width: 36,
+                  height: 36,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF15803D),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 3),
+                      boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)],
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text('P', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+                  ),
+                ),
+                if (_dropoffCoords != null)
+                  Marker(
+                    point: _dropoffCoords!,
+                    width: 36,
+                    height: 36,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEA580C),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.white, width: 3),
+                        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)],
+                      ),
+                      alignment: Alignment.center,
+                      child: const Text('D', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+                    ),
+                  ),
+                if (driverLatLng != null)
+                  Marker(
+                    point: driverLatLng,
+                    width: 44,
+                    height: 44,
+                    child: Transform.rotate(
+                      angle: driverHeadingDeg * math.pi / 180,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0F172A),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFF22C55E), width: 3),
+                        ),
+                        child: const Icon(Icons.navigation, color: Color(0xFF22C55E), size: 22),
+                      ),
+                    ),
+                  )
+                else
+                  ..._nearbyDrivers.whereType<Map>().map((drv) {
+                    final lat = (drv['lat'] as num?)?.toDouble();
+                    final lng = (drv['lng'] as num?)?.toDouble();
+                    if (lat == null || lng == null) return null;
+                    return Marker(
+                      point: LatLng(lat, lng),
+                      width: 28,
+                      height: 28,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFF15803D), width: 1.5),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Text('🛺', style: TextStyle(fontSize: 14)),
+                      ),
+                    );
+                  }).whereType<Marker>(),
+              ],
+            ),
+          ],
+        ),
+
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 12,
+          right: 14,
+          child: FloatingActionButton.small(
+            heroTag: 'gps_btn',
+            backgroundColor: Colors.white,
+            foregroundColor: const Color(0xFF0F172A),
+            onPressed: _initGps,
+            child: const Icon(Icons.my_location),
+          ),
+        ),
+
+        DraggableScrollableSheet(
+          initialChildSize: 0.48,
+          minChildSize: 0.22,
+          maxChildSize: 0.85,
+          builder: (context, scrollController) {
+            return Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 18, offset: Offset(0, -4))],
+              ),
+              child: ListView(
+                controller: scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 5,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(99)),
+                    ),
+                  ),
+                  if (_activeJob != null) _buildActiveTripCard(_activeJob!) else ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          _dropoffCoords == null ? 'Where to?' : 'Confirm Your Ride',
+                          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                        ),
+                        if (_estimate != null)
+                          Chip(
+                            label: Text('${_estimate!['distanceKm']} km · ~${_estimate!['etaMinutes']}m'),
+                            backgroundColor: const Color(0xFFDCFCE7),
+                            labelStyle: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w700),
+                          )
+                        else if (_estimating)
+                          const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.circle, size: 10, color: Color(0xFF15803D)),
+                              const SizedBox(width: 8),
+                              Expanded(child: Text(_pickupLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+                            ],
+                          ),
+                          const Divider(height: 16),
+                          Row(
+                            children: [
+                              const Icon(Icons.square, size: 10, color: Color(0xFFEA580C)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: _destController,
+                                  decoration: const InputDecoration.collapsed(hintText: 'Search or tap destination on map'),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (_dropoffCoords == null)
+                      ...kSriLankaQuickPlaces.map(
+                        (place) => ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFF1F5F9),
+                            child: Icon(Icons.location_on, color: Color(0xFF15803D), size: 18),
+                          ),
+                          title: Text(place.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                          subtitle: Text(place.subtitle),
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 14),
+                          onTap: () => _selectQuickPlace(place),
+                        ),
+                      )
+                    else ...[
+                      SizedBox(
+                        height: 120,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: kVehicleTiers.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 10),
+                          itemBuilder: (_, idx) {
+                            final tier = kVehicleTiers[idx];
+                            final id = tier['id'] as String;
+                            final selected = _selectedVehicle == id;
+                            Map<String, dynamic>? liveQuote;
+                            for (final q in _vehicleQuotes) {
+                              if (q is Map && q['id'] == id) {
+                                liveQuote = Map<String, dynamic>.from(q);
+                                break;
+                              }
+                            }
+                            final fareVal = liveQuote?['fareLkr'] ?? tier['minLkr'];
+                            return GestureDetector(
+                              onTap: () => setState(() => _selectedVehicle = id),
+                              child: Container(
+                                width: 112,
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: selected ? const Color(0xFFECFDF5) : Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: selected ? const Color(0xFF15803D) : const Color(0xFFE2E8F0),
+                                    width: selected ? 2 : 1,
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Text(tier['emoji'] as String, style: const TextStyle(fontSize: 22)),
+                                        Text('~${liveQuote?['etaMinutes'] ?? tier['eta']}m', style: const TextStyle(fontSize: 11, color: Color(0xFF15803D), fontWeight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                    Text(tier['label'] as String, style: const TextStyle(fontWeight: FontWeight.w800)),
+                                    Text('LKR $fareVal', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _promoController,
+                              decoration: InputDecoration(
+                                isDense: true,
+                                hintText: 'Promo (ARY50)',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () {
+                              final code = _promoController.text.trim().isEmpty ? 'ARY50' : _promoController.text.trim().toUpperCase();
+                              setState(() {
+                                _appliedPromo = _appliedPromo == code ? '' : code;
+                                if (_appliedPromo.isNotEmpty) _promoController.text = _appliedPromo;
+                              });
+                              _loadFareEstimate();
+                            },
+                            child: Text(_appliedPromo.isNotEmpty ? 'Remove $_appliedPromo' : 'Use ARY50'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 50,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF15803D),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          onPressed: _busy ? null : _bookRide,
+                          child: _busy
+                              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                              : Text(
+                                  _estimate != null
+                                      ? 'Book Ride · LKR ${_estimate!['total']} (Cash)'
+                                      : 'Confirm & Request Ride',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActiveTripCard(Map<String, dynamic> job) {
+    final status = (job['status'] ?? 'requested').toString().toUpperCase().replaceAll('_', ' ');
+    final startPin = job['startPin']?.toString();
+    final donePin = job['deliveryPin']?.toString();
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('● $status', style: const TextStyle(color: Color(0xFF86EFAC), fontWeight: FontWeight.w800, fontSize: 12)),
+              Text('LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            job['driverName'] != null
+                ? '${job['driverName']} · ${_liveDriverEta != null ? "~$_liveDriverEta min away" : "En route"}'
+                : 'Offering nearest drivers (15s dispatch)...',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              if (startPin != null)
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    margin: const EdgeInsets.only(right: 6),
+                    decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(10)),
+                    child: Column(
+                      children: [
+                        const Text('START PIN', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text(startPin, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17)),
+                      ],
+                    ),
+                  ),
+                ),
+              if (donePin != null)
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(10)),
+                    child: Column(
+                      children: [
+                        const Text('COMPLETE PIN', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text(donePin, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (job['status'] == 'requested') ...[
+            const SizedBox(height: 10),
+            TextButton.icon(
+              onPressed: () async {
+                await AryCustomerApi.cancelJob(job['id'].toString());
+                _refreshMyJobs();
+              },
+              icon: const Icon(Icons.close, color: Colors.redAccent),
+              label: const Text('Cancel Ride Search', style: TextStyle(color: Colors.redAccent)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
