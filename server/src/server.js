@@ -3,6 +3,8 @@ import express from 'express';
 import cors from 'cors';
 import pg from 'pg';
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import rateLimit from 'express-rate-limit';
 import { findLiveUserForToken } from './sessionIdentity.js';
 import { summarizeProviderTrust } from './providerTrust.js';
@@ -12,6 +14,8 @@ import { calculateCommission, getCommissionPolicy } from './commissionPolicy.js'
 import {
   getUsers,
   addUser,
+  readPersistentState,
+  mutatePersistentState,
   updateUser,
   deleteUser,
   getBookings,
@@ -53,8 +57,15 @@ const PROVIDER_SERVICE_CATEGORIES = new Map([
   ['electrical-repair', 'Electrical Repair'],
   ['plumbing', 'Plumbing'],
   ['grocery-products', 'Grocery Products'],
-  ['other-services', 'Other Services']
+  ['other-services', 'Other Services'],
+  ['beauty-personal-care', 'Beauty & Personal Care'],
+  ['online-services', 'Online Services']
 ]);
+
+const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
+const commissionSettlementDataDir = process.env.DATA_DIR || (process.env.VERCEL ? path.join('/tmp', 'ary_data') : path.join(serverDirectory, '..', 'data'));
+const commissionSettlementFile = path.join(commissionSettlementDataDir, 'commission-settlements.json');
+const emptyCommissionSettlementState = { requests: [] };
 
 const app = express();
 app.set('trust proxy', 1);
@@ -652,6 +663,11 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       return res.status(403).json({ error: 'Admin accounts can only be provisioned by an existing authorized administrator.' });
     }
     const role = ['customer', 'provider', 'driver'].includes(accountType) ? accountType : 'customer';
+    const cleanProviderCategory = role === 'provider' ? String(category || 'other-services').trim() : null;
+    if (role === 'provider' && !PROVIDER_SERVICE_CATEGORIES.has(cleanProviderCategory)) {
+      return res.status(400).json({ error: 'Choose a supported service category.' });
+    }
+    const cleanProviderCategoryName = role === 'provider' ? PROVIDER_SERVICE_CATEGORIES.get(cleanProviderCategory) : null;
     const cleanEmail = email ? email.trim().toLowerCase() : null;
     const cleanPhone = phone ? phone.trim() : (cleanEmail ? cleanEmail.split('@')[0] : '');
     const cleanLocation = (location || '').trim();
@@ -733,8 +749,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
         status: 'pending',
         requestedAt: new Date().toISOString(),
         details: {
-          category,
-          categoryName,
+          category: cleanProviderCategory,
+          categoryName: cleanProviderCategoryName,
           location: cleanLocation,
           baseCharge: cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null,
           nicNumber: cleanNic,
@@ -766,8 +782,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       accountType: role,
       status: initialStatus,
       driverServices: selectedDriverServices,
-      category: role === 'provider' ? category : null,
-      categoryName: role === 'provider' ? categoryName : null,
+      category: cleanProviderCategory,
+      categoryName: cleanProviderCategoryName,
       baseCharge: role === 'provider' && cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null,
       rating: null,
       reviewCount: 0,
