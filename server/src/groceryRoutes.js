@@ -338,7 +338,9 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               lineTotal: Number((product.price * quantity).toFixed(2))
             }));
             const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
-            const commission = await calculateCommission({ amount: Math.round(total), source: 'grocery' });
+            const commission = total > 0
+              ? await calculateCommission({ amount: Math.round(total), source: 'grocery' })
+              : { rate: 0, category: 'grocery', fee: 0, providerNet: 0, campaign: null };
             selected.forEach(({ product, quantity }) => {
               product.stock -= quantity;
               product.updatedAt = new Date().toISOString();
