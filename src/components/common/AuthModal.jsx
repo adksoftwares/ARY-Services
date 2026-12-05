@@ -129,7 +129,9 @@ export default function AuthModal({ onNotice }) {
           regCategory === 'electrical-repair' ? 'Electrical Repair' :
           regCategory === 'plumbing' ? 'Plumbing' :
           regCategory === 'food-shops' ? 'Food Shops' :
-          regCategory === 'grocery-products' ? 'Grocery Products / Mini Mart' : 'Other Services'
+          regCategory === 'grocery-products' ? 'Grocery Products / Mini Mart' :
+          regCategory === 'beauty-personal-care' ? 'Beauty & Personal Care' :
+          regCategory === 'online-services' ? 'Online Services' : 'Other Services'
         ) : null,
         baseCharge: regAccountType === 'provider' ? regBaseCharge : null,
         nsnNumber: regAccountType === 'provider' ? regNsnNumber.trim() : null,
@@ -636,6 +638,8 @@ export default function AuthModal({ onNotice }) {
                     <option value="food-shops">Food Shops & Groceries</option>
                     <option value="grocery-products">Grocery Products / Mini Mart</option>
                     <option value="other-services">Other Services (AC, Cleaning, Carpentry)</option>
+                    <option value="beauty-personal-care">Beauty & Personal Care (Salon, Spa, Grooming)</option>
+                    <option value="online-services">Online Services (Design, IT, Digital Support)</option>
                   </select>
                 </label>}
 
