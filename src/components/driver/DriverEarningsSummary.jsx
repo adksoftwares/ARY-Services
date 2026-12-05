@@ -137,6 +137,8 @@ export default function DriverEarningsSummary({
         </Card>
       </div>
 
+      <PartnerCommissionSettlement currentUser={currentUser} partnerLabel="driver" />
+
       {/* 2. Completed Trip History Feed */}
       {safeCompletedJobs.length > 0 && (
         <Card className="driver-trip-history-card" style={{ padding: '18px' }}>
