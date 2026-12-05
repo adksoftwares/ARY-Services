@@ -388,7 +388,7 @@ app.post('/api/partner/commission-settlements', requireAuth, async (req, res) =>
   try {
     if (!['provider', 'driver'].includes(req.user.accountType)) return res.status(403).json({ error: 'Provider or Driver account required.' });
     const amount = Number(req.body?.amount);
-    const bankReference = String(req.body?.bankReference || '').trim().replace(/[\\u0000-\\u001f\\u007f]/g, '').slice(0, 80);
+    const bankReference = String(req.body?.bankReference || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 || bankReference.length < 3) {
       return res.status(400).json({ error: 'Enter a valid whole-number LKR amount and a bank transfer reference.' });
     }
