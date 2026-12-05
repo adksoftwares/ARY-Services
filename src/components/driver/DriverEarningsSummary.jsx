@@ -17,7 +17,8 @@ import PartnerCommissionSettlement from '../common/PartnerCommissionSettlement';
 
 export default function DriverEarningsSummary({
   completedJobs = [],
-  presence
+  presence,
+  currentUser
 }) {
   const [historyFilter, setHistoryFilter] = useState('all'); // 'all' | 'ride' | 'food_delivery' | 'parcel_delivery'
   const [historySearch, setHistorySearch] = useState('');
