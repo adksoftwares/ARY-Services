@@ -30,10 +30,11 @@ export function resolveCommissionCategory({ categorySlug = '', serviceType = '',
   const slug = String(categorySlug).toLowerCase();
   const type = String(serviceType).toLowerCase();
   const origin = String(source).toLowerCase();
-  if (origin === 'grocery' || slug.includes('grocery') || slug.includes('shop')) return 'grocery';
+  if (origin === 'grocery' || slug.includes('grocery')) return 'grocery';
   if (type === 'ride' || slug.includes('ride')) return 'ride';
   if (type === 'parcel_delivery' || slug.includes('parcel')) return 'parcel_delivery';
-  if (type === 'food_delivery' || slug.includes('food') || slug.includes('restaurant')) return 'food_delivery';
+  if (type === 'food_delivery' || slug.includes('food') || slug.includes('restaurant') || slug === 'food-shops') return 'food_delivery';
+  if (slug.includes('shop')) return 'grocery';
   if (slug.includes('beauty') || slug.includes('salon') || slug.includes('spa') || slug.includes('personal-care')) return 'beauty_personal_care';
   if (slug.includes('online') || slug.includes('digital') || slug.includes('web') || slug.includes('virtual')) return 'online_services';
   return 'home_services';
