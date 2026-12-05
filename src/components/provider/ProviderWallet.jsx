@@ -191,6 +191,8 @@ export default function ProviderWallet({
         </Card>
       )}
 
+      <PartnerCommissionSettlement currentUser={currentUser} partnerLabel="provider" />
+
       {/* 4. Job Payout & Escrow Breakdown Table */}
       <Card style={{ padding: '20px' }}>
         <h3 style={{ margin: '0 0 16px', fontSize: '1.05rem', color: 'var(--color-neutral-900, #0f172a)' }}>
