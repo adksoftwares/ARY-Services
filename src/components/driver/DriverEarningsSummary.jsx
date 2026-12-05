@@ -13,6 +13,7 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { Card, Badge, EmptyState, SegmentedControl } from '../../design-system';
+import PartnerCommissionSettlement from '../common/PartnerCommissionSettlement';
 
 export default function DriverEarningsSummary({
   completedJobs = [],
