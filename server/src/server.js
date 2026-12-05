@@ -387,6 +387,7 @@ app.get('/api/partner/commission-account', requireAuth, async (req, res) => {
 app.post('/api/partner/commission-settlements', requireAuth, async (req, res) => {
   try {
     if (!['provider', 'driver'].includes(req.user.accountType)) return res.status(403).json({ error: 'Provider or Driver account required.' });
+    if (!getAryCommissionBankDetails().instructionsConfigured) return res.status(503).json({ error: 'ARY commission bank details are not configured yet. Contact ARY Admin before making a transfer.' });
     const amount = Number(req.body?.amount);
     const bankReference = String(req.body?.bankReference || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000 || bankReference.length < 3) {
