@@ -642,7 +642,7 @@ export default function DriverWorkspace({ onNotice }) {
       )}
 
       {/* 3. Driver Earnings & Completed Trips Summary */}
-      <DriverEarningsSummary completedJobs={completedJobs} presence={presence} />
+      <DriverEarningsSummary completedJobs={completedJobs} presence={presence} currentUser={currentUser} />
 
       {/* 4. Available Job Feed */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
