@@ -124,7 +124,9 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
     try {
       final data = await AryDriverApi.fetchDriverJobs();
       if (!mounted) return;
-      final pres = data['presence'] as Map<String, dynamic>?;
+      final pres = data['presence'] is Map
+          ? Map<String, dynamic>.from(data['presence'] as Map)
+          : null;
       setState(() {
         _jobs = (data['jobs'] as List<dynamic>?) ?? [];
         _online = pres?['online'] == true;
@@ -529,15 +531,18 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
     Map<String, dynamic>? activeTrip;
     final available = <Map<String, dynamic>>[];
     for (final raw in _jobs) {
-      if (raw is! Map<String, dynamic>) continue;
-      if (activeStatuses.contains(raw['status']) && activeTrip == null) {
-        activeTrip = raw;
-      } else if ((raw['status'] == 'requested' || raw['status'] == 'broadcasted') && raw['driverId'] == null) {
-        available.add(raw);
+      if (raw is! Map) continue;
+      final job = Map<String, dynamic>.from(raw);
+      if (activeStatuses.contains(job['status']) && activeTrip == null) {
+        activeTrip = job;
+      } else if ((job['status'] == 'requested' || job['status'] == 'broadcasted') && job['driverId'] == null) {
+        available.add(job);
       }
     }
 
-    final offerJob = _activeOffer?['job'] as Map<String, dynamic>?;
+    final offerJob = _activeOffer?['job'] is Map
+        ? Map<String, dynamic>.from(_activeOffer!['job'] as Map)
+        : null;
 
     return PopScope(
       canPop: false,
@@ -712,7 +717,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                                       _busyJobIds.add(oid);
                                       _activeOffer = null;
                                       _jobs = [
-                                        {...offerJob, 'status': 'accepted', 'driverId': AryDriverApi.currentUser?['id'] ?? 'me'},
+                                        <String, dynamic>{...offerJob, 'status': 'accepted', 'driverId': AryDriverApi.currentUser?['id'] ?? 'me'},
                                         ..._jobs.where((j) => j is Map && j['id']?.toString() != oid),
                                       ];
                                     });
@@ -771,7 +776,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                                   _busyJobIds.add('status:$tripId');
                                   _jobs = _jobs.map((raw) {
                                     if (raw is Map && raw['id']?.toString() == tripId) {
-                                      return {...raw, 'status': nextStatus};
+                                      return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': nextStatus};
                                     }
                                     return raw;
                                   }).toList();
@@ -851,7 +856,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                                     _busyJobIds.add(jid);
                                     _jobs = _jobs.map((raw) {
                                       if (raw is Map && raw['id']?.toString() == jid) {
-                                        return {...raw, 'status': 'accepted', 'driverId': AryDriverApi.currentUser?['id'] ?? 'me'};
+                                        return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': 'accepted', 'driverId': AryDriverApi.currentUser?['id'] ?? 'me'};
                                       }
                                       return raw;
                                     }).toList();

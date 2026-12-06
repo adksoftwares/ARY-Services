@@ -91,7 +91,7 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
       _busyIds.add(id);
       _orders = _orders.map((raw) {
         if (raw is Map && raw['id']?.toString() == id) {
-          return {...raw, 'status': nextStatus};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': nextStatus};
         }
         return raw;
       }).toList();
@@ -124,7 +124,7 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
       _busyIds.add(id);
       _orders = _orders.map((raw) {
         if (raw is Map && raw['id']?.toString() == id) {
-          return {...raw, 'paymentStatus': 'cash_collected'};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'paymentStatus': 'cash_collected'};
         }
         return raw;
       }).toList();
@@ -371,7 +371,7 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
       itemCount: _orders.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (_, i) {
-        final o = _orders[i] as Map<String, dynamic>;
+        final o = Map<String, dynamic>.from(_orders[i] as Map);
         final status = o['status']?.toString() ?? 'pending';
         final items = (o['items'] as List<dynamic>?) ?? [];
         final hasDriver = o['deliveryJobId'] != null && o['deliveryJobId'].toString().isNotEmpty;
@@ -464,7 +464,7 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
       itemCount: _products.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (_, i) {
-        final p = _products[i] as Map<String, dynamic>;
+        final p = Map<String, dynamic>.from(_products[i] as Map);
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(

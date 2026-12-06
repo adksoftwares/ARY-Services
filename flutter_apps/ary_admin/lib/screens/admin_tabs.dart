@@ -185,7 +185,7 @@ class _AdminDispatchTabState extends State<AdminDispatchTab> {
             )
           else
             ..._activeJobs.map((j) {
-              final m = j as Map<String, dynamic>;
+              final m = Map<String, dynamic>.from(j as Map);
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(14),
@@ -292,7 +292,7 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
       _busyIds.add(id);
       _settlements = _settlements.map((raw) {
         if (raw is Map && raw['id']?.toString() == id) {
-          return {...raw, 'status': nextStatus};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': nextStatus};
         }
         return raw;
       }).toList();
@@ -469,7 +469,7 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
           const Text('No cash records yet.', style: TextStyle(color: Colors.black54))
         else
           ..._cashRecords.take(25).map((rec) {
-            final m = rec as Map<String, dynamic>;
+            final m = Map<String, dynamic>.from(rec as Map);
             return Container(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.all(12),
@@ -532,7 +532,7 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
           const Text('Ready Wallet Balances', style: TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 6),
           ...candidates.map((c) {
-            final m = c as Map<String, dynamic>;
+            final m = Map<String, dynamic>.from(c as Map);
             return ListTile(
               tileColor: Colors.white,
               title: Text(m['fullName']?.toString() ?? 'Provider'),
@@ -548,7 +548,7 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
           const Text('No disputed bookings right now.', style: TextStyle(color: Colors.black54))
         else
           ..._disputes.map((d) {
-            final m = d as Map<String, dynamic>;
+            final m = Map<String, dynamic>.from(d as Map);
             final id = m['id'].toString();
             return Container(
               margin: const EdgeInsets.only(bottom: 10),
@@ -823,7 +823,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
               children: [
                 ...filtered.map((raw) {
-                  final u = raw as Map<String, dynamic>;
+                  final u = Map<String, dynamic>.from(raw as Map);
                   return Container(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(

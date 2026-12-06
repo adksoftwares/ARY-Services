@@ -361,7 +361,9 @@ class RideScreenState extends State<RideScreen> {
         }
       }
       setState(() {
-        _estimate = data['estimate'] as Map<String, dynamic>?;
+        _estimate = data['estimate'] is Map
+            ? Map<String, dynamic>.from(data['estimate'] as Map)
+            : null;
         _vehicleQuotes = (data['vehicleOptions'] as List<dynamic>?) ?? [];
         _routePoints = parsedPts.isNotEmpty ? parsedPts : [_pickupCoords, _dropoffCoords!];
       });

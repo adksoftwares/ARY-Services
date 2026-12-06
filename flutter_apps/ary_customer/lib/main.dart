@@ -757,7 +757,7 @@ class _CustomerShellState extends State<CustomerShell> {
           padding: const EdgeInsets.all(16),
           itemCount: items.length,
           itemBuilder: (_, i) {
-            final job = items[i] as Map<String, dynamic>;
+            final job = Map<String, dynamic>.from(items[i] as Map);
             final status = (job['status'] ?? '').toString();
             final canCancel = const {'requested', 'broadcasted', 'assigned', 'accepted', 'arrived', 'arrived_pickup'}.contains(status);
             return Card(
@@ -830,7 +830,7 @@ class _CustomerShellState extends State<CustomerShell> {
           padding: const EdgeInsets.all(16),
           itemCount: orders.length,
           itemBuilder: (_, i) {
-            final o = orders[i] as Map<String, dynamic>;
+            final o = Map<String, dynamic>.from(orders[i] as Map);
             return Card(
               color: Colors.white,
               elevation: 0,

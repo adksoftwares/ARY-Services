@@ -312,14 +312,14 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       _driverApps = _driverApps.map((raw) {
         if (raw is Map && raw['id'].toString() == rawId) {
           targetUserId = raw['userId']?.toString();
-          return {...raw, 'status': decision};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': decision};
         }
         return raw;
       }).toList();
       if (targetUserId != null) {
         _users = _users.map((raw) {
           if (raw is Map && raw['id'].toString() == targetUserId) {
-            return {...raw, 'driverApplicationStatus': decision};
+            return <String, dynamic>{...Map<String, dynamic>.from(raw), 'driverApplicationStatus': decision};
           }
           return raw;
         }).toList();
@@ -327,7 +327,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           if (raw is Map && raw['userId'].toString() == targetUserId && raw['role'] == 'driver') {
             final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
             app['status'] = decision;
-            return {...raw, 'application': app, 'status': nextUserStatus};
+            return <String, dynamic>{...Map<String, dynamic>.from(raw), 'application': app, 'status': nextUserStatus};
           }
           return raw;
         }).toList();
@@ -337,20 +337,20 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         if (raw is Map && raw['userId'].toString() == rawId && raw['role'] == role) {
           final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
           app['status'] = decision;
-          return {...raw, 'application': app, 'status': nextUserStatus};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'application': app, 'status': nextUserStatus};
         }
         return raw;
       }).toList();
       _users = _users.map((raw) {
         if (raw is Map && raw['id'].toString() == rawId) {
-          return {...raw, 'status': nextUserStatus};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': nextUserStatus};
         }
         return raw;
       }).toList();
       if (role == 'driver') {
         _driverApps = _driverApps.map((raw) {
           if (raw is Map && raw['userId'].toString() == rawId) {
-            return {...raw, 'status': decision};
+            return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': decision};
           }
           return raw;
         }).toList();
@@ -358,7 +358,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     } else if (kind == 'provider') {
       _users = _users.map((raw) {
         if (raw is Map && raw['id'].toString() == rawId) {
-          return {...raw, 'status': nextUserStatus};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': nextUserStatus};
         }
         return raw;
       }).toList();
@@ -366,14 +366,14 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         if (raw is Map && raw['userId'].toString() == rawId && raw['role'] == 'provider') {
           final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
           app['status'] = decision;
-          return {...raw, 'application': app, 'status': nextUserStatus};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'application': app, 'status': nextUserStatus};
         }
         return raw;
       }).toList();
     } else if (kind == 'service') {
       _serviceRequests = _serviceRequests.map((raw) {
         if (raw is Map && raw['id'].toString() == rawId) {
-          return {...raw, 'status': decision};
+          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': decision};
         }
         return raw;
       }).toList();
@@ -602,9 +602,15 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   }
 
   Widget _buildPulseTab(int pendingKycCount) {
-    final financials = (_executive['financials'] as Map<String, dynamic>?) ?? {};
-    final ops = (_executive['operations'] as Map<String, dynamic>?) ?? {};
-    final counts = (_executive['users'] as Map<String, dynamic>?) ?? {};
+    final financials = _executive['financials'] is Map
+        ? Map<String, dynamic>.from(_executive['financials'] as Map)
+        : <String, dynamic>{};
+    final ops = _executive['operations'] is Map
+        ? Map<String, dynamic>.from(_executive['operations'] as Map)
+        : <String, dynamic>{};
+    final counts = _executive['users'] is Map
+        ? Map<String, dynamic>.from(_executive['users'] as Map)
+        : <String, dynamic>{};
 
     return RefreshIndicator(
       onRefresh: _loadData,

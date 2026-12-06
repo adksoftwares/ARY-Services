@@ -416,8 +416,8 @@ class _ProviderShellState extends State<ProviderShell> {
       if (optimisticStatus != null || markCash) {
         _jobs = _jobs.map((raw) {
           if (raw is Map && raw['id']?.toString() == jobId) {
-            return {
-              ...raw,
+            return <String, dynamic>{
+              ...Map<String, dynamic>.from(raw),
               'status': ?optimisticStatus,
               if (markCash) 'paymentStatus': 'cash_collected',
             };
@@ -769,7 +769,7 @@ class _ProviderShellState extends State<ProviderShell> {
               child: const Text('No service bookings yet. Keep your status ONLINE to receive local customer requests.', style: TextStyle(color: Colors.black54)),
             )
           else
-            ..._jobs.take(3).map((j) => _jobCard(j as Map<String, dynamic>)),
+            ..._jobs.take(3).map((j) => _jobCard(Map<String, dynamic>.from(j as Map))),
         ],
       ),
     );
@@ -838,7 +838,7 @@ class _ProviderShellState extends State<ProviderShell> {
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     itemCount: _jobs.length,
-                    itemBuilder: (_, i) => _jobCard(_jobs[i] as Map<String, dynamic>),
+                    itemBuilder: (_, i) => _jobCard(Map<String, dynamic>.from(_jobs[i] as Map)),
                   ),
           ),
         ),
