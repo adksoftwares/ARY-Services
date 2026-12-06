@@ -393,26 +393,41 @@ class _CustomerShellState extends State<CustomerShell> {
           padding: const EdgeInsets.all(16),
           children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('ARY Services', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF174D3D))),
-                    Text('Verified Sri Lankan Pros · Rides · Mart', style: TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600)),
-                  ],
-                ),
-                isSignedIn
-                    ? ActionChip(
-                        avatar: const Icon(Icons.verified_user, size: 16, color: Color(0xFF15803D)),
-                        label: Text((AryCustomerApi.currentUser?['fullName'] ?? 'Customer').toString()),
-                        onPressed: _showAccountSheet,
-                      )
-                    : ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
-                        onPressed: _showLoginDialog,
-                        child: const Text('Sign In'),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('ARY Services', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF174D3D))),
+                      Text(
+                        'Verified Sri Lankan Pros · Rides · Mart',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600),
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (isSignedIn)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 165),
+                    child: ActionChip(
+                      avatar: const Icon(Icons.verified_user, size: 16, color: Color(0xFF15803D)),
+                      label: Text(
+                        (AryCustomerApi.currentUser?['fullName'] ?? 'Customer').toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onPressed: _showAccountSheet,
+                    ),
+                  )
+                else
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
+                    onPressed: _showLoginDialog,
+                    child: const Text('Sign In'),
+                  ),
               ],
             ),
             const SizedBox(height: 14),
