@@ -23,11 +23,11 @@ const List<SriLankaPlace> kSriLankaQuickPlaces = [
 ];
 
 const List<Map<String, dynamic>> kVehicleTiers = [
-  {'id': 'tuk', 'label': 'Tuk', 'emoji': '🛺', 'minLkr': 180, 'perKm': 95, 'eta': 3},
-  {'id': 'bike', 'label': 'Bike', 'emoji': '🛵', 'minLkr': 150, 'perKm': 65, 'eta': 2},
-  {'id': 'mini', 'label': 'Mini', 'emoji': '🚗', 'minLkr': 280, 'perKm': 135, 'eta': 4},
-  {'id': 'car', 'label': 'Car', 'emoji': '🚘', 'minLkr': 380, 'perKm': 165, 'eta': 5},
-  {'id': 'van', 'label': 'Van', 'emoji': '🚐', 'minLkr': 600, 'perKm': 230, 'eta': 7},
+  {'id': 'tuk', 'label': 'Tuk', 'emoji': '🛺', 'minLkr': 180, 'baseFare': 100, 'perKm': 95, 'eta': 3},
+  {'id': 'bike', 'label': 'Bike', 'emoji': '🛵', 'minLkr': 140, 'baseFare': 110, 'perKm': 60, 'eta': 2},
+  {'id': 'mini', 'label': 'Mini', 'emoji': '🚗', 'minLkr': 300, 'baseFare': 220, 'perKm': 135, 'eta': 4},
+  {'id': 'car', 'label': 'Car', 'emoji': '🚘', 'minLkr': 400, 'baseFare': 300, 'perKm': 175, 'eta': 5},
+  {'id': 'van', 'label': 'Van', 'emoji': '🚐', 'minLkr': 600, 'baseFare': 450, 'perKm': 240, 'eta': 7},
 ];
 
 class RideScreen extends StatefulWidget {
@@ -744,7 +744,7 @@ class RideScreenState extends State<RideScreen> {
                         ),
                     ] else ...[
                       SizedBox(
-                        height: 120,
+                        height: 138,
                         child: ListView.separated(
                           scrollDirection: Axis.horizontal,
                           itemCount: kVehicleTiers.length,
@@ -761,11 +761,12 @@ class RideScreenState extends State<RideScreen> {
                               }
                             }
                             final fareVal = liveQuote?['fareLkr'] ?? tier['minLkr'];
+                            final perKmVal = liveQuote?['perKmRate'] ?? tier['perKm'];
                             return GestureDetector(
                               onTap: () => setState(() => _selectedVehicle = id),
                               child: Container(
-                                width: 112,
-                                padding: const EdgeInsets.all(10),
+                                width: 118,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                 decoration: BoxDecoration(
                                   color: selected ? const Color(0xFFECFDF5) : Colors.white,
                                   borderRadius: BorderRadius.circular(16),
@@ -786,7 +787,13 @@ class RideScreenState extends State<RideScreen> {
                                       ],
                                     ),
                                     Text(tier['label'] as String, style: const TextStyle(fontWeight: FontWeight.w800)),
-                                    Text('LKR $fareVal', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text('LKR $fareVal', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14)),
+                                        Text('LKR $perKmVal/km', style: const TextStyle(fontSize: 10, color: Colors.black54, fontWeight: FontWeight.w600)),
+                                      ],
+                                    ),
                                   ],
                                 ),
                               ),

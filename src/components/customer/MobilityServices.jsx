@@ -49,11 +49,11 @@ function loadSavedPlaces() {
 }
 
 const DEFAULT_VEHICLE_TIERS = [
-  { id: 'tuk', label: 'Tuk', emoji: '🛺', tagline: '3 seats · Fast', capacity: 3, baseFare: 150, perKmRate: 95, minLkr: 180, parcelBaseFare: 200, parcelPerKmRate: 90, parcelMinLkr: 250, etaMinutes: 3 },
-  { id: 'bike', label: 'Bike', emoji: '🛵', tagline: '1 seat · Beat traffic', capacity: 1, baseFare: 120, perKmRate: 65, minLkr: 150, parcelBaseFare: 150, parcelPerKmRate: 65, parcelMinLkr: 200, etaMinutes: 2 },
-  { id: 'mini', label: 'Mini', emoji: '🚗', tagline: '4 seats · A/C', capacity: 4, baseFare: 240, perKmRate: 135, minLkr: 280, parcelBaseFare: 280, parcelPerKmRate: 130, parcelMinLkr: 350, etaMinutes: 4 },
-  { id: 'car', label: 'Car', emoji: '🚘', tagline: '4 seats · Comfort', capacity: 4, baseFare: 320, perKmRate: 165, minLkr: 380, parcelBaseFare: 350, parcelPerKmRate: 160, parcelMinLkr: 420, etaMinutes: 5 },
-  { id: 'van', label: 'Van', emoji: '🚐', tagline: '7 seats · Group', capacity: 7, baseFare: 500, perKmRate: 230, minLkr: 600, parcelBaseFare: 550, parcelPerKmRate: 225, parcelMinLkr: 650, etaMinutes: 7 }
+  { id: 'tuk', label: 'Tuk', emoji: '🛺', tagline: '3 seats · Petrol 92', capacity: 3, baseFare: 100, perKmRate: 95, minLkr: 180, parcelBaseFare: 160, parcelPerKmRate: 90, parcelMinLkr: 240, etaMinutes: 3 },
+  { id: 'bike', label: 'Bike', emoji: '🛵', tagline: '1 seat · Beat traffic', capacity: 1, baseFare: 110, perKmRate: 60, minLkr: 140, parcelBaseFare: 140, parcelPerKmRate: 60, parcelMinLkr: 180, etaMinutes: 2 },
+  { id: 'mini', label: 'Mini', emoji: '🚗', tagline: '4 seats · A/C', capacity: 4, baseFare: 220, perKmRate: 135, minLkr: 300, parcelBaseFare: 250, parcelPerKmRate: 130, parcelMinLkr: 340, etaMinutes: 4 },
+  { id: 'car', label: 'Car', emoji: '🚘', tagline: '4 seats · Comfort', capacity: 4, baseFare: 300, perKmRate: 175, minLkr: 400, parcelBaseFare: 330, parcelPerKmRate: 165, parcelMinLkr: 430, etaMinutes: 5 },
+  { id: 'van', label: 'Van', emoji: '🚐', tagline: '7 seats · Diesel Group', capacity: 7, baseFare: 450, perKmRate: 240, minLkr: 600, parcelBaseFare: 500, parcelPerKmRate: 230, parcelMinLkr: 650, etaMinutes: 7 }
 ];
 
 function calcApproxRoadDistanceKm(p1, p2) {

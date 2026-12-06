@@ -158,12 +158,22 @@ export async function cancelGroceryOrderDeliveryJob(jobId) {
   });
 }
 
+// Ceylon Petroleum Corporation (CEYPETCO) official Sri Lanka retail fuel benchmark (LKR/L, Dec 2026)
+const FUEL_BENCHMARK_SL = {
+  petrol92Lkr: 394,
+  autoDieselLkr: 397,
+  petrol95Lkr: 490,
+  superDieselLkr: 543,
+  effectiveDate: '2026-12-01',
+  source: 'CEYPETCO Sri Lanka'
+};
+
 const VEHICLE_TIERS = {
-  bike: { id: 'bike', label: 'Bike', tagline: 'Fast through traffic · 1 seat', capacity: 1, baseFare: 120, perKmRate: 65, minimumFare: 150, parcelBaseFare: 150, parcelPerKmRate: 65, parcelMinimumFare: 200, etaBaseMin: 2, scale: 0.72 },
-  tuk: { id: 'tuk', label: 'Tuk', tagline: 'Everyday 3-wheeler · 3 seats', capacity: 3, baseFare: 150, perKmRate: 95, minimumFare: 180, parcelBaseFare: 200, parcelPerKmRate: 90, parcelMinimumFare: 250, etaBaseMin: 3, scale: 1.0 },
-  mini: { id: 'mini', label: 'Mini', tagline: 'Compact A/C · 4 seats', capacity: 4, baseFare: 240, perKmRate: 135, minimumFare: 280, parcelBaseFare: 280, parcelPerKmRate: 130, parcelMinimumFare: 350, etaBaseMin: 4, scale: 1.42 },
-  car: { id: 'car', label: 'Car', tagline: 'Comfort Sedan · 4 seats', capacity: 4, baseFare: 320, perKmRate: 165, minimumFare: 380, parcelBaseFare: 350, parcelPerKmRate: 160, parcelMinimumFare: 420, etaBaseMin: 5, scale: 1.75 },
-  van: { id: 'van', label: 'Van', tagline: 'Family / Group · 7 seats', capacity: 7, baseFare: 500, perKmRate: 230, minimumFare: 600, parcelBaseFare: 550, parcelPerKmRate: 225, parcelMinimumFare: 650, etaBaseMin: 7, scale: 2.45 }
+  bike: { id: 'bike', label: 'Bike', tagline: 'Fast through traffic · 1 seat', capacity: 1, fuelType: 'petrol92', fuelPriceLkrPerLitre: 394, efficiencyKmPerL: 48, baseFare: 110, perKmRate: 60, minimumFare: 140, parcelBaseFare: 140, parcelPerKmRate: 60, parcelMinimumFare: 180, etaBaseMin: 2, scale: 0.65 },
+  tuk: { id: 'tuk', label: 'Tuk', tagline: 'Everyday 3-wheeler · 3 seats', capacity: 3, fuelType: 'petrol92', fuelPriceLkrPerLitre: 394, efficiencyKmPerL: 26, baseFare: 100, perKmRate: 95, minimumFare: 180, parcelBaseFare: 160, parcelPerKmRate: 90, parcelMinimumFare: 240, etaBaseMin: 3, scale: 1.0 },
+  mini: { id: 'mini', label: 'Mini', tagline: 'Compact A/C · 4 seats', capacity: 4, fuelType: 'petrol92', fuelPriceLkrPerLitre: 394, efficiencyKmPerL: 15, baseFare: 220, perKmRate: 135, minimumFare: 300, parcelBaseFare: 250, parcelPerKmRate: 130, parcelMinimumFare: 340, etaBaseMin: 4, scale: 1.45 },
+  car: { id: 'car', label: 'Car', tagline: 'Comfort Sedan · 4 seats', capacity: 4, fuelType: 'petrol92_95', fuelPriceLkrPerLitre: 442, efficiencyKmPerL: 12.5, baseFare: 300, perKmRate: 175, minimumFare: 400, parcelBaseFare: 330, parcelPerKmRate: 165, parcelMinimumFare: 430, etaBaseMin: 5, scale: 1.85 },
+  van: { id: 'van', label: 'Van', tagline: 'Family / Group · 7 seats', capacity: 7, fuelType: 'auto_diesel', fuelPriceLkrPerLitre: 397, efficiencyKmPerL: 10, baseFare: 450, perKmRate: 240, minimumFare: 600, parcelBaseFare: 500, parcelPerKmRate: 230, parcelMinimumFare: 650, etaBaseMin: 7, scale: 2.55 }
 };
 
 function buildSmoothArcPoints(pickup, destination, steps = 20) {
@@ -444,6 +454,9 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         originalFareLkr:tierFare?.total??(serviceType==='parcel_delivery'?tier.parcelMinimumFare:tier.minimumFare),
         discountLkr:tierPromo.discountLkr,
         fareLkr:tierPromo.total,
+        fuelType:tier.fuelType,
+        fuelPriceLkrPerLitre:tier.fuelPriceLkrPerLitre,
+        estimatedFuelCostLkr:Math.round((metrics.distanceKm/tier.efficiencyKmPerL)*tier.fuelPriceLkrPerLitre),
         etaMinutes:tier.etaBaseMin,
         tripMinutes:metrics.durationMinutes,
         distanceKm:metrics.distanceKm
@@ -459,7 +472,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         etaMinutes:metrics.durationMinutes,
         pickupEtaMinutes:VEHICLE_TIERS[vehicleType]?.etaBaseMin||3,
         roadRouted:metrics.roadRouted,
-        disclaimer:'Indicative fare estimate in LKR. Pay cash on trip completion.'
+        fuelBenchmark:FUEL_BENCHMARK_SL,
+        disclaimer:'Indicative fare calibrated to CEYPETCO Sri Lanka fuel prices (LKR). Pay cash on trip completion.'
       },
       promo:promoResult.promoCode?{applied:true,code:promoResult.promoCode,discountLkr:promoResult.discountLkr}:null,
       vehicleOptions,
