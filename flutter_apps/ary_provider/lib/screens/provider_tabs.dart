@@ -358,7 +358,8 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
   }
 
   Widget _buildOrdersList() {
-    if (_orders.isEmpty) {
+    final visibleOrders = _orders.where((o) => o is Map && !const {'cancelled', 'rejected'}.contains(o['status'])).toList();
+    if (visibleOrders.isEmpty) {
       return ListView(
         children: const [
           SizedBox(height: 90),
@@ -368,10 +369,10 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
     }
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      itemCount: _orders.length,
+      itemCount: visibleOrders.length,
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (_, i) {
-        final o = Map<String, dynamic>.from(_orders[i] as Map);
+        final o = Map<String, dynamic>.from(visibleOrders[i] as Map);
         final status = o['status']?.toString() ?? 'pending';
         final items = (o['items'] as List<dynamic>?) ?? [];
         final hasDriver = o['deliveryJobId'] != null && o['deliveryJobId'].toString().isNotEmpty;

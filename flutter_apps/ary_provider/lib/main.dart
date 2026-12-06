@@ -762,14 +762,17 @@ class _ProviderShellState extends State<ProviderShell> {
           ),
           if (_loading && _jobs.isEmpty)
             const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
-          else if (_jobs.isEmpty)
+          else if (_jobs.where((j) => j is Map && !const {'cancelled', 'rejected'}.contains(j['status'])).isEmpty)
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
               child: const Text('No service bookings yet. Keep your status ONLINE to receive local customer requests.', style: TextStyle(color: Colors.black54)),
             )
           else
-            ..._jobs.take(3).map((j) => _jobCard(Map<String, dynamic>.from(j as Map))),
+            ..._jobs
+                .where((j) => j is Map && !const {'cancelled', 'rejected'}.contains(j['status']))
+                .take(3)
+                .map((j) => _jobCard(Map<String, dynamic>.from(j as Map))),
         ],
       ),
     );
@@ -828,18 +831,22 @@ class _ProviderShellState extends State<ProviderShell> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: _loadData,
-            child: _jobs.isEmpty
-                ? ListView(
-                    children: const [
-                      SizedBox(height: 90),
-                      Center(child: Text('No bookings match this filter.', style: TextStyle(color: Colors.black54))),
-                    ],
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                    itemCount: _jobs.length,
-                    itemBuilder: (_, i) => _jobCard(Map<String, dynamic>.from(_jobs[i] as Map)),
-                  ),
+            child: Builder(builder: (_) {
+              final visibleJobs = _jobs.where((j) => j is Map && !const {'cancelled', 'rejected'}.contains(j['status'])).toList();
+              if (visibleJobs.isEmpty) {
+                return ListView(
+                  children: const [
+                    SizedBox(height: 90),
+                    Center(child: Text('No bookings match this filter.', style: TextStyle(color: Colors.black54))),
+                  ],
+                );
+              }
+              return ListView.builder(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                itemCount: visibleJobs.length,
+                itemBuilder: (_, i) => _jobCard(Map<String, dynamic>.from(visibleJobs[i] as Map)),
+              );
+            }),
           ),
         ),
       ],

@@ -683,7 +683,9 @@ class _CustomerShellState extends State<CustomerShell> {
       future: AryCustomerApi.fetchMyBookings(),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        final bookings = snap.data ?? [];
+        final bookings = (snap.data ?? [])
+            .where((b) => b is Map && !const {'cancelled', 'rejected'}.contains(b['status']))
+            .toList();
         if (bookings.isEmpty) return const Center(child: Text('No home service bookings yet.'));
         return RefreshIndicator(
           onRefresh: () async => setState(() {}),
@@ -751,7 +753,9 @@ class _CustomerShellState extends State<CustomerShell> {
       future: AryCustomerApi.fetchMyJobs(),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        final items = snap.data ?? [];
+        final items = (snap.data ?? [])
+            .where((j) => j is Map && !const {'cancelled', 'failed_attempt', 'returned'}.contains(j['status']))
+            .toList();
         if (items.isEmpty) return const Center(child: Text('No mobility trips yet.'));
         return ListView.builder(
           padding: const EdgeInsets.all(16),
@@ -824,7 +828,9 @@ class _CustomerShellState extends State<CustomerShell> {
       future: AryCustomerApi.fetchMyGroceryOrders(),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        final orders = snap.data ?? [];
+        final orders = (snap.data ?? [])
+            .where((o) => o is Map && !const {'cancelled', 'rejected'}.contains(o['status']))
+            .toList();
         if (orders.isEmpty) return const Center(child: Text('No Mart orders placed yet.'));
         return ListView.builder(
           padding: const EdgeInsets.all(16),

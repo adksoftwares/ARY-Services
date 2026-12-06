@@ -662,10 +662,13 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
           const SizedBox(height: 10),
           const Text('Recent Cash & Service Records', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          if (_cashRecords.isEmpty)
+          if (_cashRecords.where((rec) => rec is Map && rec['paymentStatus'] != 'not_due' && !const {'cancelled', 'rejected', 'failed_attempt', 'returned'}.contains(rec['status'])).isEmpty)
             const Text('No cash records yet.', style: TextStyle(color: Colors.black54))
           else
-            ..._cashRecords.take(25).map((rec) {
+            ..._cashRecords
+                .where((rec) => rec is Map && rec['paymentStatus'] != 'not_due' && !const {'cancelled', 'rejected', 'failed_attempt', 'returned'}.contains(rec['status']))
+                .take(25)
+                .map((rec) {
               final m = Map<String, dynamic>.from(rec as Map);
               final commAmt = m['superAdminCommission'];
               final ratePct = m['commissionRatePercent'] ?? 10;

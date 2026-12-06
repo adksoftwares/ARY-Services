@@ -55,6 +55,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   Timer? _offerTicker;
   Timer? _pollTimer;
   final Set<String> _busyJobIds = {};
+  final Set<String> _hiddenJobIds = {};
   StreamSubscription<Position>? _gpsSub;
   DateTime _lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -499,10 +500,16 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                       try {
                         await AryDriverApi.cancelJob(jobId, reason: reasonCtrl.text.trim());
                         if (ctx.mounted) Navigator.pop(ctx);
-                        await _refreshJobs();
+                        if (mounted) {
+                          setState(() {
+                            _hiddenJobIds.add(jobId);
+                            _jobs = _jobs.where((j) => j is Map && j['id']?.toString() != jobId).toList();
+                          });
+                        }
+                        unawaited(_refreshJobs());
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Trip cancelled and released to dispatch.')),
+                            const SnackBar(content: Text('Trip cancelled and removed from your list.')),
                           );
                         }
                       } catch (e) {
@@ -533,6 +540,10 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
     for (final raw in _jobs) {
       if (raw is! Map) continue;
       final job = Map<String, dynamic>.from(raw);
+      final jid = job['id']?.toString() ?? '';
+      if (_hiddenJobIds.contains(jid) || const {'cancelled', 'failed_attempt', 'returned'}.contains(job['status'])) {
+        continue;
+      }
       if (activeStatuses.contains(job['status']) && activeTrip == null) {
         activeTrip = job;
       } else if ((job['status'] == 'requested' || job['status'] == 'broadcasted') && job['driverId'] == null) {
@@ -695,7 +706,11 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                             ? null
                             : () {
                                 final oid = offerJob['id'].toString();
-                                setState(() => _activeOffer = null);
+                                setState(() {
+                                  _hiddenJobIds.add(oid);
+                                  _activeOffer = null;
+                                  _jobs = _jobs.where((j) => j is Map && j['id']?.toString() != oid).toList();
+                                });
                                 unawaited(AryDriverApi.declineJob(oid).catchError((_) {}));
                               },
                         child: const Text('Decline'),

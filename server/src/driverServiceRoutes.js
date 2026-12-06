@@ -713,7 +713,19 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const freshPresence=isDriverPresenceFresh(mergedPresence);
     const eligibleJobs = await Promise.all(d.jobs.map(async job => ({ job, ready: await isGroceryOrderReadyForDriver(job.orderReference) })));
     const jobs=rankJobsForDriver(
-      eligibleJobs.filter(item=>item.ready).map(item=>item.job).filter(j=>approved.includes(j.serviceType)&&(j.driverId===req.user.id||(j.status==='requested'&&freshPresence))),
+      eligibleJobs.filter(item=>item.ready).map(item=>item.job).filter(j=>
+        !['cancelled','failed_attempt','returned'].includes(j.status) &&
+        approved.includes(j.serviceType) &&
+        (
+          j.driverId===req.user.id ||
+          (
+            j.status==='requested' &&
+            freshPresence &&
+            isDriverEligibleForRequeuedJob(j,req.user.id) &&
+            !(Array.isArray(j.declinedBy)&&j.declinedBy.includes(req.user.id))
+          )
+        )
+      ),
       mergedPresence
     );
     const activeOffer=getPendingOfferForDriver(req.user.id);
@@ -722,6 +734,15 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
   app.post('/api/driver-jobs/:id/decline',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='driver')return res.status(403).json({error:'Driver account required.'});
     const cascaded=declineOffer(req.params.id,req.user.id);
+    await mutateJobs(d=>{
+      const job=d.jobs.find(item=>item.id===req.params.id);
+      if(!job)return {noChange:true};
+      job.declinedBy=Array.isArray(job.declinedBy)?job.declinedBy:[];
+      if(!job.declinedBy.includes(req.user.id)){
+        job.declinedBy.push(req.user.id);
+      }
+      return {status:'ok'};
+    }).catch(()=>{});
     return res.json({status:'ok',cascaded});
   });
   app.post('/api/driver-jobs/:id/claim',requireAuth,async(req,res)=>{
@@ -1148,9 +1169,10 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         String(a.partnerName).localeCompare(String(b.partnerName))
       );
 
-      records.sort((a,b)=>Date.parse(b.createdAt||'')-Date.parse(a.createdAt||''));
-      const collected=records.filter(item=>item.paymentStatus==='cash_collected');
-      const pending=records.filter(item=>['pending_cash','unpaid'].includes(item.paymentStatus)&&Number(item.amount)>0);
+      const visibleRecords=records.filter(item=>item.paymentStatus!=='not_due'&&!['cancelled','rejected','failed_attempt','returned'].includes(item.status));
+      visibleRecords.sort((a,b)=>Date.parse(b.createdAt||'')-Date.parse(a.createdAt||''));
+      const collected=visibleRecords.filter(item=>item.paymentStatus==='cash_collected');
+      const pending=visibleRecords.filter(item=>['pending_cash','unpaid'].includes(item.paymentStatus)&&Number(item.amount)>0);
       const totalCommissionCollected=collected.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0);
       const totalCommissionRemitted=partnerReceivables.reduce((sum,p)=>sum+Number(p.remittedPaid||0),0);
       const totalCommissionPendingReview=partnerReceivables.reduce((sum,p)=>sum+Number(p.remittedPendingReview||0),0);
@@ -1161,7 +1183,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         commissionPolicy:policy,
         currency:'LKR',
         commissionRatePercent:10,
-        records,
+        records:visibleRecords,
         partnerReceivables,
         summary:{
           commissionRatePercent:10,
@@ -1175,7 +1197,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
           partnerCountDue:partnerReceivables.filter(p=>p.outstandingCommissionDue>0).length,
           partnerNetCollected:collected.reduce((sum,item)=>sum+Number(item.partnerNetAmount||0),0),
           collectedCount:collected.length,pendingCount:pending.length,
-          totalRecords:records.length,
+          totalRecords:visibleRecords.length,
           totalCommissionDue:totalCommissionOutstanding
         }
       });
