@@ -758,13 +758,59 @@ class _CustomerShellState extends State<CustomerShell> {
           itemCount: items.length,
           itemBuilder: (_, i) {
             final job = items[i] as Map<String, dynamic>;
+            final status = (job['status'] ?? '').toString();
+            final canCancel = const {'requested', 'broadcasted', 'assigned', 'accepted', 'arrived', 'arrived_pickup'}.contains(status);
             return Card(
               color: Colors.white,
               elevation: 0,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-              child: ListTile(
-                title: Text('${job['pickupAddress'] ?? ''} → ${job['destinationAddress'] ?? ''}', maxLines: 2),
-                subtitle: Text('Status: ${job['status']} · LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}'),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${job['pickupAddress'] ?? ''} → ${job['destinationAddress'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text('Status: $status · LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                    if (canCancel)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Cancel Trip?'),
+                                content: const Text('Cancel this trip request before pickup?'),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Cancel Trip'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (ok != true) return;
+                            try {
+                              await AryCustomerApi.cancelJob(job['id'].toString(), reason: 'Cancelled from Activity tab');
+                              if (mounted) {
+                                setState(() {});
+                                messenger.showSnackBar(const SnackBar(content: Text('Trip cancelled.')));
+                              }
+                            } catch (e) {
+                              messenger.showSnackBar(
+                                SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                              );
+                            }
+                          },
+                          child: const Text('Cancel Trip', style: TextStyle(color: Colors.red)),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             );
           },

@@ -148,6 +148,19 @@ class AryDriverApi {
     await http.post(Uri.parse('$baseUrl/api/driver-jobs/$jobId/decline'), headers: _headers);
   }
 
+  static Future<Map<String, dynamic>> cancelJob(String jobId, {String reason = ''}) async {
+    final res = await http.patch(
+      Uri.parse('$baseUrl/api/driver-jobs/$jobId/cancel'),
+      headers: _headers,
+      body: jsonEncode({
+        if (reason.trim().isNotEmpty) 'reason': reason.trim(),
+      }),
+    );
+    final data = _parseMap(res.body);
+    if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Could not cancel trip');
+    return data;
+  }
+
   static Future<void> updateStatus(String jobId, String status) async {
     final res = await http.patch(
       Uri.parse('$baseUrl/api/driver-jobs/$jobId/status'),

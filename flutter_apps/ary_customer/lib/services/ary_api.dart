@@ -413,10 +413,13 @@ class AryCustomerApi {
     return (data['jobs'] as List<dynamic>?) ?? [];
   }
 
-  static Future<void> cancelJob(String jobId) async {
+  static Future<void> cancelJob(String jobId, {String reason = ''}) async {
     final res = await http.patch(
       Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/cancel'),
       headers: _headers,
+      body: jsonEncode({
+        if (reason.trim().isNotEmpty) 'reason': reason.trim(),
+      }),
     );
     if (res.statusCode >= 400) {
       final data = jsonDecode(res.body) as Map<String, dynamic>;

@@ -622,18 +622,32 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     return res.json({presence:d.presence[req.user.id]||{online:false}});
   });
   app.patch('/api/my-mobility-jobs/:id/cancel',requireAuth,async(req,res)=>{
+    const reason=String(req.body?.reason||'').trim().slice(0,240);
     const result=await mutateJobs(d=>{
       const job=d.jobs.find(item=>item.id===req.params.id);
       if(!job)return {status:404,error:'Ride or delivery request not found.'};
       if(job.customerId!==req.user.id)return {status:403,error:'You can only cancel your own request.'};
-      if(job.status!=='requested')return {status:409,error:'A request can only be cancelled before a driver accepts it.'};
-      job.status='cancelled';job.cancelledAt=new Date().toISOString();return {status:200,job};
+      const cancellable=['requested','broadcasted','assigned','accepted','arrived','arrived_pickup'];
+      if(!cancellable.includes(job.status))return {status:409,error:'Trip cannot be cancelled after pickup has started.'};
+      const previousDriverId=job.driverId||null;
+      const nowIso=new Date().toISOString();
+      job.status='cancelled';
+      job.cancelledAt=nowIso;
+      job.updatedAt=nowIso;
+      job.cancelledBy='customer';
+      job.cancelledByUserId=req.user.id;
+      job.cancellationReason=reason||'Cancelled by customer';
+      return {status:200,job,previousDriverId};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
     clearMatch(result.job.id);
+    if(result.previousDriverId){
+      upsertDriverTelemetry(result.previousDriverId,{activeJobId:null});
+      emitToUser(result.previousDriverId,'ride:status_updated',{job:safeMobilityJob(result.job)});
+    }
     syncMobilityRideToPostgres(result.job).catch(()=>{});
     emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
-    broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.job.driverId});
+    broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.previousDriverId});
     return res.json({job:safeMobilityJob(result.job,req.user.id)});
   });
   app.get('/api/my-mobility-jobs',requireAuth,async(req,res)=>{
@@ -1016,7 +1030,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       const job=d.jobs.find(item=>item.id===req.params.id);
       if(!job)return {status:404,error:'Job not found.'};
       if(job.driverId!==req.user.id)return {status:403,error:'Only the assigned driver can release this job.'};
-      if(!['accepted','arrived','arrived_pickup'].includes(job.status))return {status:409,error:'A driver can release a job only before pickup.'};
+      if(!['assigned','accepted','arrived','arrived_pickup'].includes(job.status))return {status:409,error:'A driver can cancel or release a trip only before pickup.'};
       const releasedAt=new Date().toISOString();
       job.driverReleaseHistory=Array.isArray(job.driverReleaseHistory)?job.driverReleaseHistory:[];
       job.driverReleaseHistory.push({driverId:req.user.id,driverName:req.user.fullName||job.driverName||'Driver',at:releasedAt,reason:reason||'Driver released before pickup'});
@@ -1030,6 +1044,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     if(result.error)return res.status(result.status).json({error:result.error});
     upsertDriverTelemetry(req.user.id,{activeJobId:null});
     syncMobilityRideToPostgres(result.job).catch(()=>{});
+    emitToUser(result.job.customerId,'ride:status_updated',{job:safeMobilityJob(result.job)});
     emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
     if(result.job.serviceType==='ride'){
       const dAfter=await readJobs();

@@ -53,6 +53,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   Map<String, dynamic>? _activeOffer;
   int _offerRemainingSec = 0;
   Timer? _offerTicker;
+  Timer? _pollTimer;
   StreamSubscription<Position>? _gpsSub;
   DateTime _lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -67,6 +68,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   @override
   void dispose() {
     _offerTicker?.cancel();
+    _pollTimer?.cancel();
     _gpsSub?.cancel();
     AryDriverApi.disconnectSocket();
     super.dispose();
@@ -88,6 +90,10 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
       },
       onRideUpdated: (_) => _refreshJobs(),
     );
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted) _refreshJobs();
+    });
     _refreshJobs();
   }
 
@@ -420,6 +426,99 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
     );
   }
 
+  Future<void> _promptCancelTripDialog(String jobId) async {
+    final reasonCtrl = TextEditingController();
+    String selectedQuick = '';
+    bool cancelling = false;
+    String? errMsg;
+    const reasons = ['Traffic / road blocked', 'Vehicle issue', 'Customer unreachable'];
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Cancel Trip?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'You can cancel before pickup PIN verification. The trip will be returned to the dispatch pool.',
+                style: TextStyle(fontSize: 13, color: Colors.black54),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: reasons.map((r) {
+                  final active = selectedQuick == r;
+                  return ChoiceChip(
+                    label: Text(r, style: const TextStyle(fontSize: 12)),
+                    selected: active,
+                    onSelected: cancelling
+                        ? null
+                        : (_) => setDlg(() {
+                              selectedQuick = active ? '' : r;
+                              reasonCtrl.text = selectedQuick;
+                            }),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                enabled: !cancelling,
+                decoration: const InputDecoration(
+                  labelText: 'Reason (optional)',
+                  hintText: 'Why are you cancelling?',
+                  isDense: true,
+                ),
+              ),
+              if (errMsg != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(errMsg!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: cancelling ? null : () => Navigator.pop(ctx), child: const Text('Keep Trip')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB91C1C)),
+              onPressed: cancelling
+                  ? null
+                  : () async {
+                      setDlg(() {
+                        cancelling = true;
+                        errMsg = null;
+                      });
+                      try {
+                        await AryDriverApi.cancelJob(jobId, reason: reasonCtrl.text.trim());
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        await _refreshJobs();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Trip cancelled and released to dispatch.')),
+                          );
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDlg(() {
+                            errMsg = e.toString().replaceFirst('Exception: ', '');
+                            cancelling = false;
+                          });
+                        }
+                      }
+                    },
+              child: cancelling
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Text('Cancel Trip'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final signedIn = AryDriverApi.token != null && AryDriverApi.token!.isNotEmpty;
@@ -650,6 +749,18 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                       ),
                       child: const Text('Complete Trip & Collect Cash'),
                     ),
+                  if (['assigned', 'accepted', 'arrived', 'arrived_pickup'].contains(activeTrip['status'])) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFB91C1C),
+                        side: const BorderSide(color: Color(0xFFFCA5A5)),
+                      ),
+                      onPressed: () => _promptCancelTripDialog(activeTrip!['id'].toString()),
+                      icon: const Icon(Icons.close, size: 18),
+                      label: const Text('Cancel Trip', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ],
                 ],
               ),
             )

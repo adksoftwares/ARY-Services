@@ -919,32 +919,94 @@ class RideScreenState extends State<RideScreen> {
                 ),
             ],
           ),
-          if (job['status'] == 'requested') ...[
+          if (['requested', 'broadcasted', 'assigned', 'accepted', 'arrived', 'arrived_pickup'].contains(job['status'])) ...[
             const SizedBox(height: 10),
             TextButton.icon(
-              onPressed: () async {
-                try {
-                  await AryCustomerApi.cancelJob(job['id'].toString());
-                  await _refreshMyJobs();
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Ride search cancelled.')),
-                    );
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                    );
-                  }
-                }
-              },
+              onPressed: _busy ? null : () => _confirmAndCancelJob(job),
               icon: const Icon(Icons.close, color: Colors.redAccent),
-              label: const Text('Cancel Ride Search', style: TextStyle(color: Colors.redAccent)),
+              label: Text(
+                job['status'] == 'requested' || job['status'] == 'broadcasted'
+                    ? 'Cancel Ride Search'
+                    : 'Cancel Trip',
+                style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700),
+              ),
             ),
           ],
         ],
       ),
     );
+  }
+
+  Future<void> _confirmAndCancelJob(Map<String, dynamic> job) async {
+    final reasonCtrl = TextEditingController();
+    String selectedQuick = '';
+    const reasons = ['Changed my mind', 'Driver taking too long', 'Wrong pickup location'];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('Cancel Trip?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('You can cancel before pickup begins.', style: TextStyle(fontSize: 13, color: Colors.black54)),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: reasons.map((r) {
+                  final active = selectedQuick == r;
+                  return ChoiceChip(
+                    label: Text(r, style: const TextStyle(fontSize: 12)),
+                    selected: active,
+                    onSelected: (_) => setDlg(() {
+                      selectedQuick = active ? '' : r;
+                      reasonCtrl.text = selectedQuick;
+                    }),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Reason (optional)',
+                  hintText: 'Why are you cancelling?',
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep Ride')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Yes, Cancel'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await AryCustomerApi.cancelJob(job['id'].toString(), reason: reasonCtrl.text.trim());
+      await _refreshMyJobs();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Trip cancelled.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 }
