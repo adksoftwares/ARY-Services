@@ -240,10 +240,12 @@ class AdminFinanceTab extends StatefulWidget {
 
 class _AdminFinanceTabState extends State<AdminFinanceTab> {
   int _section = 0; // 0: Remittances, 1: Cash Ledger, 2: Payouts & Disputes
+  String _partnerFilter = 'all'; // all | provider | driver | due
   bool _loading = true;
   List<dynamic> _settlements = [];
   Map<String, dynamic> _cashSummary = {};
   List<dynamic> _cashRecords = [];
+  List<dynamic> _partnerReceivables = [];
   Map<String, dynamic> _payoutPreview = {};
   List<dynamic> _disputes = [];
   final Set<String> _busyIds = {};
@@ -272,6 +274,7 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
         _settlements = (sett['requests'] as List<dynamic>?) ?? [];
         _cashSummary = Map<String, dynamic>.from((cash['summary'] as Map?) ?? {});
         _cashRecords = (cash['records'] as List<dynamic>?) ?? [];
+        _partnerReceivables = (cash['partnerReceivables'] as List<dynamic>?) ?? [];
         _payoutPreview = pay;
         _disputes = bookings.where((b) => b is Map && (b['status'] == 'disputed' || b['disputeStatus'] == 'opened')).toList();
       });
@@ -445,59 +448,258 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
   }
 
   Widget _buildCashLedger() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(color: kAdminSlate, borderRadius: BorderRadius.circular(18)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('CASH COLLECTION SUMMARY', style: TextStyle(color: Colors.white60, fontSize: 11, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 6),
-              Text('Collected: ${formatLkr(_cashSummary['totalCollected'] ?? 0)}', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
-              Text(
-                'ARY Commission Collected: ${formatLkr(_cashSummary['superAdminCommissionCollected'] ?? 0)}  •  Pending: ${formatLkr(_cashSummary['totalPending'] ?? 0)}',
-                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
-              ),
-            ],
+    final partners = _partnerReceivables
+        .whereType<Map>()
+        .map((raw) => Map<String, dynamic>.from(raw))
+        .where((p) {
+      if (_partnerFilter == 'provider') return p['partnerType'] == 'provider';
+      if (_partnerFilter == 'driver') return p['partnerType'] == 'driver';
+      if (_partnerFilter == 'due') {
+        final due = (p['outstandingCommissionDue'] as num?)?.toDouble() ?? 0;
+        final up = (p['upcomingCommission'] as num?)?.toDouble() ?? 0;
+        return due > 0 || up > 0;
+      }
+      return true;
+    }).toList();
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(color: kAdminSlate, borderRadius: BorderRadius.circular(18)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('SUPER ADMIN COMMISSION RECEIVABLES', style: TextStyle(color: Colors.white60, fontSize: 11, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                Text(
+                  'Due Now: ${formatLkr(_cashSummary['totalCommissionOutstanding'] ?? _cashSummary['superAdminCommissionCollected'] ?? 0)}',
+                  style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Cash Collected: ${formatLkr(_cashSummary['totalCollected'] ?? 0)}  •  Total Comm: ${formatLkr(_cashSummary['superAdminCommissionCollected'] ?? 0)}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Remitted Paid: ${formatLkr(_cashSummary['totalCommissionRemitted'] ?? 0)}  •  Upcoming (Pending Jobs): ${formatLkr(_cashSummary['superAdminCommissionPending'] ?? 0)}',
+                  style: const TextStyle(color: Color(0xFF86EFAC), fontSize: 12),
+                ),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
-        if (_cashRecords.isEmpty)
-          const Text('No cash records yet.', style: TextStyle(color: Colors.black54))
-        else
-          ..._cashRecords.take(25).map((rec) {
-            final m = Map<String, dynamic>.from(rec as Map);
-            return Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
+          const SizedBox(height: 14),
+          const Text('Partner-Wise Commission Due (By Service)', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                ('all', 'ALL PARTNERS'),
+                ('due', 'HAS DUE'),
+                ('provider', 'PROVIDERS'),
+                ('driver', 'DRIVERS'),
+              ].map((f) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(f.$2, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    selected: _partnerFilter == f.$1,
+                    onSelected: (_) => setState(() => _partnerFilter = f.$1),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (partners.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('No providers or drivers match this filter.', style: TextStyle(color: Colors.black54)),
+            )
+          else
+            ...partners.map((p) {
+              final isDriver = p['partnerType'] == 'driver';
+              final dueNow = (p['outstandingCommissionDue'] as num?)?.toDouble() ?? 0;
+              final upcoming = (p['upcomingCommission'] as num?)?.toDouble() ?? 0;
+              final earned = (p['commissionEarnedByAdmin'] as num?)?.toDouble() ?? 0;
+              final remitted = (p['remittedPaid'] as num?)?.toDouble() ?? 0;
+              final pendingRev = (p['remittedPendingReview'] as num?)?.toDouble() ?? 0;
+              final breakdown = (p['serviceBreakdown'] as List<dynamic>? ?? [])
+                  .whereType<Map>()
+                  .map((raw) => Map<String, dynamic>.from(raw))
+                  .toList();
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: dueNow > 0 ? const Color(0xFFFCD34D) : const Color(0xFFE2E8F0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(m['serviceType']?.toString() ?? 'Order', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text('${m['customerName']} → ${m['providerName']}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(p['partnerName']?.toString() ?? 'Partner', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${isDriver ? 'DRIVER' : 'PROVIDER'} • ${p['primaryServiceLabel'] ?? ''} (${p['defaultRatePercent'] ?? 8}%)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDriver ? const Color(0xFF1D4ED8) : kAdminEmerald,
+                                ),
+                              ),
+                              if ((p['partnerPhone']?.toString() ?? '').isNotEmpty || (p['partnerLocation']?.toString() ?? '').isNotEmpty)
+                                Text(
+                                  '${p['partnerPhone'] ?? ''} ${(p['partnerLocation']?.toString() ?? '').isNotEmpty ? '• ${p['partnerLocation']}' : ''}',
+                                  style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: dueNow > 0 ? const Color(0xFFFEF3C7) : const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                'Due: ${formatLkr(dueNow)}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 12.5,
+                                  color: dueNow > 0 ? const Color(0xFF92400E) : const Color(0xFF166534),
+                                ),
+                              ),
+                            ),
+                            if (upcoming > 0) ...[
+                              const SizedBox(height: 4),
+                              Text('Upcoming: ${formatLkr(upcoming)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0369A1))),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Text(formatLkr(m['amount'] ?? 0), style: const TextStyle(fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 4),
-                      adminStatusPill(m['paymentStatus']?.toString() ?? 'pending'),
+                    const SizedBox(height: 8),
+                    if (breakdown.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10)),
+                        child: Text(
+                          'Rate ${p['defaultRatePercent'] ?? 8}% • No completed cash collections yet',
+                          style: const TextStyle(fontSize: 12, color: Colors.black54),
+                        ),
+                      )
+                    else
+                      ...breakdown.map((s) {
+                        final cCount = (s['collectedCount'] as num?)?.toInt() ?? 0;
+                        final pCount = (s['pendingCount'] as num?)?.toInt() ?? 0;
+                        final cGross = (s['collectedGross'] as num?)?.toDouble() ?? 0;
+                        final cComm = (s['commissionCollected'] as num?)?.toDouble() ?? 0;
+                        final pComm = (s['commissionPending'] as num?)?.toDouble() ?? 0;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10)),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('${s['serviceName']} (${s['ratePercent']}%)', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                                    Text(
+                                      [
+                                        if (cCount > 0) '$cCount collected (${formatLkr(cGross)})',
+                                        if (pCount > 0) '$pCount ongoing',
+                                      ].join(' • '),
+                                      style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(formatLkr(cComm), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: kAdminSlate)),
+                                  if (pComm > 0)
+                                    Text('+${formatLkr(pComm)} est', style: const TextStyle(fontSize: 10.5, color: Color(0xFF0369A1), fontWeight: FontWeight.w600)),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
+                    if (earned > 0 || remitted > 0 || pendingRev > 0) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Gross Cash: ${formatLkr(p['grossCollected'] ?? 0)}  •  Earned Comm: ${formatLkr(earned)}  •  Paid: ${formatLkr(remitted)}${pendingRev > 0 ? '  •  In Review: ${formatLkr(pendingRev)}' : ''}',
+                        style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                      ),
                     ],
-                  ),
-                ],
-              ),
-            );
-          }),
-      ],
+                  ],
+                ),
+              );
+            }),
+          const SizedBox(height: 10),
+          const Text('Recent Cash & Service Records', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          if (_cashRecords.isEmpty)
+            const Text('No cash records yet.', style: TextStyle(color: Colors.black54))
+          else
+            ..._cashRecords.take(25).map((rec) {
+              final m = Map<String, dynamic>.from(rec as Map);
+              final commAmt = m['superAdminCommission'];
+              final ratePct = m['commissionRatePercent'] ?? 10;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(m['serviceType']?.toString() ?? 'Order', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text('${m['customerName']} → ${m['providerName']}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                          if (commAmt != null && (commAmt as num) > 0)
+                            Text('ARY Commission ($ratePct%): ${formatLkr(commAmt)}', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: kAdminEmerald)),
+                        ],
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(formatLkr(m['amount'] ?? 0), style: const TextStyle(fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        adminStatusPill(m['paymentStatus']?.toString() ?? 'pending'),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
     );
   }
 

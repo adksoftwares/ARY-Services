@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { readPersistentState, mutatePersistentState, mutatePersistentStates, syncMobilityRideToPostgres } from './storage.js';
 import { cleanSriLankaCoordinates, isDriverPresenceFresh, rankJobsForDriver, buildAdminDispatchSnapshot, summarizeDriverReliability, isDriverEligibleForRequeuedJob } from './mobilityDispatch.js';
 import { MOBILITY_PIN_TTL_MS, isMobilityPinExpired } from './mobilityPinSecurity.js';
-import { calculateCommission } from './commissionPolicy.js';
+import { calculateCommission, getCommissionPolicy, resolveCommissionCategory, COMMISSION_RATES } from './commissionPolicy.js';
 import { calculateDistanceKm, estimateEtaMinutes, getRoadRoute } from './geoService.js';
 import {
   upsertDriverTelemetry,
@@ -924,33 +924,60 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     return res.json({ job: safeMobilityJob(result.job, req.user.id), message: 'Cash received and delivery completion recorded.' });
   });
 
-  // Admin-only unified cash collection ledger across service bookings, grocery orders and driver jobs.
+  // Admin-only unified cash collection ledger across service bookings, grocery orders and driver jobs,
+  // including per-provider & per-driver service-wise ARY Super Admin commission receivables.
   app.get('/api/admin/cash-payments',requireAdmin,async(_req,res)=>{
     try{
-      const [bookings,users,driverState,groceryOrders]=await Promise.all([
-        getBookings(),getUsers(),readJobs(),readPersistentState('grocery_orders',groceryOrdersFile,[])
+      const settlementFile=path.join(baseDataDir,'commission-settlements.json');
+      const [bookings,users,driverState,groceryOrders,settlementState,policy]=await Promise.all([
+        getBookings(),
+        getUsers(),
+        readJobs(),
+        readPersistentState('grocery_orders',groceryOrdersFile,[]),
+        readPersistentState('ary_commission_settlements',settlementFile,{requests:[]}),
+        getCommissionPolicy()
       ]);
-      const userNames=new Map(users.map(user=>[user.id,user.fullName||user.name||'Platform user']));
-      const buildCommissionFields = (amountValue, storedFee, storedRate) => {
-        if (!Number.isFinite(amountValue) || amountValue <= 0) {
-          return { amount: null, superAdminCommission: null, partnerNetAmount: null, commissionRatePercent: 10 };
-        }
-        const feeNum = Number(storedFee);
-        const commission = Number.isFinite(feeNum) && feeNum > 0 ? feeNum : computeCommissionSplit(amountValue).superAdminCommission;
-        const partnerNetAmount = Math.max(0, Number((amountValue - commission).toFixed(2)));
-        const rateNum = Number(storedRate);
-        return { amount: amountValue, superAdminCommission: commission, partnerNetAmount, commissionRatePercent: Number.isFinite(rateNum) && rateNum > 0 ? rateNum : 10 };
+      const usersById=new Map((users||[]).map(user=>[user.id,user]));
+      const userNames=new Map((users||[]).map(user=>[user.id,user.fullName||user.name||'Platform user']));
+      const rateByCategory=new Map((policy?.rates||[]).map(item=>[item.category,Number(item.activeRate)]));
+      const getEffectiveRate=({categorySlug='',serviceType='',source='',storedRate=0})=>{
+        const explicitRate=Number(storedRate);
+        if(Number.isFinite(explicitRate)&&explicitRate>0)return explicitRate;
+        const resolvedCat=resolveCommissionCategory({categorySlug,serviceType,source});
+        const policyRate=rateByCategory.get(resolvedCat);
+        if(Number.isFinite(policyRate)&&policyRate>0)return policyRate;
+        return COMMISSION_RATES[resolvedCat]?.launchRate??10;
       };
+      const buildCommissionFields=(amountValue,storedFee,storedRate,meta={})=>{
+        const ratePercent=getEffectiveRate({...meta,storedRate});
+        if(!Number.isFinite(amountValue)||amountValue<=0){
+          return {amount:null,superAdminCommission:null,partnerNetAmount:null,commissionRatePercent:ratePercent};
+        }
+        const feeNum=Number(storedFee);
+        const commission=Number.isFinite(feeNum)&&feeNum>0?feeNum:Math.round(amountValue*ratePercent/100);
+        const partnerNetAmount=Math.max(0,Number((amountValue-commission).toFixed(2)));
+        return {amount:amountValue,superAdminCommission:commission,partnerNetAmount,commissionRatePercent:ratePercent};
+      };
+
       const records=[];
       for(const booking of bookings||[]){
         const amount=Number(booking.baseAmount);
         const cancelled=['cancelled','rejected','refunded'].includes(booking.status);
-        const commissionMeta = buildCommissionFields(amount, booking.platformFeeDue ?? booking.platformFee, booking.commissionRate);
+        const categorySlug=booking.categorySlug||booking.category||'';
+        const serviceLabel=booking.serviceName||booking.categoryName||'Service booking';
+        const commissionMeta=buildCommissionFields(amount,booking.platformFeeDue??booking.platformFee,booking.commissionRate,{
+          categorySlug,serviceType:serviceLabel,source:'service_booking'
+        });
         records.push({
-          id:booking.id,reference:booking.id,source:'service_booking',serviceType:booking.serviceName||booking.categoryName||'Service booking',
+          id:booking.id,reference:booking.id,source:'service_booking',serviceType:serviceLabel,
           customerName:booking.customerName||'Customer',collectorName:userNames.get(booking.cashCollectedBy)||null,
-          providerName:booking.providerName||'Provider',...commissionMeta,currency:'LKR',
-          commissionRate:Number(booking.commissionRate || 0),commissionDue:Number(booking.platformFeeDue ?? booking.platformFee ?? 0),commissionCategory:booking.commissionCategory || null,commissionPayer:'provider',
+          partnerId:booking.providerId||null,partnerType:'provider',
+          providerName:booking.providerName||userNames.get(booking.providerId)||'Provider',
+          ...commissionMeta,currency:'LKR',
+          commissionRate:commissionMeta.commissionRatePercent,
+          commissionDue:Number(booking.platformFeeDue??booking.platformFee??commissionMeta.superAdminCommission??0),
+          commissionCategory:booking.commissionCategory||resolveCommissionCategory({categorySlug,serviceType:serviceLabel,source:'service_booking'}),
+          commissionPayer:'provider',
           paymentMethod:'cash',paymentStatus:booking.paymentStatus||(amount>0?'pending_cash':'pending_quote'),
           status:booking.status||'unknown',createdAt:booking.createdAt||booking.bookingDate||null,
           collectedAt:booking.cashCollectedAt||null,collectorRole:booking.cashCollectedByRole||null
@@ -960,12 +987,18 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       for(const order of groceryOrders||[]){
         const cancelled=order.status==='cancelled';
         const orderAmount=Number(order.total);
-        const commissionMeta = buildCommissionFields(orderAmount, order.platformFeeDue ?? order.platformFee, order.commissionRate);
+        const commissionMeta=buildCommissionFields(orderAmount,order.platformFeeDue??order.platformFee,order.commissionRate,{
+          categorySlug:'grocery-products',serviceType:'Grocery order',source:'grocery'
+        });
         records.push({
           id:order.id,reference:order.id,source:'grocery_order',serviceType:'Grocery order',
           customerName:order.customerName||'Customer',collectorName:userNames.get(order.cashCollectedBy)||null,
-          providerName:order.providerName||'Grocery provider',...commissionMeta,currency:order.currency||'LKR',
-          commissionRate:Number(order.commissionRate || 0),commissionDue:Number(order.platformFeeDue ?? order.platformFee ?? 0),commissionCategory:order.commissionCategory || 'grocery',commissionPayer:'provider',
+          partnerId:order.providerId||null,partnerType:'provider',
+          providerName:order.providerName||userNames.get(order.providerId)||'Grocery provider',
+          ...commissionMeta,currency:order.currency||'LKR',
+          commissionRate:commissionMeta.commissionRatePercent,
+          commissionDue:Number(order.platformFeeDue??order.platformFee??commissionMeta.superAdminCommission??0),
+          commissionCategory:order.commissionCategory||'grocery',commissionPayer:'provider',
           paymentMethod:'cash_on_delivery',paymentStatus:order.paymentStatus||'unpaid',status:order.status||'unknown',
           createdAt:order.createdAt||null,collectedAt:order.cashCollectedAt||null,collectorRole:order.cashCollectedBy?'provider_or_driver':null
         });
@@ -974,33 +1007,176 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       for(const job of driverState.jobs||[]){
         if(String(job.orderReference||'').startsWith('gord-'))continue;
         const cancelled=['cancelled','failed_attempt','returned'].includes(job.status);
-        const amount=Number(job.cashCollectedAmount??job.cashAmount);
-        const commissionMeta = buildCommissionFields(amount, job.platformFeeDue ?? job.platformFee, job.commissionRate);
+        const amount=Number(job.cashCollectedAmount??job.cashAmount??job.estimatedFareLkr);
+        const serviceLabel=job.serviceType==='ride'?'Passenger ride':job.serviceType==='parcel_delivery'?'Parcel delivery':'Food delivery';
+        const commissionMeta=buildCommissionFields(amount,job.platformFeeDue??job.platformFee,job.commissionRate,{
+          serviceType:job.serviceType||'ride',source:'driver_job'
+        });
+        const driverDisplayName=job.driverName||userNames.get(job.driverId)||'Unassigned driver';
         records.push({
-          id:job.id,reference:job.id,source:'driver_job',serviceType:job.serviceType==='ride'?'Passenger ride':job.serviceType==='parcel_delivery'?'Parcel delivery':'Food delivery',
-          customerName:job.customerName||'Customer',collectorName:job.driverName||userNames.get(job.cashCollectedBy)||null,
-          providerName:job.driverName||'Assigned driver',...commissionMeta,currency:'LKR',
-          commissionRate:Number(job.commissionRate || 0),commissionDue:Number(job.platformFeeDue ?? job.platformFee ?? 0),commissionCategory:job.commissionCategory || null,commissionPayer:job.commissionPayer || 'driver',
+          id:job.id,reference:job.id,source:'driver_job',serviceType:serviceLabel,
+          customerName:job.customerName||'Customer',collectorName:job.driverName||userNames.get(job.cashCollectedBy)||userNames.get(job.driverId)||null,
+          partnerId:job.driverId||null,partnerType:'driver',
+          providerName:driverDisplayName,...commissionMeta,currency:'LKR',
+          commissionRate:commissionMeta.commissionRatePercent,
+          commissionDue:Number(job.platformFeeDue??job.platformFee??commissionMeta.superAdminCommission??0),
+          commissionCategory:job.commissionCategory||resolveCommissionCategory({serviceType:job.serviceType||'ride',source:'driver_job'}),
+          commissionPayer:job.commissionPayer||'driver',
           paymentMethod:job.paymentMethod||'cash',paymentStatus:job.paymentStatus||'pending_cash',status:job.status||'unknown',
           createdAt:job.createdAt||null,collectedAt:job.cashCollectedAt||null,collectorRole:'driver'
         });
         if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;records[records.length-1].commissionDue=0;}
       }
+
+      // Group receivables by each provider & driver + breakdown by each service they operate
+      const settlementRequests=Array.isArray(settlementState?.requests)?settlementState.requests:[];
+      const partnerMap=new Map();
+      const ensurePartnerEntry=(partnerId,partnerType,fallbackName='')=>{
+        const key=`${partnerType}:${partnerId}`;
+        if(partnerMap.has(key))return partnerMap.get(key);
+        const u=usersById.get(partnerId);
+        const driverTypes=Array.isArray(u?.driverServices)&&u.driverServices.length
+          ? u.driverServices.map(t=>t==='ride'?'Passenger Ride':t==='parcel_delivery'?'Parcel Delivery':'Food Delivery').join(', ')
+          : '';
+        const primaryServiceLabel=partnerType==='driver'
+          ?(driverTypes||'Mobility Driver')
+          :(u?.categoryName||u?.category||'Service Provider');
+        const defaultCat=partnerType==='driver'
+          ?resolveCommissionCategory({serviceType:(u?.driverServices?.[0]||'ride'),source:'driver_job'})
+          :resolveCommissionCategory({categorySlug:(u?.category||''),source:'service_booking'});
+        const defaultRate=getEffectiveRate({categorySlug:u?.category||'',serviceType:u?.driverServices?.[0]||''});
+        const entry={
+          partnerId,
+          partnerName:u?.fullName||fallbackName||'Partner',
+          partnerType,
+          partnerPhone:u?.phone||'',
+          partnerLocation:u?.location||'',
+          status:u?.status||'active',
+          primaryServiceLabel,
+          defaultCategory:defaultCat,
+          defaultRatePercent:defaultRate,
+          grossCollected:0,
+          grossPending:0,
+          commissionEarnedByAdmin:0,
+          upcomingCommission:0,
+          remittedPaid:0,
+          remittedPendingReview:0,
+          outstandingCommissionDue:0,
+          remainingToSubmit:0,
+          collectedCount:0,
+          pendingCount:0,
+          _services:new Map()
+        };
+        partnerMap.set(key,entry);
+        return entry;
+      };
+
+      // Seed active approved providers and drivers so Admin sees every partner's rate & due amount
+      for(const u of users||[]){
+        if(u.status!=='active')continue;
+        if(u.accountType==='provider'||(Array.isArray(u.roles)&&u.roles.includes('provider')&&u.providerStatus==='active')){
+          ensurePartnerEntry(u.id,'provider',u.fullName);
+        }
+        if(u.accountType==='driver'||(Array.isArray(u.roles)&&u.roles.includes('driver')&&u.driverStatus==='active')){
+          ensurePartnerEntry(u.id,'driver',u.fullName);
+        }
+      }
+
+      for(const item of records){
+        if(!item.partnerId)continue;
+        if(item.paymentStatus==='not_due')continue;
+        const pType=item.partnerType==='driver'?'driver':'provider';
+        const partner=ensurePartnerEntry(item.partnerId,pType,item.providerName);
+        const svcName=item.serviceType||'Service';
+        const svcRate=Number(item.commissionRatePercent||partner.defaultRatePercent||10);
+        const svcKey=`${svcName}:${svcRate}`;
+        if(!partner._services.has(svcKey)){
+          partner._services.set(svcKey,{
+            serviceName:svcName,
+            category:item.commissionCategory||partner.defaultCategory,
+            ratePercent:svcRate,
+            collectedCount:0,
+            collectedGross:0,
+            commissionCollected:0,
+            pendingCount:0,
+            pendingGross:0,
+            commissionPending:0
+          });
+        }
+        const svcRow=partner._services.get(svcKey);
+        const gross=Number(item.amount||0);
+        const comm=Number(item.superAdminCommission||0);
+        if(item.paymentStatus==='cash_collected'){
+          partner.grossCollected+=gross;
+          partner.commissionEarnedByAdmin+=comm;
+          partner.collectedCount+=1;
+          svcRow.collectedCount+=1;
+          svcRow.collectedGross+=gross;
+          svcRow.commissionCollected+=comm;
+        }else if(['pending_cash','unpaid'].includes(item.paymentStatus)&&gross>0){
+          partner.grossPending+=gross;
+          partner.upcomingCommission+=comm;
+          partner.pendingCount+=1;
+          svcRow.pendingCount+=1;
+          svcRow.pendingGross+=gross;
+          svcRow.commissionPending+=comm;
+        }
+      }
+
+      for(const reqItem of settlementRequests){
+        if(!reqItem?.partnerId)continue;
+        const pType=reqItem.partnerType==='driver'?'driver':'provider';
+        const partner=ensurePartnerEntry(reqItem.partnerId,pType,reqItem.partnerName);
+        const amt=Number(reqItem.amount||0);
+        if(reqItem.status==='paid'){
+          partner.remittedPaid+=amt;
+        }else if(reqItem.status==='pending'){
+          partner.remittedPendingReview+=amt;
+        }
+      }
+
+      const partnerReceivables=[...partnerMap.values()].map(p=>{
+        const serviceBreakdown=[...p._services.values()].sort((a,b)=>(b.commissionCollected+b.commissionPending)-(a.commissionCollected+a.commissionPending));
+        const outstandingCommissionDue=Math.max(0,p.commissionEarnedByAdmin-p.remittedPaid);
+        const remainingToSubmit=Math.max(0,p.commissionEarnedByAdmin-p.remittedPaid-p.remittedPendingReview);
+        const {_services,...rest}=p;
+        return {...rest,outstandingCommissionDue,remainingToSubmit,serviceBreakdown};
+      }).sort((a,b)=>
+        (b.outstandingCommissionDue-a.outstandingCommissionDue)||
+        (b.upcomingCommission-a.upcomingCommission)||
+        (b.grossCollected-a.grossCollected)||
+        String(a.partnerName).localeCompare(String(b.partnerName))
+      );
+
       records.sort((a,b)=>Date.parse(b.createdAt||'')-Date.parse(a.createdAt||''));
       const collected=records.filter(item=>item.paymentStatus==='cash_collected');
       const pending=records.filter(item=>['pending_cash','unpaid'].includes(item.paymentStatus)&&Number(item.amount)>0);
+      const totalCommissionCollected=collected.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0);
+      const totalCommissionRemitted=partnerReceivables.reduce((sum,p)=>sum+Number(p.remittedPaid||0),0);
+      const totalCommissionPendingReview=partnerReceivables.reduce((sum,p)=>sum+Number(p.remittedPendingReview||0),0);
+      const totalCommissionOutstanding=partnerReceivables.reduce((sum,p)=>sum+Number(p.outstandingCommissionDue||0),0);
+
       return res.json({
-        policy:'cash_only',currency:'LKR',commissionRatePercent:10,records,
+        policy:'cash_only',
+        commissionPolicy:policy,
+        currency:'LKR',
+        commissionRatePercent:10,
+        records,
+        partnerReceivables,
         summary:{
           commissionRatePercent:10,
           totalCollected:collected.reduce((sum,item)=>sum+Number(item.amount||0),0),
           totalPending:pending.reduce((sum,item)=>sum+Number(item.amount||0),0),
-          superAdminCommissionCollected:collected.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0),
+          superAdminCommissionCollected:totalCommissionCollected,
           superAdminCommissionPending:pending.reduce((sum,item)=>sum+Number(item.superAdminCommission||0),0),
+          totalCommissionRemitted,
+          totalCommissionPendingReview,
+          totalCommissionOutstanding,
+          partnerCountDue:partnerReceivables.filter(p=>p.outstandingCommissionDue>0).length,
           partnerNetCollected:collected.reduce((sum,item)=>sum+Number(item.partnerNetAmount||0),0),
           collectedCount:collected.length,pendingCount:pending.length,
           totalRecords:records.length,
-          totalCommissionDue:collected.reduce((sum,item)=>sum+Number(item.commissionDue||0),0)
+          totalCommissionDue:totalCommissionOutstanding
         }
       });
     }catch(error){
