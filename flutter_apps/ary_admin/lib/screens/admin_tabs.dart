@@ -589,9 +589,15 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                   child: FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: kAdminEmerald),
                     onPressed: () async {
-                      await AryAdminApi.updateUserStatus(id, 'active');
-                      if (ctx.mounted) Navigator.pop(ctx);
-                      await widget.onRefresh();
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        await AryAdminApi.updateUserStatus(id, 'active');
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        await widget.onRefresh();
+                        messenger.showSnackBar(SnackBar(content: Text('$name activated')));
+                      } catch (e) {
+                        messenger.showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                      }
                     },
                     child: const Text('Activate'),
                   ),
@@ -600,9 +606,15 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                 Expanded(
                   child: OutlinedButton(
                     onPressed: () async {
-                      await AryAdminApi.updateUserStatus(id, 'suspended', reason: 'Admin suspension');
-                      if (ctx.mounted) Navigator.pop(ctx);
-                      await widget.onRefresh();
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        await AryAdminApi.updateUserStatus(id, 'suspended', reason: 'Admin suspension');
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        await widget.onRefresh();
+                        messenger.showSnackBar(SnackBar(content: Text('$name suspended')));
+                      } catch (e) {
+                        messenger.showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                      }
                     },
                     child: const Text('Suspend'),
                   ),
@@ -624,10 +636,12 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                   onPressed: () async {
                     if (passCtrl.text.trim().length < 6) return;
                     final messenger = ScaffoldMessenger.of(context);
-                    await AryAdminApi.resetUserPassword(id, passCtrl.text.trim());
-                    if (ctx.mounted) {
-                      Navigator.pop(ctx);
+                    try {
+                      await AryAdminApi.resetUserPassword(id, passCtrl.text.trim());
+                      if (ctx.mounted) Navigator.pop(ctx);
                       messenger.showSnackBar(SnackBar(content: Text('Password reset for $name')));
+                    } catch (e) {
+                      messenger.showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
                     }
                   },
                   child: const Text('Reset'),
@@ -639,9 +653,31 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
               TextButton.icon(
                 style: TextButton.styleFrom(foregroundColor: kAdminRose),
                 onPressed: () async {
-                  await AryAdminApi.deleteUser(id);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                  await widget.onRefresh();
+                  final messenger = ScaffoldMessenger.of(context);
+                  final confirmed = await showDialog<bool>(
+                    context: ctx,
+                    builder: (dCtx) => AlertDialog(
+                      title: const Text('Delete Account Permanently?'),
+                      content: Text('Remove "$name" and all active sessions from ARY Services?'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(dCtx, false), child: const Text('Cancel')),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: kAdminRose),
+                          onPressed: () => Navigator.pop(dCtx, true),
+                          child: const Text('Delete'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true) return;
+                  try {
+                    await AryAdminApi.deleteUser(id);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    await widget.onRefresh();
+                    messenger.showSnackBar(SnackBar(content: Text('Deleted $name')));
+                  } catch (e) {
+                    messenger.showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                  }
                 },
                 icon: const Icon(Icons.delete_outline),
                 label: const Text('Delete Account Permanently'),

@@ -115,6 +115,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
     String selectedSlot = kBookingTimeSlots.first;
     DateTime selectedDate = DateTime.now();
     bool submitting = false;
+    String? formError;
 
     showModalBottomSheet(
       context: context,
@@ -243,6 +244,18 @@ class _ServicesScreenState extends State<ServicesScreen> {
                       ],
                     ),
                   ),
+                  if (formError != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFCA5A5)),
+                      ),
+                      child: Text(formError!, style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
@@ -255,12 +268,15 @@ class _ServicesScreenState extends State<ServicesScreen> {
                         ? null
                         : () async {
                             if (addrCtrl.text.trim().isEmpty || problemCtrl.text.trim().length < 5) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(content: Text('Please enter address and work description (min 5 chars).')),
-                              );
+                              setSheetState(() {
+                                formError = 'Please enter a service address and describe the work (min 5 chars).';
+                              });
                               return;
                             }
-                            setSheetState(() => submitting = true);
+                            setSheetState(() {
+                              submitting = true;
+                              formError = null;
+                            });
                             try {
                               await AryCustomerApi.createBooking(
                                 providerId: provider['id'].toString(),
@@ -280,9 +296,7 @@ class _ServicesScreenState extends State<ServicesScreen> {
                               widget.onBookingCreated?.call();
                             } catch (e) {
                               if (ctx.mounted) {
-                                ScaffoldMessenger.of(ctx).showSnackBar(
-                                  SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                                );
+                                setSheetState(() => formError = e.toString().replaceFirst('Exception: ', ''));
                               }
                             } finally {
                               if (ctx.mounted) setSheetState(() => submitting = false);

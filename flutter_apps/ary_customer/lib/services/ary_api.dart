@@ -18,6 +18,15 @@ class AryCustomerApi {
         if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
       };
 
+  static Map<String, dynamic> _parseMap(String body) {
+    if (body.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return {};
+  }
+
   static Future<void> restoreSession() async {
     final prefs = await SharedPreferences.getInstance();
     token = prefs.getString('ary_customer_token');
@@ -52,11 +61,14 @@ class AryCustomerApi {
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) {
-      throw Exception(data['error'] ?? 'Login failed');
+      throw Exception(data['error'] ?? 'Login failed (${res.statusCode})');
     }
-    await saveSession(data['token'] as String, data['user'] as Map<String, dynamic>);
+    if (data['token'] is! String || data['user'] is! Map) {
+      throw Exception('Unexpected server response during login.');
+    }
+    await saveSession(data['token'] as String, Map<String, dynamic>.from(data['user'] as Map));
     return data;
   }
 
@@ -80,9 +92,9 @@ class AryCustomerApi {
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode(payload),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) {
-      throw Exception(data['error'] ?? 'Registration failed');
+      throw Exception(data['error'] ?? 'Registration failed (${res.statusCode})');
     }
     if (data['token'] is String && data['user'] is Map) {
       await saveSession(data['token'] as String, Map<String, dynamic>.from(data['user'] as Map));

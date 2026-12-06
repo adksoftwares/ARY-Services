@@ -916,8 +916,21 @@ class RideScreenState extends State<RideScreen> {
             const SizedBox(height: 10),
             TextButton.icon(
               onPressed: () async {
-                await AryCustomerApi.cancelJob(job['id'].toString());
-                _refreshMyJobs();
+                try {
+                  await AryCustomerApi.cancelJob(job['id'].toString());
+                  await _refreshMyJobs();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Ride search cancelled.')),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                    );
+                  }
+                }
               },
               icon: const Icon(Icons.close, color: Colors.redAccent),
               label: const Text('Cancel Ride Search', style: TextStyle(color: Colors.redAccent)),

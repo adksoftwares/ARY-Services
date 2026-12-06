@@ -64,6 +64,7 @@ class _MartScreenState extends State<MartScreen> {
     final addrCtrl = TextEditingController(text: (AryCustomerApi.currentUser?['location'] ?? '').toString());
     final phoneCtrl = TextEditingController(text: (AryCustomerApi.currentUser?['phone'] ?? '').toString());
     bool submitting = false;
+    String? formError;
 
     double total = 0;
     final itemsPayload = <Map<String, dynamic>>[];
@@ -91,13 +92,32 @@ class _MartScreenState extends State<MartScreen> {
               TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Delivery Address', border: OutlineInputBorder())),
               const SizedBox(height: 10),
               TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Contact Phone (+94)', border: OutlineInputBorder())),
+              if (formError != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEF2F2),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFCA5A5)),
+                  ),
+                  child: Text(formError!, style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                ),
+              ],
               const SizedBox(height: 14),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
                 onPressed: submitting
                     ? null
                     : () async {
-                        setSheetState(() => submitting = true);
+                        if (addrCtrl.text.trim().length < 3 || phoneCtrl.text.trim().length < 9) {
+                          setSheetState(() => formError = 'Enter a valid delivery address and Sri Lankan mobile number.');
+                          return;
+                        }
+                        setSheetState(() {
+                          submitting = true;
+                          formError = null;
+                        });
                         try {
                           await AryCustomerApi.placeGroceryOrder(
                             items: itemsPayload,
@@ -114,7 +134,7 @@ class _MartScreenState extends State<MartScreen> {
                           widget.onOrderPlaced?.call();
                         } catch (e) {
                           if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+                            setSheetState(() => formError = e.toString().replaceFirst('Exception: ', ''));
                           }
                         } finally {
                           if (ctx.mounted) setSheetState(() => submitting = false);

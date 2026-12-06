@@ -18,6 +18,15 @@ class AryDriverApi {
         if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
       };
 
+  static Map<String, dynamic> _parseMap(String body) {
+    if (body.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return {};
+  }
+
   static Future<void> restoreSession() async {
     final prefs = await SharedPreferences.getInstance();
     token = prefs.getString('ary_driver_token');
@@ -52,9 +61,17 @@ class AryDriverApi {
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Login failed');
-    await saveSession(data['token'] as String, data['user'] as Map<String, dynamic>);
+    final data = _parseMap(res.body);
+    if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Login failed (${res.statusCode})');
+    if (data['token'] is! String || data['user'] is! Map) {
+      throw Exception('Unexpected server response during login.');
+    }
+    final user = Map<String, dynamic>.from(data['user'] as Map);
+    final roles = (user['roles'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
+    if (user['accountType'] != 'driver' && !roles.contains('driver')) {
+      throw Exception('Driver partner credentials are required to sign into ARY Driver.');
+    }
+    await saveSession(data['token'] as String, user);
     return data;
   }
 
@@ -82,14 +99,14 @@ class AryDriverApi {
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode(payload),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Driver registration failed');
     return data;
   }
 
   static Future<Map<String, dynamic>> fetchDriverJobs() async {
     final res = await http.get(Uri.parse('$baseUrl/api/driver-jobs'), headers: _headers);
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Failed to load driver jobs');
     return data;
   }
@@ -115,14 +132,14 @@ class AryDriverApi {
       headers: _headers,
       body: jsonEncode(payload),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Presence update failed');
     return data;
   }
 
   static Future<void> claimJob(String jobId) async {
     final res = await http.post(Uri.parse('$baseUrl/api/driver-jobs/$jobId/claim'), headers: _headers);
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Claim failed');
   }
 
@@ -137,7 +154,7 @@ class AryDriverApi {
       headers: _headers,
       body: jsonEncode({'status': status}),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Status update failed');
   }
 
@@ -147,7 +164,7 @@ class AryDriverApi {
       headers: _headers,
       body: jsonEncode({'pin': pin}),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Invalid pickup PIN');
   }
 
@@ -157,7 +174,7 @@ class AryDriverApi {
       headers: _headers,
       body: jsonEncode({'pin': pin, 'cashReceived': true, 'cashAmount': cashAmount}),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Completion verification failed');
   }
 

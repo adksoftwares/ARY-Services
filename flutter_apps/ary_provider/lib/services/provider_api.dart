@@ -98,9 +98,18 @@ class AryProviderApi {
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
     );
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    Map<String, dynamic> data = {};
+    if (res.body.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(res.body);
+        if (parsed is Map<String, dynamic>) data = parsed;
+      } catch (_) {}
+    }
     if (res.statusCode >= 400) {
-      throw Exception(data['error'] ?? 'Login failed');
+      throw Exception(data['error'] ?? 'Login failed (${res.statusCode})');
+    }
+    if (data['token'] is! String || data['user'] is! Map) {
+      throw Exception('Unexpected server response during login.');
     }
     final user = Map<String, dynamic>.from(data['user'] as Map);
     final roles = (user['roles'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();

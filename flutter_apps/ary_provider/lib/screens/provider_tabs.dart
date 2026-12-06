@@ -461,8 +461,32 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
               ),
               IconButton(
                 onPressed: () async {
-                  await AryProviderApi.deleteProduct(p['id'].toString());
-                  _load();
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Remove Product?'),
+                      content: Text('Delete "${p['name'] ?? 'this product'}" from your inventory?'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Delete'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  try {
+                    await AryProviderApi.deleteProduct(p['id'].toString());
+                    await _load();
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                      );
+                    }
+                  }
                 },
                 icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
               ),
@@ -834,6 +858,7 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> {
       text: ((_servicesData['services'] as List<dynamic>?) ?? []).join(', '),
     );
     bool saving = false;
+    String? formError;
 
     final ok = await showModalBottomSheet<bool>(
       context: context,
@@ -853,13 +878,20 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> {
               TextField(controller: callCtrl, decoration: const InputDecoration(labelText: 'Call-Out Fee', border: OutlineInputBorder())),
               const SizedBox(height: 10),
               TextField(controller: tagsCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Skills / Services (comma separated)', border: OutlineInputBorder())),
+              if (formError != null) ...[
+                const SizedBox(height: 10),
+                Text(formError!, style: const TextStyle(color: Color(0xFFB91C1C), fontWeight: FontWeight.w600)),
+              ],
               const SizedBox(height: 14),
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: kEmerald, padding: const EdgeInsets.symmetric(vertical: 14)),
                 onPressed: saving
                     ? null
                     : () async {
-                        setModal(() => saving = true);
+                        setModal(() {
+                          saving = true;
+                          formError = null;
+                        });
                         try {
                           final list = tagsCtrl.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
                           await AryProviderApi.updateServices(
@@ -869,11 +901,11 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> {
                           );
                           if (ctx.mounted) Navigator.pop(ctx, true);
                         } catch (e) {
-                          setModal(() => saving = false);
                           if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                            );
+                            setModal(() {
+                              saving = false;
+                              formError = e.toString().replaceFirst('Exception: ', '');
+                            });
                           }
                         }
                       },

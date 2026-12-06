@@ -350,6 +350,41 @@ class _CustomerShellState extends State<CustomerShell> {
     );
   }
 
+  Future<void> _showAccountSheet() async {
+    final u = AryCustomerApi.currentUser ?? {};
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text((u['fullName'] ?? 'Customer').toString(), style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text('Mobile: ${u['phone'] ?? '—'}', style: const TextStyle(color: Colors.black54)),
+            if ((u['email'] ?? '').toString().isNotEmpty)
+              Text('Email: ${u['email']}', style: const TextStyle(color: Colors.black54)),
+            if ((u['location'] ?? '').toString().isNotEmpty)
+              Text('City: ${u['location']}', style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFB91C1C), padding: const EdgeInsets.symmetric(vertical: 13)),
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await AryCustomerApi.clearSession();
+                if (mounted) setState(() {});
+              },
+              icon: const Icon(Icons.logout),
+              label: const Text('Sign Out'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildHomeTab(bool isSignedIn) {
     return SafeArea(
       child: RefreshIndicator(
@@ -371,10 +406,7 @@ class _CustomerShellState extends State<CustomerShell> {
                     ? ActionChip(
                         avatar: const Icon(Icons.verified_user, size: 16, color: Color(0xFF15803D)),
                         label: Text((AryCustomerApi.currentUser?['fullName'] ?? 'Customer').toString()),
-                        onPressed: () async {
-                          await AryCustomerApi.clearSession();
-                          setState(() {});
-                        },
+                        onPressed: _showAccountSheet,
                       )
                     : ElevatedButton(
                         style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
@@ -685,8 +717,20 @@ class _CustomerShellState extends State<CustomerShell> {
                           alignment: Alignment.centerRight,
                           child: TextButton(
                             onPressed: () async {
-                              await AryCustomerApi.cancelBooking(b['id'].toString());
-                              setState(() {});
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await AryCustomerApi.cancelBooking(b['id'].toString());
+                                if (mounted) {
+                                  setState(() {});
+                                  messenger.showSnackBar(
+                                    const SnackBar(content: Text('Booking request cancelled.')),
+                                  );
+                                }
+                              } catch (e) {
+                                messenger.showSnackBar(
+                                  SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                );
+                              }
                             },
                             child: const Text('Cancel Request', style: TextStyle(color: Colors.red)),
                           ),

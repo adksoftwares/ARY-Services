@@ -355,38 +355,64 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
 
   Future<void> _promptPinDialog({required String title, required bool isCompletion, required String jobId, double? expectedCash}) async {
     final pinCtrl = TextEditingController();
+    String? pinError;
+    bool verifying = false;
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: pinCtrl,
-          keyboardType: TextInputType.number,
-          maxLength: 6,
-          decoration: InputDecoration(
-            hintText: '6-digit PIN',
-            helperText: isCompletion && expectedCash != null ? 'Collect Cash: LKR ${expectedCash.toStringAsFixed(0)}' : null,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: pinCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: InputDecoration(
+                  hintText: '6-digit PIN',
+                  helperText: isCompletion && expectedCash != null ? 'Collect Cash: LKR ${expectedCash.toStringAsFixed(0)}' : null,
+                ),
+              ),
+              if (pinError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(pinError!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                ),
+            ],
           ),
+          actions: [
+            TextButton(onPressed: verifying ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: verifying
+                  ? null
+                  : () async {
+                      setDlg(() {
+                        verifying = true;
+                        pinError = null;
+                      });
+                      try {
+                        if (isCompletion) {
+                          await AryDriverApi.verifyDelivery(jobId, pinCtrl.text.trim(), expectedCash ?? 250);
+                        } else {
+                          await AryDriverApi.verifyPickup(jobId, pinCtrl.text.trim());
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        _refreshJobs();
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDlg(() {
+                            pinError = e.toString().replaceFirst('Exception: ', '');
+                            verifying = false;
+                          });
+                        }
+                      }
+                    },
+              child: verifying ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Verify'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () async {
-              try {
-                if (isCompletion) {
-                  await AryDriverApi.verifyDelivery(jobId, pinCtrl.text.trim(), expectedCash ?? 250);
-                } else {
-                  await AryDriverApi.verifyPickup(jobId, pinCtrl.text.trim());
-                }
-                if (ctx.mounted) Navigator.pop(ctx);
-                _refreshJobs();
-              } catch (e) {
-                if (ctx.mounted) ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(content: Text(e.toString())));
-              }
-            },
-            child: const Text('Verify'),
-          ),
-        ],
       ),
     );
   }
@@ -593,8 +619,15 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                   if (['assigned', 'accepted'].contains(activeTrip['status']))
                     ElevatedButton(
                       onPressed: () async {
-                        await AryDriverApi.updateStatus(activeTrip!['id'].toString(), activeTrip['serviceType'] == 'ride' ? 'arrived' : 'arrived_pickup');
-                        _refreshJobs();
+                        final messenger = ScaffoldMessenger.of(context);
+                        try {
+                          await AryDriverApi.updateStatus(activeTrip!['id'].toString(), activeTrip['serviceType'] == 'ride' ? 'arrived' : 'arrived_pickup');
+                          await _refreshJobs();
+                        } catch (e) {
+                          messenger.showSnackBar(
+                            SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                          );
+                        }
                       },
                       child: const Text('Mark Arrived at Pickup'),
                     )
@@ -631,8 +664,16 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                       subtitle: Text('LKR ${j['cashAmount'] ?? j['estimatedFareLkr'] ?? 'Cash'} · ${j['distanceKm'] ?? ''} km'),
                       trailing: ElevatedButton(
                         onPressed: () async {
-                          await AryDriverApi.claimJob(j['id'].toString());
-                          _refreshJobs();
+                          final messenger = ScaffoldMessenger.of(context);
+                          try {
+                            await AryDriverApi.claimJob(j['id'].toString());
+                            await _refreshJobs();
+                          } catch (e) {
+                            messenger.showSnackBar(
+                              SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                            );
+                            await _refreshJobs();
+                          }
                         },
                         child: const Text('Claim'),
                       ),
