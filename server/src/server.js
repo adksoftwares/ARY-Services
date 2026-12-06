@@ -2672,7 +2672,10 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
 // Admin: Single-roundtrip verification queue combining users, driver apps, role apps, and service requests
 app.get('/api/admin/verification-queue', requireAdmin, async (_req, res) => {
   try {
-    const [users, driverState] = await Promise.all([getUsers(), getDriverState()]);
+    const [users, driverState] = await Promise.all([
+      getUsers(),
+      readPersistentState('driver-services', path.join(commissionSettlementDataDir, 'driver-services.json'), { applications: [], jobs: [], presence: {} })
+    ]);
     const sanitizedUsers = users.map(sanitizeAdminAccount);
     const driverApps = Array.isArray(driverState?.applications) ? driverState.applications : [];
     const roleApps = [];
