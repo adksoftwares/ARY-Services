@@ -863,17 +863,17 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       });
     }
 
-    // Provider onboarding captures the business operating model and NSN
-    // before the application can enter the Admin approval queue.
-    const cleanNsn = role === 'provider' ? String(nsnNumber || '').trim() : null;
+    // Provider onboarding captures operating model and optional BRN / NSN
+    // before the application enters the Admin approval queue.
+    const cleanNsn = role === 'provider' && String(nsnNumber || '').trim() ? String(nsnNumber).trim() : null;
     const cleanOperatingMode = role === 'provider' && ['shop', 'online', 'mobile'].includes(operatingMode) ? operatingMode : null;
     const cleanBaseChargeDigits = role === 'provider' ? String(baseCharge || '').replace(/[^0-9]/g, '') : '';
     const cleanBaseChargeAmount = cleanBaseChargeDigits ? Number.parseInt(cleanBaseChargeDigits, 10) : null;
     if (['provider', 'driver'].includes(role) && !cleanLocation) {
       return res.status(400).json({ error: 'Provider and Driver registration require a service or operating address.' });
     }
-    if (role === 'provider' && (!cleanNsn || cleanNsn.length > 60 || !cleanOperatingMode)) {
-      return res.status(400).json({ error: 'Provider registration requires a business/service address, operating mode and business registration or NSN identifier.' });
+    if (role === 'provider' && (!cleanOperatingMode || (cleanNsn && cleanNsn.length > 60))) {
+      return res.status(400).json({ error: 'Provider registration requires a business/service address and operating mode (NSN/BRN max 60 chars if supplied).' });
     }
     if (role === 'provider' && String(baseCharge || '').trim() && (!Number.isSafeInteger(cleanBaseChargeAmount) || cleanBaseChargeAmount < 1 || cleanBaseChargeAmount > 10000000)) {
       return res.status(400).json({ error: 'Enter a valid starting charge or leave it blank to receive quote requests.' });

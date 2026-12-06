@@ -234,7 +234,7 @@ class _ProviderShellState extends State<ProviderShell> {
                     children: [
                       Expanded(child: TextField(controller: nicCtrl, decoration: const InputDecoration(labelText: 'Sri Lanka NIC', border: OutlineInputBorder()))),
                       const SizedBox(width: 10),
-                      Expanded(child: TextField(controller: nsnCtrl, decoration: const InputDecoration(labelText: 'NSN / BR Number', border: OutlineInputBorder()))),
+                      Expanded(child: TextField(controller: nsnCtrl, decoration: const InputDecoration(labelText: 'NSN / BR (Optional)', border: OutlineInputBorder()))),
                     ],
                   ),
                   const SizedBox(height: 10),

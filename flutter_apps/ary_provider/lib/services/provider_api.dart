@@ -128,7 +128,7 @@ class AryProviderApi {
     required String category,
     required String operatingMode,
     required String nicNumber,
-    required String nsnNumber,
+    String nsnNumber = '',
     String baseCharge = '',
     required String password,
   }) async {
@@ -141,9 +141,9 @@ class AryProviderApi {
       'categoryName': serviceCategories[category] ?? 'General Services',
       'operatingMode': operatingMode,
       'nicNumber': nicNumber.trim(),
-      'nsnNumber': nsnNumber.trim(),
       'password': password,
     };
+    if (nsnNumber.trim().isNotEmpty) payload['nsnNumber'] = nsnNumber.trim();
     if (email.trim().isNotEmpty) payload['email'] = email.trim();
     if (baseCharge.trim().isNotEmpty) payload['baseCharge'] = baseCharge.trim();
 

@@ -219,7 +219,7 @@ export default function AuthModal({ onNotice, portal = null }) {
           regCategory === 'online-services' ? 'Online Services' : 'Other Services'
         ) : null,
         baseCharge: null,
-        nsnNumber: regAccountType === 'provider' ? regNsnNumber.trim() : null,
+        nsnNumber: regAccountType === 'provider' && regNsnNumber.trim() ? regNsnNumber.trim() : null,
         operatingMode: regAccountType === 'provider' ? regOperatingMode : null,
         nicNumber: ['provider', 'driver'].includes(regAccountType) ? regNicNumber.trim() : null,
         nicDocument: ['provider', 'driver'].includes(regAccountType) ? regNicDoc : null,
@@ -635,16 +635,15 @@ export default function AuthModal({ onNotice, portal = null }) {
                     </select>
                   </label>
                   <label>
-                    <span>Business Reg (BRN) / National Skills / Trade License (NSN) *</span>
+                    <span>Business Reg (BRN) / National Skills / Trade License (NSN) (Optional)</span>
                     <input
-                      required
                       type="text"
                       value={regNsnNumber}
                       onChange={e => setRegNsnNumber(e.target.value)}
-                      placeholder="e.g. BRN-12345 or NVQ-Level-4 or Trade Reg No"
+                      placeholder="Optional — BRN, NVQ or Trade Reg No"
                     />
                     <small style={{ fontSize: '11px', color: 'var(--color-neutral-500, #64748b)', marginTop: 2, display: 'block' }}>
-                      Enter your Business Registration Number, NVQ Trade Certification, or Vocational License.
+                      Optional: enter your Business Registration Number, NVQ Trade Certification, or Vocational License if available.
                     </small>
                   </label>
                 </>}
