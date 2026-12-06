@@ -275,7 +275,10 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                   const SizedBox(height: 8),
                   TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Mobile Number (e.g. 0771234567)', border: OutlineInputBorder())),
                   const SizedBox(height: 8),
-                  TextField(controller: locCtrl, decoration: const InputDecoration(labelText: 'Operating City / Area (e.g. Kandy)', border: OutlineInputBorder())),
+                  _DistrictCityField(
+                    controller: locCtrl,
+                    labelText: 'Operating City / District (25 Districts)',
+                  ),
                   const SizedBox(height: 8),
                   TextField(controller: nicCtrl, decoration: const InputDecoration(labelText: 'Sri Lankan NIC (9 digits+V or 12 digits)', border: OutlineInputBorder())),
                   const SizedBox(height: 8),
@@ -685,6 +688,109 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
         ],
       ),
       ),
+    );
+  }
+}
+
+const List<String> kSriLanka25Districts = [
+  'Ampara', 'Anuradhapura', 'Badulla', 'Batticaloa', 'Colombo',
+  'Galle', 'Gampaha', 'Hambantota', 'Jaffna', 'Kalutara',
+  'Kandy', 'Kegalle', 'Kilinochchi', 'Kurunegala', 'Mannar',
+  'Matale', 'Matara', 'Monaragala', 'Mullaitivu', 'Nuwara Eliya',
+  'Polonnaruwa', 'Puttalam', 'Ratnapura', 'Trincomalee', 'Vavuniya',
+];
+
+class _DistrictCityField extends StatefulWidget {
+  final TextEditingController controller;
+  final String labelText;
+  const _DistrictCityField({required this.controller, required this.labelText});
+
+  @override
+  State<_DistrictCityField> createState() => _DistrictCityFieldState();
+}
+
+class _DistrictCityFieldState extends State<_DistrictCityField> {
+  final FocusNode _focus = FocusNode();
+  bool _open = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (mounted) setState(() => _open = _focus.hasFocus);
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = widget.controller.text.trim().toLowerCase();
+    final matches = q.isEmpty
+        ? kSriLanka25Districts
+        : kSriLanka25Districts.where((d) => d.toLowerCase().contains(q)).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: widget.controller,
+          focusNode: _focus,
+          onChanged: (_) => setState(() => _open = true),
+          decoration: InputDecoration(
+            labelText: widget.labelText,
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              icon: Icon(_open ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down),
+              onPressed: () {
+                if (_open) {
+                  _focus.unfocus();
+                  setState(() => _open = false);
+                } else {
+                  _focus.requestFocus();
+                  setState(() => _open = true);
+                }
+              },
+            ),
+          ),
+        ),
+        if (_open && matches.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(top: 4),
+            constraints: const BoxConstraints(maxHeight: 168),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFCBD5E1)),
+              boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)],
+            ),
+            child: ListView.separated(
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              itemCount: matches.length,
+              separatorBuilder: (_, _) => const Divider(height: 1),
+              itemBuilder: (_, i) {
+                final district = matches[i];
+                return ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.location_city, size: 18, color: Color(0xFF15803D)),
+                  title: Text(district, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  onTap: () {
+                    widget.controller.text = district;
+                    widget.controller.selection = TextSelection.collapsed(offset: district.length);
+                    _focus.unfocus();
+                    setState(() => _open = false);
+                  },
+                );
+              },
+            ),
+          ),
+      ],
     );
   }
 }

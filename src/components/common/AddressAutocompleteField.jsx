@@ -70,14 +70,14 @@ export default function AddressAutocompleteField({
   }, [mapModalOpen]);
 
   function getInstantPresetMatches(cleanQuery) {
-    const lower = cleanQuery.toLowerCase();
+    const lower = cleanQuery.trim().toLowerCase();
     return SRI_LANKA_PRESET_LOCATIONS
-      .filter(p => p.name.toLowerCase().includes(lower) || p.city.toLowerCase().includes(lower) || p.query.includes(lower))
-      .slice(0, 4)
+      .filter(p => !lower || p.name.toLowerCase().includes(lower) || p.city.toLowerCase().includes(lower) || p.query.includes(lower))
+      .slice(0, lower ? 8 : 25)
       .map(p => ({
         id: `preset-${p.query}`,
         name: p.name,
-        displayName: `${p.name}, ${p.city}, Sri Lanka`,
+        displayName: `${p.name}, Sri Lanka`,
         city: p.city,
         lat: p.coords.lat,
         lng: p.coords.lng
@@ -93,8 +93,9 @@ export default function AddressAutocompleteField({
     const trimmed = String(nextValue || '').trim();
 
     if (trimmed.length < 2) {
-      setSuggestions([]);
-      setDropdownOpen(false);
+      const presets = getInstantPresetMatches(trimmed);
+      setSuggestions(presets);
+      setDropdownOpen(presets.length > 0);
       setIsSearching(false);
       return;
     }
@@ -294,7 +295,10 @@ export default function AddressAutocompleteField({
             value={value}
             onChange={e => handleInputChange(e.target.value)}
             onFocus={() => {
-              if (String(value || '').trim().length >= 2 && suggestions.length > 0) {
+              if (String(value || '').trim().length < 2) {
+                setSuggestions(getInstantPresetMatches(String(value || '')));
+                setDropdownOpen(true);
+              } else if (suggestions.length > 0) {
                 setDropdownOpen(true);
               }
             }}
@@ -312,7 +316,10 @@ export default function AddressAutocompleteField({
             value={value}
             onChange={e => handleInputChange(e.target.value)}
             onFocus={() => {
-              if (String(value || '').trim().length >= 2 && suggestions.length > 0) {
+              if (String(value || '').trim().length < 2) {
+                setSuggestions(getInstantPresetMatches(String(value || '')));
+                setDropdownOpen(true);
+              } else if (suggestions.length > 0) {
                 setDropdownOpen(true);
               }
             }}
