@@ -14,6 +14,7 @@ import { calculateCommission, getCommissionPolicy } from './commissionPolicy.js'
 
 import {
   getUsers,
+  getUserById,
   saveUsers,
   addUser,
   readPersistentState,
@@ -233,11 +234,14 @@ async function requireAuth(req, res, next) {
     }
 
     // Real-time account active check (instant revocation on admin reject/suspend)
-    const users = await getUsers();
+    // Fetch only the caller's record so auth middleware stays O(1) without downloading all users.
+    const candidateUser = typeof decoded.id === 'string' && decoded.id.trim()
+      ? await getUserById(decoded.id)
+      : null;
     // The immutable account ID is the only identity key accepted from a signed token.
     // Falling back to phone/email can silently attach an old session to a different
     // account after a contact detail is changed or recycled.
-    const liveUser = findLiveUserForToken(users, decoded);
+    const liveUser = findLiveUserForToken(candidateUser ? [candidateUser] : [], decoded);
 
     if (!liveUser) {
       return res.status(401).json({ error: 'User account no longer exists.' });

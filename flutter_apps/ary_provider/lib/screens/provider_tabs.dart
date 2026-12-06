@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/provider_api.dart';
 
@@ -50,6 +51,7 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
   String? _error;
   List<dynamic> _orders = [];
   List<dynamic> _products = [];
+  final Set<String> _busyIds = {};
 
   @override
   void initState() {
@@ -83,37 +85,66 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
   }
 
   Future<void> _advanceOrder(String id, String nextStatus) async {
+    if (_busyIds.contains(id)) return;
+    final prevOrders = List<dynamic>.from(_orders);
+    setState(() {
+      _busyIds.add(id);
+      _orders = _orders.map((raw) {
+        if (raw is Map && raw['id']?.toString() == id) {
+          return {...raw, 'status': nextStatus};
+        }
+        return raw;
+      }).toList();
+    });
     try {
       await AryProviderApi.updateMartOrderStatus(id, nextStatus);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Order updated to $nextStatus')));
       }
-      await _load();
+      unawaited(_load());
       widget.onDataChanged();
     } catch (e) {
       if (mounted) {
+        setState(() => _orders = prevOrders);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(id));
     }
   }
 
   Future<void> _collectOrderCash(Map<String, dynamic> order) async {
+    final id = order['id'].toString();
+    if (_busyIds.contains(id)) return;
     final amount = num.tryParse('${order['total'] ?? 0}') ?? 0;
+    final prevOrders = List<dynamic>.from(_orders);
+    setState(() {
+      _busyIds.add(id);
+      _orders = _orders.map((raw) {
+        if (raw is Map && raw['id']?.toString() == id) {
+          return {...raw, 'paymentStatus': 'cash_collected'};
+        }
+        return raw;
+      }).toList();
+    });
     try {
-      await AryProviderApi.recordMartCashPayment(order['id'].toString(), amount);
+      await AryProviderApi.recordMartCashPayment(id, amount);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cash pickup recorded')));
       }
-      await _load();
+      unawaited(_load());
       widget.onDataChanged();
     } catch (e) {
       if (mounted) {
+        setState(() => _orders = prevOrders);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busyIds.remove(id));
     }
   }
 
@@ -477,11 +508,15 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
                     ),
                   );
                   if (ok != true) return;
+                  final pid = p['id'].toString();
+                  final prevProducts = List<dynamic>.from(_products);
+                  setState(() => _products = _products.where((item) => item is Map && item['id']?.toString() != pid).toList());
                   try {
-                    await AryProviderApi.deleteProduct(p['id'].toString());
-                    await _load();
+                    await AryProviderApi.deleteProduct(pid);
+                    unawaited(_load());
                   } catch (e) {
                     if (mounted) {
+                      setState(() => _products = prevProducts);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
                       );

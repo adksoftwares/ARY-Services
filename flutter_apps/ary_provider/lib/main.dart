@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/provider_tabs.dart';
@@ -68,12 +69,15 @@ class _ProviderShellState extends State<ProviderShell> {
     );
   }
   bool _loading = false;
+  bool _syncing = false;
   bool _isOnline = false;
   String _jobFilter = 'all';
   Map<String, dynamic> _kpis = {};
   Map<String, dynamic> _provider = {};
   List<dynamic> _jobs = [];
   String? _loadError;
+  Timer? _pollTimer;
+  final Set<String> _busyJobIds = {};
 
   bool get _isSignedIn => AryProviderApi.token != null && AryProviderApi.currentUser != null;
 
@@ -87,29 +91,38 @@ class _ProviderShellState extends State<ProviderShell> {
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     AryProviderApi.disconnectSocket();
     super.dispose();
   }
 
   void _connectAndLoad() {
     AryProviderApi.connectSocket(onRefresh: () {
-      if (mounted) _loadData();
+      if (mounted) _loadData(silent: true);
+    });
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _isSignedIn) _loadData(silent: true);
     });
     _loadData();
   }
 
-  Future<void> _loadData() async {
+  Future<void> _loadData({bool silent = false}) async {
     if (!_isSignedIn) return;
-    setState(() {
-      _loading = true;
-      _loadError = null;
-    });
+    if (silent && (_syncing || _busyJobIds.isNotEmpty)) return;
+    _syncing = true;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
     try {
       final res = await Future.wait([
         AryProviderApi.fetchDashboard(),
         AryProviderApi.fetchJobs(status: _jobFilter),
       ]);
-      if (!mounted) return;
+      if (!mounted || (silent && _busyJobIds.isNotEmpty)) return;
       final dash = res[0] as Map<String, dynamic>;
       final prov = Map<String, dynamic>.from((dash['provider'] as Map?) ?? AryProviderApi.currentUser ?? {});
       setState(() {
@@ -119,11 +132,12 @@ class _ProviderShellState extends State<ProviderShell> {
         _jobs = res[1] as List<dynamic>;
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() => _loadError = e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -388,19 +402,45 @@ class _ProviderShellState extends State<ProviderShell> {
     );
   }
 
-  Future<void> _jobAction(Future<void> Function() fn, String successText) async {
+  Future<void> _jobAction(
+    String jobId,
+    Future<void> Function() fn,
+    String successText, {
+    String? optimisticStatus,
+    bool markCash = false,
+  }) async {
+    if (_busyJobIds.contains(jobId)) return;
+    final prevJobs = List<dynamic>.from(_jobs);
+    setState(() {
+      _busyJobIds.add(jobId);
+      if (optimisticStatus != null || markCash) {
+        _jobs = _jobs.map((raw) {
+          if (raw is Map && raw['id']?.toString() == jobId) {
+            return {
+              ...raw,
+              'status': ?optimisticStatus,
+              if (markCash) 'paymentStatus': 'cash_collected',
+            };
+          }
+          return raw;
+        }).toList();
+      }
+    });
     try {
       await fn();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(successText)));
       }
-      await _loadData();
+      unawaited(_loadData(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() => _jobs = prevJobs);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busyJobIds.remove(jobId));
     }
   }
 
@@ -847,8 +887,8 @@ class _ProviderShellState extends State<ProviderShell> {
               child: Row(
                 children: [
                   Expanded(child: Text('Reschedule to ${resched['requestedDate']} ${resched['requestedTime'] ?? ''}', style: const TextStyle(fontSize: 12))),
-                  TextButton(onPressed: () => _jobAction(() => AryProviderApi.decideReschedule(id, 'approved'), 'Reschedule approved'), child: const Text('Approve')),
-                  TextButton(onPressed: () => _jobAction(() => AryProviderApi.decideReschedule(id, 'rejected'), 'Reschedule declined'), child: const Text('Decline')),
+                  TextButton(onPressed: () => _jobAction(id, () => AryProviderApi.decideReschedule(id, 'approved'), 'Reschedule approved'), child: const Text('Approve')),
+                  TextButton(onPressed: () => _jobAction(id, () => AryProviderApi.decideReschedule(id, 'rejected'), 'Reschedule declined'), child: const Text('Decline')),
                 ],
               ),
             ),
@@ -861,35 +901,35 @@ class _ProviderShellState extends State<ProviderShell> {
               if (status == 'requested' || status == 'pending') ...[
                 FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: kEmerald),
-                  onPressed: () => _jobAction(() => AryProviderApi.acceptJob(id), 'Booking accepted'),
+                  onPressed: _busyJobIds.contains(id) ? null : () => _jobAction(id, () => AryProviderApi.acceptJob(id), 'Booking accepted', optimisticStatus: 'accepted'),
                   child: const Text('Accept'),
                 ),
                 OutlinedButton(
-                  onPressed: () => _jobAction(() => AryProviderApi.declineJob(id), 'Booking declined'),
+                  onPressed: _busyJobIds.contains(id) ? null : () => _jobAction(id, () => AryProviderApi.declineJob(id), 'Booking declined', optimisticStatus: 'rejected'),
                   child: const Text('Decline'),
                 ),
               ],
               if (status == 'requested' || status == 'accepted')
                 OutlinedButton.icon(
-                  onPressed: () => _openQuoteSheet(j),
+                  onPressed: _busyJobIds.contains(id) ? null : () => _openQuoteSheet(j),
                   icon: const Icon(Icons.request_quote_outlined, size: 16),
                   label: const Text('Quote'),
                 ),
               if (status == 'accepted')
                 FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0369A1)),
-                  onPressed: () => _jobAction(() => AryProviderApi.startJob(id), 'Job started'),
+                  onPressed: _busyJobIds.contains(id) ? null : () => _jobAction(id, () => AryProviderApi.startJob(id), 'Job started', optimisticStatus: 'in_progress'),
                   child: const Text('Start Job'),
                 ),
               if (status == 'in_progress' || status == 'accepted')
                 FilledButton(
                   style: FilledButton.styleFrom(backgroundColor: const Color(0xFF15803D)),
-                  onPressed: () => _jobAction(() => AryProviderApi.completeJob(id), 'Job completed'),
+                  onPressed: _busyJobIds.contains(id) ? null : () => _jobAction(id, () => AryProviderApi.completeJob(id), 'Job completed', optimisticStatus: 'completed'),
                   child: const Text('Complete'),
                 ),
               if (amount > 0 && j['paymentStatus'] != 'cash_collected' && ['accepted', 'in_progress', 'completed'].contains(status))
                 OutlinedButton.icon(
-                  onPressed: () => _jobAction(() => AryProviderApi.recordBookingCashPayment(id, amount), 'Cash payment recorded'),
+                  onPressed: _busyJobIds.contains(id) ? null : () => _jobAction(id, () => AryProviderApi.recordBookingCashPayment(id, amount), 'Cash payment recorded', markCash: true),
                   icon: const Icon(Icons.payments_outlined, size: 16),
                   label: const Text('Cash Received'),
                 ),

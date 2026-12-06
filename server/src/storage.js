@@ -300,6 +300,8 @@ async function mutatePostgresArray(filePath, mutator) {
   }
 }
 
+let verifiedBootstrapAdminHash = null;
+
 export async function getUsers() {
   return usersLock.acquire(async () => {
     if (cachedUsers !== null && !activePostgresPool) {
@@ -318,13 +320,20 @@ export async function getUsers() {
           const adminIdx = parsed.findIndex(u => u.accountType === 'admin' || u.id === defaultAdminUser.id || u.email === defaultAdminUser.email);
           if (adminIdx >= 0) {
             const existingAdmin = parsed[adminIdx];
+            const adminHashMatches =
+              (verifiedBootstrapAdminHash !== null && existingAdmin.passwordHash === verifiedBootstrapAdminHash) ||
+              (() => {
+                const ok = verifyPassword(process.env.ADMIN_PASSWORD, existingAdmin.passwordHash);
+                if (ok) verifiedBootstrapAdminHash = existingAdmin.passwordHash;
+                return ok;
+              })();
             const adminMatches =
               existingAdmin.id === defaultAdminUser.id &&
               existingAdmin.email === defaultAdminUser.email &&
               existingAdmin.fullName === defaultAdminUser.fullName &&
               existingAdmin.accountType === 'admin' &&
               existingAdmin.status === 'active' &&
-              verifyPassword(process.env.ADMIN_PASSWORD, existingAdmin.passwordHash);
+              adminHashMatches;
             if (!adminMatches) {
               parsed[adminIdx] = { ...existingAdmin, ...defaultAdminUser };
               needsPersist = true;
@@ -381,6 +390,23 @@ export async function saveUsers(users) {
 export async function findUser(predicate) {
   const users = await getUsers();
   return users.find(predicate) || null;
+}
+
+export async function getUserById(id) {
+  if (typeof id !== 'string' || !id.trim()) return null;
+  if (activePostgresPool) {
+    const result = await activePostgresPool.query(
+      'SELECT payload FROM ary_documents WHERE collection = $1 AND record_id = $2 LIMIT 1',
+      ['users', id]
+    );
+    if (result.rows[0]?.payload) {
+      return result.rows[0].payload;
+    }
+    const users = await getUsers();
+    return users.find(user => user.id === id) || null;
+  }
+  const users = await getUsers();
+  return users.find(user => user.id === id) || null;
 }
 
 export async function addUser(newUser) {
@@ -1339,14 +1365,18 @@ export async function mutatePersistentState(collection, fallbackFile, fallbackVa
         [collection, 'state']
       );
       const state = result.rows[0]?.payload ?? structuredClone(fallbackValue);
+      const beforeJson = JSON.stringify(state);
       const outcome = await mutator(state);
-      await client.query(
-        `INSERT INTO ary_documents (collection, record_id, position, payload, updated_at)
-         VALUES ($1, $2, 0, $3::jsonb, NOW())
-         ON CONFLICT (collection, record_id)
-         DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-        [collection, 'state', JSON.stringify(state)]
-      );
+      const nextJson = JSON.stringify(state);
+      if (nextJson !== beforeJson) {
+        await client.query(
+          `INSERT INTO ary_documents (collection, record_id, position, payload, updated_at)
+           VALUES ($1, $2, 0, $3::jsonb, NOW())
+           ON CONFLICT (collection, record_id)
+           DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          [collection, 'state', nextJson]
+        );
+      }
       await client.query('COMMIT');
       return outcome;
     } catch (error) {

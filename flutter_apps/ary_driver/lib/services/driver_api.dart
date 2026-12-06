@@ -12,6 +12,8 @@ class AryDriverApi {
   static String? token;
   static Map<String, dynamic>? currentUser;
   static io.Socket? _socket;
+  static final http.Client _client = http.Client();
+  static const Duration _reqTimeout = Duration(seconds: 15);
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -56,11 +58,11 @@ class AryDriverApi {
   }
 
   static Future<Map<String, dynamic>> login(String identifier, String password) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/auth/login'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Login failed (${res.statusCode})');
     if (data['token'] is! String || data['user'] is! Map) {
@@ -94,18 +96,18 @@ class AryDriverApi {
       'password': password,
     };
     if (email.trim().isNotEmpty) payload['email'] = email.trim();
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/auth/register'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode(payload),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Driver registration failed');
     return data;
   }
 
   static Future<Map<String, dynamic>> fetchDriverJobs() async {
-    final res = await http.get(Uri.parse('$baseUrl/api/driver-jobs'), headers: _headers);
+    final res = await _client.get(Uri.parse('$baseUrl/api/driver-jobs'), headers: _headers).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Failed to load driver jobs');
     return data;
@@ -127,66 +129,66 @@ class AryDriverApi {
     if (heading != null) payload['heading'] = heading;
     if (speedKmh != null) payload['speedKmh'] = speedKmh;
     if (accuracyM != null) payload['accuracyM'] = accuracyM;
-    final res = await http.patch(
+    final res = await _client.patch(
       Uri.parse('$baseUrl/api/driver-presence'),
       headers: _headers,
       body: jsonEncode(payload),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Presence update failed');
     return data;
   }
 
   static Future<void> claimJob(String jobId) async {
-    final res = await http.post(Uri.parse('$baseUrl/api/driver-jobs/$jobId/claim'), headers: _headers);
+    final res = await _client.post(Uri.parse('$baseUrl/api/driver-jobs/$jobId/claim'), headers: _headers).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Claim failed');
   }
 
   static Future<void> declineJob(String jobId) async {
     _socket?.emit('offer:decline', {'jobId': jobId});
-    await http.post(Uri.parse('$baseUrl/api/driver-jobs/$jobId/decline'), headers: _headers);
+    await _client.post(Uri.parse('$baseUrl/api/driver-jobs/$jobId/decline'), headers: _headers).timeout(_reqTimeout);
   }
 
   static Future<Map<String, dynamic>> cancelJob(String jobId, {String reason = ''}) async {
-    final res = await http.patch(
+    final res = await _client.patch(
       Uri.parse('$baseUrl/api/driver-jobs/$jobId/cancel'),
       headers: _headers,
       body: jsonEncode({
         if (reason.trim().isNotEmpty) 'reason': reason.trim(),
       }),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Could not cancel trip');
     return data;
   }
 
   static Future<void> updateStatus(String jobId, String status) async {
-    final res = await http.patch(
+    final res = await _client.patch(
       Uri.parse('$baseUrl/api/driver-jobs/$jobId/status'),
       headers: _headers,
       body: jsonEncode({'status': status}),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Status update failed');
   }
 
   static Future<void> verifyPickup(String jobId, String pin) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/driver-jobs/$jobId/verify-pickup'),
       headers: _headers,
       body: jsonEncode({'pin': pin}),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Invalid pickup PIN');
   }
 
   static Future<void> verifyDelivery(String jobId, String pin, double cashAmount) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/driver-jobs/$jobId/verify-delivery'),
       headers: _headers,
       body: jsonEncode({'pin': pin, 'cashReceived': true, 'cashAmount': cashAmount}),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Completion verification failed');
   }

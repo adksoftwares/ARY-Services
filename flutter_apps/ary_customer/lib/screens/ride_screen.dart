@@ -386,7 +386,7 @@ class RideScreenState extends State<RideScreen> {
     if (_dropoffCoords == null) return;
     setState(() => _busy = true);
     try {
-      await AryCustomerApi.bookRide(
+      final res = await AryCustomerApi.bookRide(
         pickupAddress: _pickupLabel,
         destinationAddress: _destController.text.trim(),
         pickupLat: _pickupCoords.latitude,
@@ -397,7 +397,14 @@ class RideScreenState extends State<RideScreen> {
         promoCode: _appliedPromo,
       );
       _setupRealtime();
-      await _refreshMyJobs();
+      if (mounted && res['job'] is Map) {
+        final createdJob = Map<String, dynamic>.from(res['job'] as Map);
+        setState(() => _activeJob = createdJob);
+        AryCustomerApi.subscribeToRide(createdJob['id'].toString());
+        unawaited(_refreshMyJobs());
+      } else {
+        await _refreshMyJobs();
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Ride requested! Sequential 15s driver dispatch active.')),
@@ -990,10 +997,16 @@ class RideScreenState extends State<RideScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
+    final prevActiveJob = _activeJob;
+    setState(() {
+      _busy = true;
+      _activeJob = null;
+      _liveDriverLoc = null;
+      _liveDriverEta = null;
+    });
     try {
       await AryCustomerApi.cancelJob(job['id'].toString(), reason: reasonCtrl.text.trim());
-      await _refreshMyJobs();
+      unawaited(_refreshMyJobs());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Trip cancelled.')),
@@ -1001,6 +1014,7 @@ class RideScreenState extends State<RideScreen> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _activeJob = prevActiveJob);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
         );

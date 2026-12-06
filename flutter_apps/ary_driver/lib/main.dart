@@ -54,6 +54,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   int _offerRemainingSec = 0;
   Timer? _offerTicker;
   Timer? _pollTimer;
+  final Set<String> _busyJobIds = {};
   StreamSubscription<Position>? _gpsSub;
   DateTime _lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -153,11 +154,16 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
         if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
           throw Exception('GPS permission required to go online.');
         }
-        final pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 10)),
-        );
+        final lastKnown = await Geolocator.getLastKnownPosition();
+        final pos = lastKnown ??
+            await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: Duration(seconds: 4)),
+            );
         _driverCoords = LatLng(pos.latitude, pos.longitude);
         _heading = pos.heading >= 0 ? pos.heading : 0;
+        if (mounted) setState(() => _online = true);
+        _mapController.move(_driverCoords, 15.0);
+        _startGpsStream();
         await AryDriverApi.savePresence(
           online: true,
           lat: pos.latitude,
@@ -166,10 +172,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
           speedKmh: pos.speed >= 0 ? pos.speed * 3.6 : 0,
           accuracyM: pos.accuracy,
         );
-        _startGpsStream();
-        if (mounted) setState(() => _online = true);
-        _mapController.move(_driverCoords, 15.0);
-        await _refreshJobs();
+        unawaited(_refreshJobs());
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
@@ -683,23 +686,58 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                     children: [
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white38)),
-                        onPressed: () {
-                          AryDriverApi.declineJob(offerJob['id'].toString());
-                          setState(() => _activeOffer = null);
-                        },
+                        onPressed: _busyJobIds.contains(offerJob['id'].toString())
+                            ? null
+                            : () {
+                                final oid = offerJob['id'].toString();
+                                setState(() => _activeOffer = null);
+                                unawaited(AryDriverApi.declineJob(oid).catchError((_) {}));
+                              },
                         child: const Text('Decline'),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22C55E), foregroundColor: const Color(0xFF052E16)),
-                          onPressed: () async {
-                            await AryDriverApi.claimJob(offerJob['id'].toString());
-                            setState(() => _activeOffer = null);
-                            _refreshJobs();
-                          },
-                          child: const Text('ACCEPT DISPATCH', style: TextStyle(fontWeight: FontWeight.w900)),
-                        ),
+                        child: Builder(builder: (_) {
+                          final oid = offerJob['id'].toString();
+                          final claimBusy = _busyJobIds.contains(oid);
+                          return ElevatedButton(
+                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF22C55E), foregroundColor: const Color(0xFF052E16)),
+                            onPressed: claimBusy
+                                ? null
+                                : () async {
+                                    final messenger = ScaffoldMessenger.of(context);
+                                    final prevOffer = _activeOffer;
+                                    final prevJobs = List<dynamic>.from(_jobs);
+                                    setState(() {
+                                      _busyJobIds.add(oid);
+                                      _activeOffer = null;
+                                      _jobs = [
+                                        {...offerJob, 'status': 'accepted', 'driverId': AryDriverApi.currentUser?['id'] ?? 'me'},
+                                        ..._jobs.where((j) => j is Map && j['id']?.toString() != oid),
+                                      ];
+                                    });
+                                    try {
+                                      await AryDriverApi.claimJob(oid);
+                                      unawaited(_refreshJobs());
+                                    } catch (e) {
+                                      if (mounted) {
+                                        setState(() {
+                                          _activeOffer = prevOffer;
+                                          _jobs = prevJobs;
+                                        });
+                                        messenger.showSnackBar(
+                                          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                        );
+                                      }
+                                    } finally {
+                                      if (mounted) setState(() => _busyJobIds.remove(oid));
+                                    }
+                                  },
+                            child: claimBusy
+                                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Text('ACCEPT DISPATCH', style: TextStyle(fontWeight: FontWeight.w900)),
+                          );
+                        }),
                       ),
                     ],
                   ),
@@ -719,20 +757,44 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                   Text('${activeTrip['pickupAddress']} → ${activeTrip['destinationAddress']}', style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 10),
                   if (['assigned', 'accepted'].contains(activeTrip['status']))
-                    ElevatedButton(
-                      onPressed: () async {
-                        final messenger = ScaffoldMessenger.of(context);
-                        try {
-                          await AryDriverApi.updateStatus(activeTrip!['id'].toString(), activeTrip['serviceType'] == 'ride' ? 'arrived' : 'arrived_pickup');
-                          await _refreshJobs();
-                        } catch (e) {
-                          messenger.showSnackBar(
-                            SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                          );
-                        }
-                      },
-                      child: const Text('Mark Arrived at Pickup'),
-                    )
+                    Builder(builder: (_) {
+                      final tripId = activeTrip!['id'].toString();
+                      final arrBusy = _busyJobIds.contains('status:$tripId');
+                      final nextStatus = activeTrip['serviceType'] == 'ride' ? 'arrived' : 'arrived_pickup';
+                      return ElevatedButton(
+                        onPressed: arrBusy
+                            ? null
+                            : () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final prevJobs = List<dynamic>.from(_jobs);
+                                setState(() {
+                                  _busyJobIds.add('status:$tripId');
+                                  _jobs = _jobs.map((raw) {
+                                    if (raw is Map && raw['id']?.toString() == tripId) {
+                                      return {...raw, 'status': nextStatus};
+                                    }
+                                    return raw;
+                                  }).toList();
+                                });
+                                try {
+                                  await AryDriverApi.updateStatus(tripId, nextStatus);
+                                  unawaited(_refreshJobs());
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() => _jobs = prevJobs);
+                                    messenger.showSnackBar(
+                                      SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                    );
+                                  }
+                                } finally {
+                                  if (mounted) setState(() => _busyJobIds.remove('status:$tripId'));
+                                }
+                              },
+                        child: arrBusy
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Text('Mark Arrived at Pickup'),
+                      );
+                    })
                   else if (['arrived', 'arrived_pickup'].contains(activeTrip['status']))
                     ElevatedButton(
                       onPressed: () => _promptPinDialog(title: 'Enter Pickup PIN', isCompletion: false, jobId: activeTrip!['id'].toString()),
@@ -776,21 +838,44 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
                     child: ListTile(
                       title: Text('${j['pickupAddress'] ?? ''} → ${j['destinationAddress'] ?? ''}', maxLines: 2),
                       subtitle: Text('LKR ${j['cashAmount'] ?? j['estimatedFareLkr'] ?? 'Cash'} · ${j['distanceKm'] ?? ''} km'),
-                      trailing: ElevatedButton(
-                        onPressed: () async {
-                          final messenger = ScaffoldMessenger.of(context);
-                          try {
-                            await AryDriverApi.claimJob(j['id'].toString());
-                            await _refreshJobs();
-                          } catch (e) {
-                            messenger.showSnackBar(
-                              SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                            );
-                            await _refreshJobs();
-                          }
-                        },
-                        child: const Text('Claim'),
-                      ),
+                      trailing: Builder(builder: (_) {
+                        final jid = j['id'].toString();
+                        final cBusy = _busyJobIds.contains(jid);
+                        return ElevatedButton(
+                          onPressed: cBusy
+                              ? null
+                              : () async {
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  final prevJobs = List<dynamic>.from(_jobs);
+                                  setState(() {
+                                    _busyJobIds.add(jid);
+                                    _jobs = _jobs.map((raw) {
+                                      if (raw is Map && raw['id']?.toString() == jid) {
+                                        return {...raw, 'status': 'accepted', 'driverId': AryDriverApi.currentUser?['id'] ?? 'me'};
+                                      }
+                                      return raw;
+                                    }).toList();
+                                  });
+                                  try {
+                                    await AryDriverApi.claimJob(jid);
+                                    unawaited(_refreshJobs());
+                                  } catch (e) {
+                                    if (mounted) {
+                                      setState(() => _jobs = prevJobs);
+                                      messenger.showSnackBar(
+                                        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                      );
+                                      unawaited(_refreshJobs());
+                                    }
+                                  } finally {
+                                    if (mounted) setState(() => _busyJobIds.remove(jid));
+                                  }
+                                },
+                          child: cBusy
+                              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                              : const Text('Claim'),
+                        );
+                      }),
                     ),
                   );
                 },

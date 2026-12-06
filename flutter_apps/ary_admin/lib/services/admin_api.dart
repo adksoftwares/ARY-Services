@@ -12,6 +12,8 @@ class AryAdminApi {
   static String? token;
   static Map<String, dynamic>? currentUser;
   static io.Socket? _socket;
+  static final http.Client _client = http.Client();
+  static const Duration _reqTimeout = Duration(seconds: 15);
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -54,13 +56,13 @@ class AryAdminApi {
     final uri = Uri.parse('$baseUrl$path');
     late final http.Response res;
     if (method == 'GET') {
-      res = await http.get(uri, headers: _headers);
+      res = await _client.get(uri, headers: _headers).timeout(_reqTimeout);
     } else if (method == 'POST') {
-      res = await http.post(uri, headers: _headers, body: body != null ? jsonEncode(body) : null);
+      res = await _client.post(uri, headers: _headers, body: body != null ? jsonEncode(body) : null).timeout(_reqTimeout);
     } else if (method == 'PATCH') {
-      res = await http.patch(uri, headers: _headers, body: body != null ? jsonEncode(body) : null);
+      res = await _client.patch(uri, headers: _headers, body: body != null ? jsonEncode(body) : null).timeout(_reqTimeout);
     } else if (method == 'DELETE') {
-      res = await http.delete(uri, headers: _headers);
+      res = await _client.delete(uri, headers: _headers).timeout(_reqTimeout);
     } else {
       throw Exception('Unsupported method $method');
     }
@@ -81,11 +83,11 @@ class AryAdminApi {
   }
 
   static Future<Map<String, dynamic>> login(String identifier, String password) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/auth/login'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
-    );
+    ).timeout(_reqTimeout);
     Map<String, dynamic> data = {};
     if (res.body.isNotEmpty) {
       try {

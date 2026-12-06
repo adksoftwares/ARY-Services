@@ -12,6 +12,8 @@ class AryCustomerApi {
   static String? token;
   static Map<String, dynamic>? currentUser;
   static io.Socket? _socket;
+  static final http.Client _client = http.Client();
+  static const Duration _reqTimeout = Duration(seconds: 15);
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -56,11 +58,11 @@ class AryCustomerApi {
   }
 
   static Future<Map<String, dynamic>> login(String identifier, String password) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/auth/login'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Login failed (${res.statusCode})');
@@ -87,11 +89,11 @@ class AryCustomerApi {
       'password': password,
     };
     if (email.trim().isNotEmpty) payload['email'] = email.trim();
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/auth/register'),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode(payload),
-    );
+    ).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Registration failed (${res.statusCode})');
@@ -136,7 +138,7 @@ class AryCustomerApi {
         params['lng'] = lng.toString();
       }
       final uri = Uri.parse('$baseUrl/api/geo/search').replace(queryParameters: params);
-      final res = await http.get(uri).timeout(const Duration(seconds: 4));
+      final res = await _client.get(uri).timeout(const Duration(seconds: 4));
       if (res.statusCode < 400 && res.body.isNotEmpty) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         for (final item in (data['results'] as List<dynamic>? ?? [])) {
@@ -156,7 +158,7 @@ class AryCustomerApi {
           'limit': '10',
           'lang': 'en',
         });
-        final res = await http.get(uri, headers: {'User-Agent': 'ARY-Customer-App/2.0'}).timeout(const Duration(seconds: 4));
+        final res = await _client.get(uri, headers: {'User-Agent': 'ARY-Customer-App/2.0'}).timeout(const Duration(seconds: 4));
         if (res.statusCode < 400 && res.body.isNotEmpty) {
           final data = jsonDecode(res.body) as Map<String, dynamic>;
           for (final feat in (data['features'] as List<dynamic>? ?? [])) {
@@ -198,7 +200,7 @@ class AryCustomerApi {
         'lat': lat.toString(),
         'lng': lng.toString(),
       });
-      final res = await http.get(uri).timeout(const Duration(seconds: 4));
+      final res = await _client.get(uri).timeout(const Duration(seconds: 4));
       if (res.statusCode < 400 && res.body.isNotEmpty) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final addr = data['address']?.toString().trim();
@@ -223,7 +225,7 @@ class AryCustomerApi {
       params['lng'] = lng.toString();
     }
     final uri = Uri.parse('$baseUrl/api/providers').replace(queryParameters: params.isEmpty ? null : params);
-    final res = await http.get(uri);
+    final res = await _client.get(uri).timeout(_reqTimeout);
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not load service providers');
@@ -251,11 +253,11 @@ class AryCustomerApi {
     };
     if (serviceId != null && serviceId.isNotEmpty) payload['serviceId'] = serviceId;
 
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/bookings'),
       headers: _headers,
       body: jsonEncode(payload),
-    );
+    ).timeout(_reqTimeout);
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not submit service booking');
@@ -265,18 +267,18 @@ class AryCustomerApi {
 
   static Future<List<dynamic>> fetchMyBookings() async {
     if (token == null || token!.isEmpty) return [];
-    final res = await http.get(Uri.parse('$baseUrl/api/bookings'), headers: _headers);
+    final res = await _client.get(Uri.parse('$baseUrl/api/bookings'), headers: _headers).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return (data['bookings'] as List<dynamic>?) ?? [];
   }
 
   static Future<void> cancelBooking(String bookingId) async {
-    final res = await http.patch(
+    final res = await _client.patch(
       Uri.parse('$baseUrl/api/bookings/$bookingId/cancel'),
       headers: _headers,
       body: jsonEncode({'reason': 'Customer cancelled via mobile app'}),
-    );
+    ).timeout(_reqTimeout);
     if (res.statusCode >= 400) {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       throw Exception(data['error'] ?? 'Could not cancel booking');
@@ -284,11 +286,11 @@ class AryCustomerApi {
   }
 
   static Future<void> submitBookingReview(String bookingId, int rating, String comment) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/reviews'),
       headers: _headers,
       body: jsonEncode({'bookingId': bookingId, 'rating': rating, 'comment': comment.trim()}),
-    );
+    ).timeout(_reqTimeout);
     if (res.statusCode >= 400) {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       throw Exception(data['error'] ?? 'Could not submit review');
@@ -297,7 +299,7 @@ class AryCustomerApi {
 
   // ── Grocery & Mart ────────────────────────────────────────────────────────
   static Future<List<dynamic>> fetchGroceryProducts() async {
-    final res = await http.get(Uri.parse('$baseUrl/api/grocery/products'));
+    final res = await _client.get(Uri.parse('$baseUrl/api/grocery/products')).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return (data['products'] as List<dynamic>?) ?? [];
@@ -309,7 +311,7 @@ class AryCustomerApi {
     required String phone,
     String notes = '',
   }) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/grocery/orders'),
       headers: _headers,
       body: jsonEncode({
@@ -319,7 +321,7 @@ class AryCustomerApi {
         'paymentMethod': 'cash_on_delivery',
         'notes': notes.trim(),
       }),
-    );
+    ).timeout(_reqTimeout);
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not place grocery order');
@@ -329,7 +331,7 @@ class AryCustomerApi {
 
   static Future<List<dynamic>> fetchMyGroceryOrders() async {
     if (token == null || token!.isEmpty) return [];
-    final res = await http.get(Uri.parse('$baseUrl/api/grocery/orders/mine'), headers: _headers);
+    final res = await _client.get(Uri.parse('$baseUrl/api/grocery/orders/mine'), headers: _headers).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return (data['orders'] as List<dynamic>?) ?? [];
@@ -355,7 +357,7 @@ class AryCustomerApi {
         if (promoCode.isNotEmpty) 'promoCode': promoCode,
       },
     );
-    final res = await http.get(uri);
+    final res = await _client.get(uri).timeout(_reqTimeout);
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not calculate fare');
@@ -367,7 +369,7 @@ class AryCustomerApi {
     final uri = Uri.parse('$baseUrl/api/mobility/nearby-drivers').replace(
       queryParameters: {'lat': lat.toString(), 'lng': lng.toString()},
     );
-    final res = await http.get(uri);
+    final res = await _client.get(uri).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return (data['drivers'] as List<dynamic>?) ?? [];
@@ -383,7 +385,7 @@ class AryCustomerApi {
     required String vehicleType,
     String promoCode = '',
   }) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/ride-trips'),
       headers: _headers,
       body: jsonEncode({
@@ -397,7 +399,7 @@ class AryCustomerApi {
         'passengerCount': 1,
         if (promoCode.isNotEmpty) 'promoCode': promoCode,
       }),
-    );
+    ).timeout(_reqTimeout);
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not request ride');
@@ -407,20 +409,20 @@ class AryCustomerApi {
 
   static Future<List<dynamic>> fetchMyJobs() async {
     if (token == null || token!.isEmpty) return [];
-    final res = await http.get(Uri.parse('$baseUrl/api/my-mobility-jobs'), headers: _headers);
+    final res = await _client.get(Uri.parse('$baseUrl/api/my-mobility-jobs'), headers: _headers).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     return (data['jobs'] as List<dynamic>?) ?? [];
   }
 
   static Future<void> cancelJob(String jobId, {String reason = ''}) async {
-    final res = await http.patch(
+    final res = await _client.patch(
       Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/cancel'),
       headers: _headers,
       body: jsonEncode({
         if (reason.trim().isNotEmpty) 'reason': reason.trim(),
       }),
-    );
+    ).timeout(_reqTimeout);
     if (res.statusCode >= 400) {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       throw Exception(data['error'] ?? 'Could not cancel ride');
@@ -428,11 +430,11 @@ class AryCustomerApi {
   }
 
   static Future<void> rateTrip(String jobId, int rating, String comment) async {
-    final res = await http.post(
+    final res = await _client.post(
       Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/rate'),
       headers: _headers,
       body: jsonEncode({'rating': rating, 'comment': comment}),
-    );
+    ).timeout(_reqTimeout);
     if (res.statusCode >= 400) {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       throw Exception(data['error'] ?? 'Could not submit rating');
