@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'screens/provider_tabs.dart';
 import 'services/provider_api.dart';
 
@@ -37,7 +38,35 @@ class ProviderShell extends StatefulWidget {
 }
 
 class _ProviderShellState extends State<ProviderShell> {
+  final List<int> _tabHistory = [];
+  DateTime? _lastBackAt;
   int _tabIndex = 0;
+
+  void _switchTab(int i) {
+    if (i == _tabIndex) return;
+    _tabHistory.add(_tabIndex);
+    setState(() => _tabIndex = i);
+  }
+
+  void _handleBack() {
+    if (_tabHistory.isNotEmpty) {
+      setState(() => _tabIndex = _tabHistory.removeLast());
+      return;
+    }
+    if (_tabIndex != 0) {
+      setState(() => _tabIndex = 0);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAt != null && now.difference(_lastBackAt!).inMilliseconds < 2000) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAt = now;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Press back again to exit ARY Provider'), duration: Duration(seconds: 2)),
+    );
+  }
   bool _loading = false;
   bool _isOnline = false;
   String _jobFilter = 'all';
@@ -438,7 +467,12 @@ class _ProviderShellState extends State<ProviderShell> {
   Widget build(BuildContext context) {
     final user = _provider.isNotEmpty ? _provider : (AryProviderApi.currentUser ?? {});
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
       appBar: AppBar(
         backgroundColor: kEmerald,
         foregroundColor: Colors.white,
@@ -508,7 +542,7 @@ class _ProviderShellState extends State<ProviderShell> {
           ? null
           : NavigationBar(
               selectedIndex: _tabIndex,
-              onDestinationSelected: (i) => setState(() => _tabIndex = i),
+              onDestinationSelected: _switchTab,
               destinations: const [
                 NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Pulse'),
                 NavigationDestination(icon: Icon(Icons.work_outline), selectedIcon: Icon(Icons.work), label: 'Jobs'),
@@ -517,6 +551,7 @@ class _ProviderShellState extends State<ProviderShell> {
                 NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Profile'),
               ],
             ),
+      ),
     );
   }
 

@@ -43,21 +43,33 @@ class RideScreen extends StatefulWidget {
   });
 
   @override
-  State<RideScreen> createState() => _RideScreenState();
+  State<RideScreen> createState() => RideScreenState();
 }
 
-class _RideScreenState extends State<RideScreen> {
+class RideScreenState extends State<RideScreen> {
   final MapController _mapController = MapController();
+  final DraggableScrollableController _sheetController = DraggableScrollableController();
+  final TextEditingController _pickupController = TextEditingController(text: 'Current GPS Location');
   final TextEditingController _destController = TextEditingController();
   final TextEditingController _promoController = TextEditingController();
+  final FocusNode _pickupFocus = FocusNode();
+  final FocusNode _destFocus = FocusNode();
 
   LatLng _pickupCoords = const LatLng(7.2906, 80.6337);
-  String _pickupLabel = 'Kandy City Center, Sri Lanka';
+  String _pickupLabel = 'Current GPS Location';
   LatLng? _dropoffCoords;
   String _selectedVehicle = 'tuk';
   String _appliedPromo = '';
   bool _busy = false;
   bool _estimating = false;
+
+  // 2-step search state + live map autocomplete
+  bool _isSearchingPlace = true;
+  String _editingField = 'dropoff'; // 'pickup' | 'dropoff'
+  bool _searchingGeo = false;
+  List<SriLankaPlace> _searchResults = [];
+  Timer? _searchDebounce;
+  int _searchSeq = 0;
 
   List<LatLng> _routePoints = [];
   List<dynamic> _vehicleQuotes = [];
@@ -68,6 +80,50 @@ class _RideScreenState extends State<RideScreen> {
   int? _liveDriverEta;
   Timer? _pollTimer;
 
+  /// Called by CustomerShell PopScope when Android Back is pressed inside Rides tab.
+  /// Returns true if an inner step was popped, false if already at Ride root.
+  bool handleBack() {
+    if (_activeJob != null) return false;
+    if (!_isSearchingPlace && _dropoffCoords != null) {
+      setState(() {
+        _isSearchingPlace = true;
+        _editingField = 'dropoff';
+      });
+      _animateSheet(0.76);
+      return true;
+    }
+    if (_dropoffCoords != null && _isSearchingPlace) {
+      // Clear active dropoff back to clean search list first, or exit search?
+      // Returning to clean destination picker clears current route if user hit Back from search after picking once.
+      FocusManager.instance.primaryFocus?.unfocus();
+      setState(() {
+        _dropoffCoords = null;
+        _routePoints = [];
+        _estimate = null;
+        _vehicleQuotes = [];
+        _destController.clear();
+        _searchResults = [];
+        _isSearchingPlace = true;
+        _editingField = 'dropoff';
+      });
+      _animateSheet(0.55);
+      return true;
+    }
+    return false;
+  }
+
+  void _animateSheet(double size) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_sheetController.isAttached) {
+        _sheetController.animateTo(
+          size,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -76,6 +132,7 @@ class _RideScreenState extends State<RideScreen> {
     }
     if (widget.initialDestinationCoords != null) {
       _dropoffCoords = widget.initialDestinationCoords;
+      _isSearchingPlace = false;
     }
     _initGps();
     _loadNearbyDrivers();
@@ -91,10 +148,43 @@ class _RideScreenState extends State<RideScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant RideScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialDestinationCoords != oldWidget.initialDestinationCoords ||
+        widget.initialDestinationLabel != oldWidget.initialDestinationLabel) {
+      if (widget.initialDestinationCoords != null) {
+        setState(() {
+          _destController.text = widget.initialDestinationLabel ?? '';
+          _dropoffCoords = widget.initialDestinationCoords;
+          _isSearchingPlace = false;
+        });
+        _animateSheet(0.50);
+        _loadFareEstimate();
+      } else {
+        setState(() {
+          _dropoffCoords = null;
+          _routePoints = [];
+          _estimate = null;
+          _vehicleQuotes = [];
+          _destController.clear();
+          _isSearchingPlace = true;
+          _editingField = 'dropoff';
+        });
+        _animateSheet(0.55);
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _pollTimer?.cancel();
+    _searchDebounce?.cancel();
+    _sheetController.dispose();
+    _pickupController.dispose();
     _destController.dispose();
     _promoController.dispose();
+    _pickupFocus.dispose();
+    _destFocus.dispose();
     AryCustomerApi.disconnectSocket();
     super.dispose();
   }
@@ -110,13 +200,26 @@ class _RideScreenState extends State<RideScreen> {
         locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8)),
       );
       if (!mounted) return;
+      final coords = LatLng(pos.latitude, pos.longitude);
       setState(() {
-        _pickupCoords = LatLng(pos.latitude, pos.longitude);
+        _pickupCoords = coords;
         _pickupLabel = 'Current GPS (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})';
+        _pickupController.text = _pickupLabel;
       });
-      _mapController.move(_pickupCoords, 15.0);
+      _mapController.move(coords, 15.0);
       _loadNearbyDrivers();
       if (_dropoffCoords != null) _loadFareEstimate();
+
+      // Resolve friendly Sri Lanka place name in background
+      final placeName = await AryCustomerApi.reverseGeocode(pos.latitude, pos.longitude);
+      if (mounted && placeName != null && placeName.isNotEmpty) {
+        setState(() {
+          _pickupLabel = placeName;
+          if (!_pickupFocus.hasFocus) {
+            _pickupController.text = placeName;
+          }
+        });
+      }
     } catch (_) {}
   }
 
@@ -167,6 +270,76 @@ class _RideScreenState extends State<RideScreen> {
     }
   }
 
+  void _onSearchQueryChanged(String field, String value) {
+    _searchDebounce?.cancel();
+    setState(() {
+      _editingField = field;
+      _isSearchingPlace = true;
+    });
+
+    final trimmed = value.trim();
+    if (trimmed.length < 2) {
+      setState(() {
+        _searchResults = [];
+        _searchingGeo = false;
+      });
+      return;
+    }
+
+    setState(() => _searchingGeo = true);
+    final reqSeq = ++_searchSeq;
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
+      final raw = await AryCustomerApi.searchLocations(
+        trimmed,
+        lat: _pickupCoords.latitude,
+        lng: _pickupCoords.longitude,
+      );
+      if (!mounted || reqSeq != _searchSeq) return;
+      final mapped = raw
+          .map((m) => SriLankaPlace(
+                m['name'].toString(),
+                m['displayName'].toString(),
+                (m['lat'] as num).toDouble(),
+                (m['lng'] as num).toDouble(),
+              ))
+          .toList();
+      setState(() {
+        _searchResults = mapped;
+        _searchingGeo = false;
+      });
+    });
+  }
+
+  Future<void> _selectPlace(SriLankaPlace place) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (_editingField == 'pickup') {
+      setState(() {
+        _pickupLabel = place.name;
+        _pickupController.text = place.name;
+        _pickupCoords = LatLng(place.lat, place.lng);
+        _searchResults = [];
+        _isSearchingPlace = _dropoffCoords == null;
+        _editingField = 'dropoff';
+      });
+      _mapController.move(_pickupCoords, 15.0);
+      _loadNearbyDrivers();
+      if (_dropoffCoords != null) {
+        _animateSheet(0.50);
+        await _loadFareEstimate();
+      }
+      return;
+    }
+
+    setState(() {
+      _destController.text = place.name;
+      _dropoffCoords = LatLng(place.lat, place.lng);
+      _searchResults = [];
+      _isSearchingPlace = false;
+    });
+    _animateSheet(0.50);
+    await _loadFareEstimate();
+  }
+
   Future<void> _loadFareEstimate() async {
     if (_dropoffCoords == null) return;
     setState(() => _estimating = true);
@@ -203,14 +376,6 @@ class _RideScreenState extends State<RideScreen> {
     if (_dropoffCoords == null) return;
     final bounds = LatLngBounds.fromPoints([_pickupCoords, _dropoffCoords!, ..._routePoints]);
     _mapController.fitCamera(CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.fromLTRB(48, 80, 48, 340)));
-  }
-
-  Future<void> _selectQuickPlace(SriLankaPlace place) async {
-    setState(() {
-      _destController.text = place.name;
-      _dropoffCoords = LatLng(place.lat, place.lng);
-    });
-    await _loadFareEstimate();
   }
 
   Future<void> _bookRide() async {
@@ -251,6 +416,7 @@ class _RideScreenState extends State<RideScreen> {
         ? LatLng((_liveDriverLoc!['lat'] as num).toDouble(), (_liveDriverLoc!['lng'] as num).toDouble())
         : null;
     final driverHeadingDeg = (_liveDriverLoc?['heading'] as num?)?.toDouble() ?? 0.0;
+    final showSearchStep = _dropoffCoords == null || _isSearchingPlace;
 
     return Stack(
       children: [
@@ -259,12 +425,20 @@ class _RideScreenState extends State<RideScreen> {
           options: MapOptions(
             initialCenter: _pickupCoords,
             initialZoom: 14.2,
-            onTap: (_, point) {
+            onTap: (_, point) async {
+              FocusManager.instance.primaryFocus?.unfocus();
+              final fallbackLabel = 'Pinned (${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)})';
               setState(() {
                 _dropoffCoords = point;
-                _destController.text = 'Pinned (${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)})';
+                _destController.text = fallbackLabel;
+                _isSearchingPlace = false;
               });
+              _animateSheet(0.50);
               _loadFareEstimate();
+              final addr = await AryCustomerApi.reverseGeocode(point.latitude, point.longitude);
+              if (mounted && addr != null && addr.isNotEmpty) {
+                setState(() => _destController.text = addr);
+              }
             },
           ),
           children: [
@@ -382,10 +556,15 @@ class _RideScreenState extends State<RideScreen> {
         ),
 
         DraggableScrollableSheet(
-          initialChildSize: 0.48,
-          minChildSize: 0.22,
-          maxChildSize: 0.85,
+          controller: _sheetController,
+          initialChildSize: _dropoffCoords == null ? 0.54 : 0.50,
+          minChildSize: 0.24,
+          maxChildSize: 0.88,
           builder: (context, scrollController) {
+            final suggestions = _searchResults.isNotEmpty || (_editingField == 'dropoff' ? _destController.text.trim().length >= 2 : _pickupController.text.trim().length >= 2)
+                ? _searchResults
+                : kSriLankaQuickPlaces;
+
             return Container(
               decoration: const BoxDecoration(
                 color: Colors.white,
@@ -400,7 +579,7 @@ class _RideScreenState extends State<RideScreen> {
                     child: Container(
                       width: 44,
                       height: 5,
-                      margin: const EdgeInsets.only(bottom: 12),
+                      margin: const EdgeInsets.only(bottom: 10),
                       decoration: BoxDecoration(color: Colors.grey.shade300, borderRadius: BorderRadius.circular(99)),
                     ),
                   ),
@@ -408,11 +587,26 @@ class _RideScreenState extends State<RideScreen> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Text(
-                          _dropoffCoords == null ? 'Where to?' : 'Confirm Your Ride',
-                          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                        Row(
+                          children: [
+                            if (!showSearchStep || _dropoffCoords != null)
+                              IconButton(
+                                icon: const Icon(Icons.arrow_back),
+                                tooltip: 'Previous step',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                onPressed: () => handleBack(),
+                              ),
+                            if (!showSearchStep || _dropoffCoords != null) const SizedBox(width: 8),
+                            Text(
+                              showSearchStep
+                                  ? (_editingField == 'pickup' ? 'Pickup Location' : 'Where to?')
+                                  : 'Confirm Your Ride',
+                              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                            ),
+                          ],
                         ),
-                        if (_estimate != null)
+                        if (!showSearchStep && _estimate != null)
                           Chip(
                             label: Text('${_estimate!['distanceKm']} km · ~${_estimate!['etaMinutes']}m'),
                             backgroundColor: const Color(0xFFDCFCE7),
@@ -436,7 +630,29 @@ class _RideScreenState extends State<RideScreen> {
                             children: [
                               const Icon(Icons.circle, size: 10, color: Color(0xFF15803D)),
                               const SizedBox(width: 8),
-                              Expanded(child: Text(_pickupLabel, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+                              Expanded(
+                                child: TextField(
+                                  controller: _pickupController,
+                                  focusNode: _pickupFocus,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                                  decoration: const InputDecoration.collapsed(hintText: 'Search pickup location'),
+                                  onTap: () {
+                                    setState(() {
+                                      _editingField = 'pickup';
+                                      _isSearchingPlace = true;
+                                    });
+                                    _animateSheet(0.78);
+                                  },
+                                  onChanged: (v) => _onSearchQueryChanged('pickup', v),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.my_location, size: 18, color: Color(0xFF15803D)),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                tooltip: 'Use current GPS',
+                                onPressed: _initGps,
+                              ),
                             ],
                           ),
                           const Divider(height: 16),
@@ -447,31 +663,86 @@ class _RideScreenState extends State<RideScreen> {
                               Expanded(
                                 child: TextField(
                                   controller: _destController,
-                                  decoration: const InputDecoration.collapsed(hintText: 'Search or tap destination on map'),
+                                  focusNode: _destFocus,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                                  decoration: const InputDecoration.collapsed(hintText: 'Search any street, school, kovil or town...'),
+                                  onTap: () {
+                                    setState(() {
+                                      _editingField = 'dropoff';
+                                      _isSearchingPlace = true;
+                                    });
+                                    _animateSheet(0.78);
+                                  },
+                                  onChanged: (v) => _onSearchQueryChanged('dropoff', v),
                                 ),
                               ),
+                              if (_destController.text.isNotEmpty)
+                                IconButton(
+                                  icon: const Icon(Icons.close, size: 18, color: Colors.black45),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                  onPressed: () {
+                                    setState(() {
+                                      _destController.clear();
+                                      _searchResults = [];
+                                      _isSearchingPlace = true;
+                                      _editingField = 'dropoff';
+                                    });
+                                    _destFocus.requestFocus();
+                                  },
+                                ),
                             ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    if (_dropoffCoords == null)
-                      ...kSriLankaQuickPlaces.map(
-                        (place) => ListTile(
+                    if (_searchingGeo) ...[
+                      const SizedBox(height: 8),
+                      const LinearProgressIndicator(minHeight: 2),
+                    ],
+                    const SizedBox(height: 10),
+                    if (showSearchStep) ...[
+                      if (_editingField == 'pickup')
+                        ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
                           leading: const CircleAvatar(
-                            backgroundColor: Color(0xFFF1F5F9),
-                            child: Icon(Icons.location_on, color: Color(0xFF15803D), size: 18),
+                            backgroundColor: Color(0xFFDCFCE7),
+                            child: Icon(Icons.my_location, color: Color(0xFF15803D), size: 18),
                           ),
-                          title: Text(place.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                          subtitle: Text(place.subtitle),
-                          trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-                          onTap: () => _selectQuickPlace(place),
+                          title: const Text('Use My Current GPS Location', style: TextStyle(fontWeight: FontWeight.w700)),
+                          onTap: () async {
+                            await _initGps();
+                            setState(() {
+                              _isSearchingPlace = _dropoffCoords == null;
+                              _editingField = 'dropoff';
+                            });
+                          },
                         ),
-                      )
-                    else ...[
+                      if (suggestions.isEmpty && !_searchingGeo)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 18),
+                          child: Text(
+                            'No places matched that spelling. Try nearby road, town or tap directly on the map.',
+                            style: TextStyle(color: Colors.black54, fontSize: 13),
+                          ),
+                        )
+                      else
+                        ...suggestions.map(
+                          (place) => ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const CircleAvatar(
+                              backgroundColor: Color(0xFFF1F5F9),
+                              child: Icon(Icons.location_on, color: Color(0xFF15803D), size: 18),
+                            ),
+                            title: Text(place.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text(place.subtitle, maxLines: 2, overflow: TextOverflow.ellipsis),
+                            trailing: const Icon(Icons.north_west, size: 15, color: Colors.black45),
+                            onTap: () => _selectPlace(place),
+                          ),
+                        ),
+                    ] else ...[
                       SizedBox(
                         height: 120,
                         child: ListView.separated(

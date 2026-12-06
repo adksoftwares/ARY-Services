@@ -168,13 +168,14 @@ function setBoundedCache(cache, key, value, maxEntries = 400) {
   cache.set(key, value);
 }
 
-async function searchGooglePlaces(cleanQuery, limit = 8) {
+async function searchGooglePlaces(cleanQuery, limit = 10, bias = null) {
   const apiKey = String(process.env.GOOGLE_MAPS_API_KEY || '').trim();
   if (!apiKey) return [];
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3500);
-    const acUrl = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(cleanQuery)}&components=country:lk&key=${encodeURIComponent(apiKey)}`;
+    const locationBias = bias ? `&location=${bias.lat},${bias.lng}&radius=50000` : '';
+    const acUrl = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(cleanQuery)}&components=country:lk${locationBias}&key=${encodeURIComponent(apiKey)}`;
     const acRes = await fetch(acUrl, { signal: controller.signal });
     clearTimeout(timeout);
     if (!acRes.ok) return [];
@@ -242,95 +243,48 @@ async function reverseGoogleGeocode(latitude, longitude) {
   }
 }
 
-export async function searchSriLankaLocations(query, limit = 8) {
+export async function searchSriLankaLocations(query, limit = 10, bias = null) {
   const clean = String(query || '').trim();
   if (!clean || clean.length < 2) return [];
 
-  const cacheKey = clean.toLowerCase();
+  const hasBias = bias && Number.isFinite(Number(bias.lat)) && Number.isFinite(Number(bias.lng));
+  const biasLat = hasBias ? Number(bias.lat) : 7.8731;
+  const biasLng = hasBias ? Number(bias.lng) : 80.7718;
+  const cacheKey = `${clean.toLowerCase()}@${hasBias ? `${biasLat.toFixed(1)},${biasLng.toFixed(1)}` : 'lk'}`;
   if (geoSearchCache.has(cacheKey)) {
     return geoSearchCache.get(cacheKey);
   }
 
   // 0. If GOOGLE_MAPS_API_KEY is configured, use Google Maps Places Autocomplete first
-  const googleResults = await searchGooglePlaces(clean, limit);
+  const googleResults = await searchGooglePlaces(clean, limit, hasBias ? { lat: biasLat, lng: biasLng } : null);
   if (googleResults.length > 0) {
     setBoundedCache(geoSearchCache, cacheKey, googleResults);
     return googleResults;
   }
 
-  // 1. Search OpenStreetMap Nominatim with Sri Lanka boundary & country filter
-  try {
-    const url = 'https://nominatim.openstreetmap.org/search?format=json&q=' + encodeURIComponent(clean) + '&countrycodes=lk&limit=' + limit + '&addressdetails=1';
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { 'User-Agent': 'ARY-Services-Platform/2.0' }
-    });
-    clearTimeout(timeout);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        const results = data.map(item => {
-          const addr = item.address || {};
-          const name = item.display_name.split(',')[0].trim();
-          const suburb = addr.suburb || addr.neighbourhood || addr.village || addr.quarter || '';
-          const city = addr.city || addr.town || addr.municipality || '';
-          const district = addr.state_district || addr.county || '';
-          const province = addr.state || '';
-          const postcode = addr.postcode || '';
-
-          const displayParts = [name, suburb, city, district, province].filter(Boolean);
-          const cleanDisplayName = [...new Set(displayParts)].join(', ');
-
-          return {
-            id: String(item.place_id || Math.random()),
-            name: name || item.display_name,
-            displayName: cleanDisplayName || item.display_name,
-            suburb,
-            city: city || district,
-            district,
-            province,
-            postcode,
-            lat: parseFloat(item.lat),
-            lng: parseFloat(item.lon),
-            source: 'map_search',
-            type: item.type || 'place'
-          };
-        });
-
-        setBoundedCache(geoSearchCache, cacheKey, results);
-        return results;
-      }
-    }
-  } catch (err) {
-    console.warn('Nominatim search warning:', err.message);
-  }
-
-  // 1b. Photon (OSM prefix-autocomplete) fallback scoped around Sri Lanka
-  try {
-    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&lat=7.8731&lon=80.7718&limit=${limit}&lang=en`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-    const res = await fetch(photonUrl, {
-      signal: controller.signal,
-      headers: { 'User-Agent': 'ARY-Services-Platform/2.0' }
-    });
-    clearTimeout(timeout);
-    if (res.ok) {
+  // 1. Run Photon (fast prefix autocomplete) + OpenStreetMap Nominatim in parallel biased to Sri Lanka / GPS
+  const fetchPhoton = async () => {
+    try {
+      const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(clean)}&lat=${biasLat}&lon=${biasLng}&limit=${limit}&lang=en`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(photonUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'ARY-Services-Platform/2.0' }
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return [];
       const payload = await res.json();
       const features = Array.isArray(payload?.features) ? payload.features : [];
-      const lkFeatures = features.filter(f => {
-        const cc = String(f?.properties?.countrycode || '').toUpperCase();
-        const coords = f?.geometry?.coordinates;
-        if (cc === 'LK') return true;
-        if (!Array.isArray(coords) || coords.length < 2) return false;
-        const [lng, lat] = coords;
-        return lat >= 5.8 && lat <= 10.1 && lng >= 79.4 && lng <= 82.1;
-      });
-      if (lkFeatures.length > 0) {
-        const results = lkFeatures.slice(0, limit).map((f, idx) => {
+      return features
+        .filter(f => {
+          const cc = String(f?.properties?.countrycode || '').toUpperCase();
+          const coords = f?.geometry?.coordinates;
+          if (!Array.isArray(coords) || coords.length < 2) return false;
+          const [lng, lat] = coords;
+          return cc === 'LK' || (lat >= 5.8 && lat <= 10.1 && lng >= 79.4 && lng <= 82.2);
+        })
+        .map((f, idx) => {
           const p = f.properties || {};
           const [lng, lat] = f.geometry.coordinates;
           const primaryName = p.name || p.street || p.locality || p.city || clean;
@@ -349,12 +303,74 @@ export async function searchSriLankaLocations(query, limit = 8) {
             type: p.osm_value || 'place'
           };
         });
-        setBoundedCache(geoSearchCache, cacheKey, results);
-        return results;
-      }
+    } catch (err) {
+      console.warn('Photon search warning:', err.message);
+      return [];
     }
-  } catch (err) {
-    console.warn('Photon search warning:', err.message);
+  };
+
+  const fetchNominatim = async () => {
+    try {
+      const viewbox = hasBias
+        ? `&viewbox=${(biasLng - 0.6).toFixed(3)},${(biasLat + 0.6).toFixed(3)},${(biasLng + 0.6).toFixed(3)},${(biasLat - 0.6).toFixed(3)}`
+        : '';
+      const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(clean)}&countrycodes=lk&limit=${limit}&addressdetails=1${viewbox}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'ARY-Services-Platform/2.0' }
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!Array.isArray(data)) return [];
+      return data.map(item => {
+        const addr = item.address || {};
+        const name = item.display_name.split(',')[0].trim();
+        const suburb = addr.suburb || addr.neighbourhood || addr.village || addr.quarter || '';
+        const city = addr.city || addr.town || addr.municipality || '';
+        const district = addr.state_district || addr.county || '';
+        const province = addr.state || '';
+        const postcode = addr.postcode || '';
+        const displayParts = [name, suburb, city, district, province].filter(Boolean);
+        const cleanDisplayName = [...new Set(displayParts)].join(', ');
+        return {
+          id: String(item.place_id || Math.random()),
+          name: name || item.display_name,
+          displayName: cleanDisplayName || item.display_name,
+          suburb,
+          city: city || district,
+          district,
+          province,
+          postcode,
+          lat: parseFloat(item.lat),
+          lng: parseFloat(item.lon),
+          source: 'map_search',
+          type: item.type || 'place'
+        };
+      });
+    } catch (err) {
+      console.warn('Nominatim search warning:', err.message);
+      return [];
+    }
+  };
+
+  const [photonRes, nominatimRes] = await Promise.all([fetchPhoton(), fetchNominatim()]);
+  const merged = [];
+  const seen = new Set();
+  for (const item of [...photonRes, ...nominatimRes]) {
+    if (!Number.isFinite(item.lat) || !Number.isFinite(item.lng)) continue;
+    const key = `${item.name.toLowerCase()}@${item.lat.toFixed(3)},${item.lng.toFixed(3)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+    if (merged.length >= limit) break;
+  }
+
+  if (merged.length > 0) {
+    setBoundedCache(geoSearchCache, cacheKey, merged);
+    return merged;
   }
 
   // 2. Fallback to regional coordinates database

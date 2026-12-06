@@ -90,6 +90,112 @@ class AryCustomerApi {
     return data;
   }
 
+  // ── Location Autocomplete & Reverse Geocoding ─────────────────────────────
+  static Future<List<Map<String, dynamic>>> searchLocations(
+    String query, {
+    double? lat,
+    double? lng,
+  }) async {
+    final clean = query.trim();
+    if (clean.length < 2) return [];
+    final results = <Map<String, dynamic>>[];
+    final seen = <String>{};
+
+    void addItem(Map<String, dynamic> item) {
+      final pLat = (item['lat'] as num?)?.toDouble();
+      final pLng = (item['lng'] as num?)?.toDouble();
+      final name = (item['name'] ?? item['displayName'] ?? '').toString().trim();
+      if (pLat == null || pLng == null || name.isEmpty) return;
+      final key = '${name.toLowerCase()}@${pLat.toStringAsFixed(3)},${pLng.toStringAsFixed(3)}';
+      if (seen.add(key)) {
+        results.add({
+          'name': name,
+          'displayName': (item['displayName'] ?? name).toString(),
+          'lat': pLat,
+          'lng': pLng,
+        });
+      }
+    }
+
+    try {
+      final params = <String, String>{'q': clean};
+      if (lat != null && lng != null) {
+        params['lat'] = lat.toString();
+        params['lng'] = lng.toString();
+      }
+      final uri = Uri.parse('$baseUrl/api/geo/search').replace(queryParameters: params);
+      final res = await http.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode < 400 && res.body.isNotEmpty) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        for (final item in (data['results'] as List<dynamic>? ?? [])) {
+          if (item is Map) addItem(Map<String, dynamic>.from(item));
+        }
+      }
+    } catch (_) {}
+
+    if (results.length < 4) {
+      try {
+        final bLat = lat ?? 7.8731;
+        final bLng = lng ?? 80.7718;
+        final uri = Uri.parse('https://photon.komoot.io/api/').replace(queryParameters: {
+          'q': clean,
+          'lat': bLat.toString(),
+          'lon': bLng.toString(),
+          'limit': '10',
+          'lang': 'en',
+        });
+        final res = await http.get(uri, headers: {'User-Agent': 'ARY-Customer-App/2.0'}).timeout(const Duration(seconds: 4));
+        if (res.statusCode < 400 && res.body.isNotEmpty) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          for (final feat in (data['features'] as List<dynamic>? ?? [])) {
+            if (feat is! Map) continue;
+            final props = (feat['properties'] as Map?) ?? {};
+            final coords = (feat['geometry'] as Map?)?['coordinates'] as List<dynamic>?;
+            if (coords == null || coords.length < 2) continue;
+            final fLng = (coords[0] as num?)?.toDouble();
+            final fLat = (coords[1] as num?)?.toDouble();
+            if (fLat == null || fLng == null) continue;
+            final cc = (props['countrycode'] ?? '').toString().toUpperCase();
+            final inLk = cc == 'LK' || (fLat >= 5.8 && fLat <= 10.1 && fLng >= 79.4 && fLng <= 82.2);
+            if (!inLk) continue;
+            final primary = (props['name'] ?? props['street'] ?? props['locality'] ?? props['city'] ?? clean).toString();
+            final parts = <String>[
+              primary,
+              if ((props['street'] ?? '').toString().isNotEmpty && props['street'].toString() != primary) props['street'].toString(),
+              if ((props['district'] ?? props['locality'] ?? '').toString().isNotEmpty) (props['district'] ?? props['locality']).toString(),
+              if ((props['city'] ?? '').toString().isNotEmpty) props['city'].toString(),
+              if ((props['state'] ?? '').toString().isNotEmpty) props['state'].toString(),
+            ];
+            addItem({
+              'name': primary,
+              'displayName': parts.toSet().join(', '),
+              'lat': fLat,
+              'lng': fLng,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+
+    return results;
+  }
+
+  static Future<String?> reverseGeocode(double lat, double lng) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/geo/reverse').replace(queryParameters: {
+        'lat': lat.toString(),
+        'lng': lng.toString(),
+      });
+      final res = await http.get(uri).timeout(const Duration(seconds: 4));
+      if (res.statusCode < 400 && res.body.isNotEmpty) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final addr = data['address']?.toString().trim();
+        if (addr != null && addr.isNotEmpty) return addr;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   // ── Home & Verified Service Providers ──────────────────────────────────────
   static Future<List<dynamic>> fetchProviders({
     String category = 'all',

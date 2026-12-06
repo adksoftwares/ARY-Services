@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
@@ -42,6 +43,7 @@ class DriverCockpitScreen extends StatefulWidget {
 
 class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   final MapController _mapController = MapController();
+  DateTime? _lastBackAt;
   bool _online = false;
   bool _busy = false;
   LatLng _driverCoords = const LatLng(7.2906, 80.6337);
@@ -406,7 +408,21 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
 
     final offerJob = _activeOffer?['job'] as Map<String, dynamic>?;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final now = DateTime.now();
+        if (_lastBackAt != null && now.difference(_lastBackAt!).inMilliseconds < 2000) {
+          SystemNavigator.pop();
+          return;
+        }
+        _lastBackAt = now;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Press back again to exit ARY Driver'), duration: Duration(seconds: 2)),
+        );
+      },
+      child: Scaffold(
       appBar: AppBar(
         backgroundColor: const Color(0xFF0F172A),
         foregroundColor: Colors.white,
@@ -626,6 +642,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
               ),
             ),
         ],
+      ),
       ),
     );
   }

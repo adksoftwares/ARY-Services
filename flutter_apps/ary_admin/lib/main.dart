@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'screens/admin_tabs.dart';
 import 'services/admin_api.dart';
 
@@ -38,7 +39,35 @@ class AdminShell extends StatefulWidget {
 }
 
 class _AdminShellState extends State<AdminShell> {
+  final List<int> _tabHistory = [];
+  DateTime? _lastBackAt;
   int _tabIndex = 0;
+
+  void _switchTab(int i) {
+    if (i == _tabIndex) return;
+    _tabHistory.add(_tabIndex);
+    setState(() => _tabIndex = i);
+  }
+
+  void _handleBack() {
+    if (_tabHistory.isNotEmpty) {
+      setState(() => _tabIndex = _tabHistory.removeLast());
+      return;
+    }
+    if (_tabIndex != 0) {
+      setState(() => _tabIndex = 0);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAt != null && now.difference(_lastBackAt!).inMilliseconds < 2000) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAt = now;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Press back again to exit ARY Admin'), duration: Duration(seconds: 2)),
+    );
+  }
   bool _loading = false;
   String? _loadError;
 
@@ -294,7 +323,12 @@ class _AdminShellState extends State<AdminShell> {
   Widget build(BuildContext context) {
     final pendingQueueCount = _buildUnifiedQueue().where((i) => i['status'] == 'pending').length;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
       appBar: AppBar(
         backgroundColor: kAdminSlate,
         foregroundColor: Colors.white,
@@ -346,7 +380,7 @@ class _AdminShellState extends State<AdminShell> {
           ? null
           : NavigationBar(
               selectedIndex: _tabIndex,
-              onDestinationSelected: (i) => setState(() => _tabIndex = i),
+              onDestinationSelected: _switchTab,
               destinations: [
                 const NavigationDestination(icon: Icon(Icons.analytics_outlined), selectedIcon: Icon(Icons.analytics), label: 'Pulse'),
                 NavigationDestination(
@@ -363,6 +397,7 @@ class _AdminShellState extends State<AdminShell> {
                 const NavigationDestination(icon: Icon(Icons.group_outlined), selectedIcon: Icon(Icons.group), label: 'Users'),
               ],
             ),
+      ),
     );
   }
 

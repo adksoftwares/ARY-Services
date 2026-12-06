@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'screens/mart_screen.dart';
 import 'screens/ride_screen.dart';
@@ -40,6 +41,10 @@ class CustomerShell extends StatefulWidget {
 }
 
 class _CustomerShellState extends State<CustomerShell> {
+  final GlobalKey<RideScreenState> _rideKey = GlobalKey<RideScreenState>();
+  final List<int> _tabHistory = [];
+  DateTime? _lastBackAt;
+
   int _tabIndex = 0;
   String? _destLabel;
   LatLng? _destCoords;
@@ -63,6 +68,12 @@ class _CustomerShellState extends State<CustomerShell> {
     super.dispose();
   }
 
+  void _switchTab(int nextTab) {
+    if (nextTab == _tabIndex) return;
+    _tabHistory.add(_tabIndex);
+    setState(() => _tabIndex = nextTab);
+  }
+
   Future<void> _loadFeaturedProviders() async {
     setState(() => _loadingProviders = true);
     try {
@@ -75,6 +86,7 @@ class _CustomerShellState extends State<CustomerShell> {
   }
 
   void _openRides({SriLankaPlace? preset}) {
+    if (_tabIndex != 2) _tabHistory.add(_tabIndex);
     setState(() {
       _destLabel = preset?.name;
       _destCoords = preset != null ? LatLng(preset.lat, preset.lng) : null;
@@ -83,11 +95,38 @@ class _CustomerShellState extends State<CustomerShell> {
   }
 
   void _openServices({String category = 'all', String query = ''}) {
+    if (_tabIndex != 1) _tabHistory.add(_tabIndex);
     setState(() {
       _servicesCategory = category;
       _servicesQuery = query;
       _tabIndex = 1;
     });
+  }
+
+  void _handleSystemBack() {
+    if (_tabIndex == 2 && (_rideKey.currentState?.handleBack() ?? false)) {
+      return;
+    }
+    if (_tabHistory.isNotEmpty) {
+      setState(() => _tabIndex = _tabHistory.removeLast());
+      return;
+    }
+    if (_tabIndex != 0) {
+      setState(() => _tabIndex = 0);
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastBackAt != null && now.difference(_lastBackAt!).inMilliseconds < 2000) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAt = now;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Press back again to exit ARY Services'),
+        duration: Duration(seconds: 2),
+      ),
+    );
   }
 
   Future<void> _showLoginDialog() async {
@@ -255,46 +294,58 @@ class _CustomerShellState extends State<CustomerShell> {
   @override
   Widget build(BuildContext context) {
     final isSignedIn = AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty;
-    return Scaffold(
-      body: IndexedStack(
-        index: _tabIndex,
-        children: [
-          _buildHomeTab(isSignedIn),
-          ServicesScreen(
-            initialCategory: _servicesCategory,
-            initialQuery: _servicesQuery,
-            onRequireLogin: _showLoginDialog,
-            onBookingCreated: () => setState(() {
-              _activitySection = 0;
-              _tabIndex = 4;
-            }),
-          ),
-          RideScreen(
-            key: ValueKey('${_destLabel ?? 'none'}_${_destCoords?.latitude ?? 0}'),
-            onRequireLogin: _showLoginDialog,
-            initialDestinationLabel: _destLabel,
-            initialDestinationCoords: _destCoords,
-          ),
-          MartScreen(
-            onRequireLogin: _showLoginDialog,
-            onOrderPlaced: () => setState(() {
-              _activitySection = 2;
-              _tabIndex = 4;
-            }),
-          ),
-          _buildActivityTab(isSignedIn),
-        ],
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-          NavigationDestination(icon: Icon(Icons.handyman_outlined), selectedIcon: Icon(Icons.handyman), label: 'Services'),
-          NavigationDestination(icon: Icon(Icons.directions_car_outlined), selectedIcon: Icon(Icons.directions_car), label: 'Rides'),
-          NavigationDestination(icon: Icon(Icons.shopping_bag_outlined), selectedIcon: Icon(Icons.shopping_bag), label: 'Mart'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
-        ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleSystemBack();
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: _tabIndex,
+          children: [
+            _buildHomeTab(isSignedIn),
+            ServicesScreen(
+              initialCategory: _servicesCategory,
+              initialQuery: _servicesQuery,
+              onRequireLogin: _showLoginDialog,
+              onBookingCreated: () {
+                _tabHistory.add(_tabIndex);
+                setState(() {
+                  _activitySection = 0;
+                  _tabIndex = 4;
+                });
+              },
+            ),
+            RideScreen(
+              key: _rideKey,
+              onRequireLogin: _showLoginDialog,
+              initialDestinationLabel: _destLabel,
+              initialDestinationCoords: _destCoords,
+            ),
+            MartScreen(
+              onRequireLogin: _showLoginDialog,
+              onOrderPlaced: () {
+                _tabHistory.add(_tabIndex);
+                setState(() {
+                  _activitySection = 2;
+                  _tabIndex = 4;
+                });
+              },
+            ),
+            _buildActivityTab(isSignedIn),
+          ],
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tabIndex,
+          onDestinationSelected: _switchTab,
+          destinations: const [
+            NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+            NavigationDestination(icon: Icon(Icons.handyman_outlined), selectedIcon: Icon(Icons.handyman), label: 'Services'),
+            NavigationDestination(icon: Icon(Icons.directions_car_outlined), selectedIcon: Icon(Icons.directions_car), label: 'Rides'),
+            NavigationDestination(icon: Icon(Icons.shopping_bag_outlined), selectedIcon: Icon(Icons.shopping_bag), label: 'Mart'),
+            NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
+          ],
+        ),
       ),
     );
   }
@@ -372,7 +423,7 @@ class _CustomerShellState extends State<CustomerShell> {
                 _serviceTile('🔧', 'Services', 'Home & Care', () => _openServices(category: 'all')),
                 _serviceTile('🛺', 'Rides', 'Tuk · Bike · Car', () => _openRides()),
                 _serviceTile('🍔', 'Food', 'Shops & Meals', () => _openServices(category: 'food-shops')),
-                _serviceTile('🛒', 'Mart', 'Fresh groceries', () => setState(() => _tabIndex = 3)),
+                _serviceTile('🛒', 'Mart', 'Fresh groceries', () => _switchTab(3)),
               ],
             ),
             const SizedBox(height: 18),

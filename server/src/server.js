@@ -1259,7 +1259,10 @@ app.get('/api/providers', async (req, res) => {
 app.get('/api/geo/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
-    const results = await searchSriLankaLocations(q);
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const bias = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
+    const results = await searchSriLankaLocations(q, 10, bias);
     res.json({ results });
   } catch (err) {
     console.error('Geo search error:', err);
