@@ -1,0 +1,333 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+class AryProviderApi {
+  static const String baseUrl = String.fromEnvironment(
+    'ARY_API_BASE',
+    defaultValue: 'https://aryservices.adksoftwares.com',
+  );
+
+  static String? token;
+  static Map<String, dynamic>? currentUser;
+  static io.Socket? _socket;
+
+  static const Map<String, String> serviceCategories = {
+    'electrical-repair': 'Electrical Repair',
+    'plumbing': 'Plumbing',
+    'food-shops': 'Food Shops',
+    'grocery-products': 'Grocery Products',
+    'beauty-personal-care': 'Beauty & Personal Care',
+    'online-services': 'Online Services',
+    'other-services': 'Other Services',
+  };
+
+  static Map<String, String> get _headers => {
+        'Content-Type': 'application/json',
+        if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
+      };
+
+  static Future<void> restoreSession() async {
+    final prefs = await SharedPreferences.getInstance();
+    token = prefs.getString('ary_provider_token');
+    final raw = prefs.getString('ary_provider_user');
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        currentUser = jsonDecode(raw) as Map<String, dynamic>;
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> saveSession(String newToken, Map<String, dynamic> user) async {
+    token = newToken;
+    currentUser = user;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('ary_provider_token', newToken);
+    await prefs.setString('ary_provider_user', jsonEncode(user));
+  }
+
+  static Future<void> clearSession() async {
+    token = null;
+    currentUser = null;
+    disconnectSocket();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('ary_provider_token');
+    await prefs.remove('ary_provider_user');
+  }
+
+  static Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final uri = Uri.parse('$baseUrl$path');
+    late final http.Response res;
+    if (method == 'GET') {
+      res = await http.get(uri, headers: _headers);
+    } else if (method == 'POST') {
+      res = await http.post(uri, headers: _headers, body: body != null ? jsonEncode(body) : null);
+    } else if (method == 'PUT') {
+      res = await http.put(uri, headers: _headers, body: body != null ? jsonEncode(body) : null);
+    } else if (method == 'PATCH') {
+      res = await http.patch(uri, headers: _headers, body: body != null ? jsonEncode(body) : null);
+    } else if (method == 'DELETE') {
+      res = await http.delete(uri, headers: _headers);
+    } else {
+      throw Exception('Unsupported method $method');
+    }
+
+    Map<String, dynamic> data = {};
+    if (res.body.isNotEmpty) {
+      try {
+        final parsed = jsonDecode(res.body);
+        if (parsed is Map<String, dynamic>) {
+          data = parsed;
+        }
+      } catch (_) {}
+    }
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Request failed (${res.statusCode})');
+    }
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> login(String identifier, String password) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/auth/login'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'identifier': identifier.trim(), 'password': password}),
+    );
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Login failed');
+    }
+    final user = Map<String, dynamic>.from(data['user'] as Map);
+    final roles = (user['roles'] as List<dynamic>? ?? []).map((e) => e.toString()).toList();
+    if (user['accountType'] != 'provider' && !roles.contains('provider')) {
+      throw Exception('This account is not registered as an ARY Service Provider.');
+    }
+    await saveSession(data['token'] as String, user);
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> registerProvider({
+    required String fullName,
+    required String phone,
+    String email = '',
+    required String location,
+    required String category,
+    required String operatingMode,
+    required String nicNumber,
+    required String nsnNumber,
+    String baseCharge = '',
+    required String password,
+  }) async {
+    final payload = <String, dynamic>{
+      'accountType': 'provider',
+      'fullName': fullName.trim(),
+      'phone': phone.trim(),
+      'location': location.trim(),
+      'category': category,
+      'categoryName': serviceCategories[category] ?? 'General Services',
+      'operatingMode': operatingMode,
+      'nicNumber': nicNumber.trim(),
+      'nsnNumber': nsnNumber.trim(),
+      'password': password,
+    };
+    if (email.trim().isNotEmpty) payload['email'] = email.trim();
+    if (baseCharge.trim().isNotEmpty) payload['baseCharge'] = baseCharge.trim();
+
+    return _request('POST', '/api/auth/register', body: payload);
+  }
+
+  // ── Realtime Socket.IO ─────────────────────────────────────────────────────
+  static void connectSocket({required void Function() onRefresh}) {
+    disconnectSocket();
+    if (token == null || token!.isEmpty) return;
+
+    _socket = io.io(
+      baseUrl,
+      io.OptionBuilder()
+          .setTransports(['websocket', 'polling'])
+          .setAuth({'token': token})
+          .enableReconnection()
+          .build(),
+    );
+
+    const events = [
+      'booking:created',
+      'booking:status_updated',
+      'booking:quote_sent',
+      'booking:quote_decided',
+      'booking:reschedule_requested',
+      'booking:reschedule_decided',
+      'grocery:order_created',
+      'grocery:order_updated',
+      'provider:status_changed',
+    ];
+    for (final ev in events) {
+      _socket!.on(ev, (_) => onRefresh());
+    }
+  }
+
+  static void disconnectSocket() {
+    _socket?.dispose();
+    _socket = null;
+  }
+
+  // ── Provider Dashboard & Status ────────────────────────────────────────────
+  static Future<Map<String, dynamic>> fetchDashboard() => _request('GET', '/api/provider/dashboard');
+
+  static Future<Map<String, dynamic>> updateStatus({bool? isOnline, String? operatingMode}) {
+    return _request('PATCH', '/api/provider/status', body: {
+      'isOnline': ?isOnline,
+      'operatingMode': ?operatingMode,
+    });
+  }
+
+  // ── Jobs & Bookings ────────────────────────────────────────────────────────
+  static Future<List<dynamic>> fetchJobs({String status = 'all'}) async {
+    final q = status == 'all' ? '' : '?status=${Uri.encodeQueryComponent(status)}';
+    final data = await _request('GET', '/api/provider/jobs$q');
+    return (data['jobs'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<void> acceptJob(String id) =>
+      _request('POST', '/api/provider/jobs/${Uri.encodeComponent(id)}/accept');
+
+  static Future<void> declineJob(String id, {String reason = ''}) =>
+      _request('POST', '/api/provider/jobs/${Uri.encodeComponent(id)}/decline', body: {
+        if (reason.trim().isNotEmpty) 'reason': reason.trim(),
+      });
+
+  static Future<void> startJob(String id) =>
+      _request('POST', '/api/provider/jobs/${Uri.encodeComponent(id)}/start');
+
+  static Future<void> completeJob(String id) =>
+      _request('POST', '/api/provider/jobs/${Uri.encodeComponent(id)}/complete');
+
+  static Future<void> sendQuote(String id, int amount, String description) =>
+      _request('POST', '/api/bookings/${Uri.encodeComponent(id)}/quote', body: {
+        'amount': amount,
+        'description': description.trim(),
+      });
+
+  static Future<void> recordBookingCashPayment(String id, num amount) =>
+      _request('POST', '/api/bookings/${Uri.encodeComponent(id)}/cash-payment', body: {
+        'amount': amount,
+      });
+
+  static Future<void> decideReschedule(String id, String decision) =>
+      _request('PATCH', '/api/bookings/${Uri.encodeComponent(id)}/reschedule', body: {
+        'decision': decision,
+      });
+
+  // ── Mart / Grocery Orders & Inventory ──────────────────────────────────────
+  static Future<List<dynamic>> fetchMartOrders() async {
+    final data = await _request('GET', '/api/grocery/orders/provider');
+    return (data['orders'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<void> updateMartOrderStatus(String id, String status) =>
+      _request('PATCH', '/api/grocery/orders/${Uri.encodeComponent(id)}/status', body: {
+        'status': status,
+      });
+
+  static Future<void> recordMartCashPayment(String id, num amount) =>
+      _request('POST', '/api/grocery/orders/${Uri.encodeComponent(id)}/cash-payment', body: {
+        'amount': amount,
+      });
+
+  static Future<List<dynamic>> fetchMyProducts() async {
+    final data = await _request('GET', '/api/grocery/products/mine');
+    return (data['products'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<void> createProduct(Map<String, dynamic> payload) =>
+      _request('POST', '/api/grocery/products', body: payload);
+
+  static Future<void> updateProduct(String id, Map<String, dynamic> payload) =>
+      _request('PUT', '/api/grocery/products/${Uri.encodeComponent(id)}', body: payload);
+
+  static Future<void> deleteProduct(String id) =>
+      _request('DELETE', '/api/grocery/products/${Uri.encodeComponent(id)}');
+
+  // ── Wallet & Commission Settlements ────────────────────────────────────────
+  static Future<Map<String, dynamic>> fetchWallet() => _request('GET', '/api/provider/wallet');
+
+  static Future<Map<String, dynamic>> fetchCommissionAccount() =>
+      _request('GET', '/api/partner/commission-account');
+
+  static Future<Map<String, dynamic>> submitCommissionRemittance(int amount, String bankReference) =>
+      _request('POST', '/api/partner/commission-settlements', body: {
+        'amount': amount,
+        'bankReference': bankReference.trim(),
+      });
+
+  static Future<Map<String, dynamic>> fetchBankDetails() =>
+      _request('GET', '/api/providers/profile/bank-details');
+
+  static Future<Map<String, dynamic>> updateBankProfile({
+    String? baseCharge,
+    String? location,
+    String? bankName,
+    String? bankAccountName,
+    String? bankBranch,
+    String? bankAccount,
+  }) {
+    return _request('PATCH', '/api/providers/profile', body: {
+      'baseCharge': ?baseCharge,
+      'location': ?location,
+      'bankName': ?bankName,
+      'bankAccountName': ?bankAccountName,
+      'bankBranch': ?bankBranch,
+      if (bankAccount != null && bankAccount.isNotEmpty) 'bankAccount': bankAccount,
+    });
+  }
+
+  // ── Services, Reviews & Notifications ──────────────────────────────────────
+  static Future<Map<String, dynamic>> fetchServices() => _request('GET', '/api/provider/services');
+
+  static Future<void> updateServices({
+    List<String>? services,
+    String? baseCharge,
+    String? callOutFee,
+    String? operatingMode,
+  }) {
+    return _request('PUT', '/api/provider/services', body: {
+      'services': ?services,
+      'baseCharge': ?baseCharge,
+      'callOutFee': ?callOutFee,
+      'operatingMode': ?operatingMode,
+    });
+  }
+
+  static Future<void> requestExtraService({
+    required String categorySlug,
+    required String serviceName,
+    required String description,
+    required int baseCharge,
+  }) {
+    return _request('POST', '/api/providers/services', body: {
+      'categorySlug': categorySlug,
+      'serviceName': serviceName.trim(),
+      'description': description.trim(),
+      'baseCharge': baseCharge,
+    });
+  }
+
+  static Future<List<dynamic>> fetchMyServiceRequests() async {
+    final data = await _request('GET', '/api/providers/services/mine');
+    return (data['requests'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<Map<String, dynamic>> fetchReviews() => _request('GET', '/api/provider/reviews');
+
+  static Future<List<dynamic>> fetchNotifications() async {
+    final data = await _request('GET', '/api/notifications');
+    return (data['notifications'] as List<dynamic>?) ?? [];
+  }
+
+  static Future<void> markAllNotificationsRead() => _request('PATCH', '/api/notifications/read-all');
+}

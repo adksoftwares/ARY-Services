@@ -1,0 +1,773 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import '../services/admin_api.dart';
+
+const kAdminSlate = Color(0xFF0F172A);
+const kAdminRose = Color(0xFFE11D48);
+const kAdminEmerald = Color(0xFF174D3D);
+
+String formatLkr(dynamic value) {
+  final n = value is num ? value : num.tryParse(value?.toString() ?? '') ?? 0;
+  return 'LKR ${n.toStringAsFixed(n % 1 == 0 ? 0 : 2)}';
+}
+
+Widget adminStatusPill(String status) {
+  final s = status.toLowerCase();
+  Color bg = const Color(0xFFF1F5F9);
+  Color fg = const Color(0xFF475569);
+  if (['active', 'approved', 'verified', 'completed', 'paid', 'cash_collected', 'ready', 'delivered'].contains(s)) {
+    bg = const Color(0xFFDCFCE7);
+    fg = const Color(0xFF166534);
+  } else if (['pending', 'requested', 'in_progress', 'in_transit', 'assigned', 'picking_up', 'quoted'].contains(s)) {
+    bg = const Color(0xFFFEF3C7);
+    fg = const Color(0xFF92400E);
+  } else if (['rejected', 'suspended', 'cancelled', 'disputed', 'refunded'].contains(s)) {
+    bg = const Color(0xFFFEE2E2);
+    fg = const Color(0xFF991B1B);
+  }
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+    child: Text(
+      status.replaceAll('_', ' ').toUpperCase(),
+      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: fg, letterSpacing: 0.3),
+    ),
+  );
+}
+
+// ── LIVE FLEET DISPATCH MAP TAB ──────────────────────────────────────────────
+class AdminDispatchTab extends StatefulWidget {
+  const AdminDispatchTab({super.key});
+
+  @override
+  State<AdminDispatchTab> createState() => _AdminDispatchTabState();
+}
+
+class _AdminDispatchTabState extends State<AdminDispatchTab> {
+  final MapController _mapCtrl = MapController();
+  bool _loading = true;
+  bool _autoPoll = true;
+  Timer? _timer;
+  List<dynamic> _drivers = [];
+  List<dynamic> _activeJobs = [];
+  Map<String, dynamic> _summary = {};
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (_autoPoll && mounted) _load(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+    try {
+      final snap = await AryAdminApi.fetchDispatch();
+      if (!mounted) return;
+      setState(() {
+        _drivers = (snap['drivers'] as List<dynamic>?) ?? [];
+        _activeJobs = (snap['activeJobs'] as List<dynamic>?) ?? [];
+        _summary = Map<String, dynamic>.from((snap['summary'] as Map?) ?? {});
+      });
+    } catch (e) {
+      if (mounted && !silent) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted && !silent) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final driverMarkers = <Marker>[];
+    LatLng center = const LatLng(6.9271, 79.8612);
+    for (final d in _drivers) {
+      if (d is! Map) continue;
+      final lat = double.tryParse('${d['lat'] ?? ''}');
+      final lng = double.tryParse('${d['lng'] ?? ''}');
+      if (lat == null || lng == null || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+      final pos = LatLng(lat, lng);
+      center = pos;
+      driverMarkers.add(
+        Marker(
+          point: pos,
+          width: 44,
+          height: 44,
+          child: Tooltip(
+            message: d['driverName']?.toString() ?? 'Driver',
+            child: Container(
+              decoration: BoxDecoration(
+                color: kAdminEmerald,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2.5),
+                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6)],
+              ),
+              child: const Icon(Icons.two_wheeler, color: Colors.white, size: 20),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Row(
+            children: [
+              Expanded(child: _chipStat('Online Drivers', '${_summary['onlineDrivers'] ?? _drivers.length}', kAdminEmerald)),
+              const SizedBox(width: 8),
+              Expanded(child: _chipStat('Assigned Trips', '${_summary['assignedJobs'] ?? _activeJobs.length}', const Color(0xFF0369A1))),
+              const SizedBox(width: 8),
+              Expanded(child: _chipStat('Unassigned', '${_summary['unassignedJobs'] ?? 0}', kAdminRose)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Live Fleet Radar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              FilterChip(
+                label: Text(_autoPoll ? 'Auto 10s ON' : 'Paused'),
+                selected: _autoPoll,
+                onSelected: (v) => setState(() => _autoPoll = v),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 240,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: FlutterMap(
+                mapController: _mapCtrl,
+                options: MapOptions(initialCenter: center, initialZoom: driverMarkers.isEmpty ? 7.5 : 12.0),
+                children: [
+                  TileLayer(
+                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'com.aryservices.admin',
+                  ),
+                  MarkerLayer(markers: driverMarkers),
+                ],
+              ),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: const TextStyle(color: kAdminRose)),
+          ],
+          const SizedBox(height: 14),
+          Text('Active Trips (${_activeJobs.length})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          if (_loading && _activeJobs.isEmpty)
+            const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
+          else if (_activeJobs.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: const Text('No active ride/delivery dispatches right now.', style: TextStyle(color: Colors.black54)),
+            )
+          else
+            ..._activeJobs.map((j) {
+              final m = j as Map<String, dynamic>;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('${m['serviceType'] ?? 'Trip'} • ${m['customerName'] ?? 'Customer'}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                        adminStatusPill(m['status']?.toString() ?? 'requested'),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text('From: ${m['pickupAddress'] ?? '—'}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                    Text('To: ${m['dropoffAddress'] ?? '—'}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                    if (m['driverName'] != null)
+                      Text('Driver: ${m['driverName']}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kAdminEmerald)),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  Widget _chipStat(String label, String val, Color color) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(val, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
+          Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+// ── FINANCE, REMITTANCES & DISPUTES TAB ─────────────────────────────────────
+class AdminFinanceTab extends StatefulWidget {
+  final VoidCallback onChanged;
+  const AdminFinanceTab({super.key, required this.onChanged});
+
+  @override
+  State<AdminFinanceTab> createState() => _AdminFinanceTabState();
+}
+
+class _AdminFinanceTabState extends State<AdminFinanceTab> {
+  int _section = 0; // 0: Remittances, 1: Cash Ledger, 2: Payouts & Disputes
+  bool _loading = true;
+  List<dynamic> _settlements = [];
+  Map<String, dynamic> _cashSummary = {};
+  List<dynamic> _cashRecords = [];
+  Map<String, dynamic> _payoutPreview = {};
+  List<dynamic> _disputes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final res = await Future.wait([
+        AryAdminApi.fetchCommissionSettlements(),
+        AryAdminApi.fetchCashPayments(),
+        AryAdminApi.fetchPayoutPreview(),
+        AryAdminApi.fetchBookings(),
+      ]);
+      if (!mounted) return;
+      final sett = res[0] as Map<String, dynamic>;
+      final cash = res[1] as Map<String, dynamic>;
+      final pay = res[2] as Map<String, dynamic>;
+      final bookings = res[3] as List<dynamic>;
+      setState(() {
+        _settlements = (sett['requests'] as List<dynamic>?) ?? [];
+        _cashSummary = Map<String, dynamic>.from((cash['summary'] as Map?) ?? {});
+        _cashRecords = (cash['records'] as List<dynamic>?) ?? [];
+        _payoutPreview = pay;
+        _disputes = bookings.where((b) => b is Map && (b['status'] == 'disputed' || b['disputeStatus'] == 'opened')).toList();
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _reviewRemittance(String id, String decision) async {
+    try {
+      await AryAdminApi.reviewCommissionSettlement(id, decision);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(decision == 'approve' ? 'Remittance verified & marked paid' : 'Remittance rejected')),
+        );
+      }
+      await _load();
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
+    }
+  }
+
+  Future<void> _prepareBatch() async {
+    try {
+      final res = await AryAdminApi.preparePayoutManifest();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('CEFT Transfer Batch Prepared'),
+          content: Text(
+            'Batch ID: ${res['batchId']}\nEligible Providers: ${res['providerCount']}\nTotal Amount: ${formatLkr(res['totalPayoutAmount'])}',
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      }
+    }
+  }
+
+  Future<void> _arbitrate(String id, String action) async {
+    try {
+      await AryAdminApi.arbitrateBooking(id, action, 'Resolved via ARY Admin mobile');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dispute arbitrated')));
+      await _load();
+      widget.onChanged();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment(value: 0, label: Text('Remits')),
+                ButtonSegment(value: 1, label: Text('Cash')),
+                ButtonSegment(value: 2, label: Text('Payouts')),
+              ],
+              selected: {_section},
+              onSelectionChanged: (s) => setState(() => _section = s.first),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: _section == 0
+                      ? _buildRemittances()
+                      : _section == 1
+                          ? _buildCashLedger()
+                          : _buildPayoutsAndDisputes(),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRemittances() {
+    if (_settlements.isEmpty) {
+      return ListView(children: const [SizedBox(height: 90), Center(child: Text('No partner commission bank transfers yet.', style: TextStyle(color: Colors.black54)))]);
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: _settlements.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (_, i) {
+        final r = _settlements[i] as Map<String, dynamic>;
+        final status = r['status']?.toString() ?? 'pending';
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(child: Text(r['partnerName']?.toString() ?? 'Partner', style: const TextStyle(fontWeight: FontWeight.w800))),
+                  adminStatusPill(status),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text('${formatLkr(r['amount'])}  •  Ref: ${r['bankReference']}', style: const TextStyle(fontWeight: FontWeight.w700, color: kAdminEmerald)),
+              if (status == 'pending') ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: kAdminEmerald),
+                      onPressed: () => _reviewRemittance(r['id'].toString(), 'approve'),
+                      child: const Text('Verify & Paid'),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () => _reviewRemittance(r['id'].toString(), 'reject'),
+                      child: const Text('Reject'),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCashLedger() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: kAdminSlate, borderRadius: BorderRadius.circular(18)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('CASH COLLECTION SUMMARY', style: TextStyle(color: Colors.white60, fontSize: 11, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Text('Collected: ${formatLkr(_cashSummary['totalCollected'] ?? 0)}', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)),
+              Text(
+                'ARY Commission Collected: ${formatLkr(_cashSummary['superAdminCommissionCollected'] ?? 0)}  •  Pending: ${formatLkr(_cashSummary['totalPending'] ?? 0)}',
+                style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_cashRecords.isEmpty)
+          const Text('No cash records yet.', style: TextStyle(color: Colors.black54))
+        else
+          ..._cashRecords.take(25).map((rec) {
+            final m = rec as Map<String, dynamic>;
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(m['serviceType']?.toString() ?? 'Order', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${m['customerName']} → ${m['providerName']}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                      ],
+                    ),
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(formatLkr(m['amount'] ?? 0), style: const TextStyle(fontWeight: FontWeight.w800)),
+                      const SizedBox(height: 4),
+                      adminStatusPill(m['paymentStatus']?.toString() ?? 'pending'),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Widget _buildPayoutsAndDisputes() {
+    final candidates = (_payoutPreview['candidates'] as List<dynamic>?) ?? [];
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0xFFE2E8F0))),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Provider Wallet Payouts', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 4),
+              Text('Eligible: ${_payoutPreview['eligibleCount'] ?? 0} • Missing Bank: ${_payoutPreview['missingBankDetailsCount'] ?? 0}', style: const TextStyle(color: Colors.black54)),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kAdminSlate),
+                  onPressed: _prepareBatch,
+                  child: const Text('Prepare CEFT Transfer Batch'),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (candidates.isNotEmpty) ...[
+          const Text('Ready Wallet Balances', style: TextStyle(fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          ...candidates.map((c) {
+            final m = c as Map<String, dynamic>;
+            return ListTile(
+              tileColor: Colors.white,
+              title: Text(m['fullName']?.toString() ?? 'Provider'),
+              subtitle: Text('${m['bankName'] ?? 'No bank'} • ${m['accountNumber'] ?? ''}'),
+              trailing: Text(formatLkr(m['balance']), style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminEmerald)),
+            );
+          }),
+        ],
+        const SizedBox(height: 16),
+        Text('Open Disputes (${_disputes.length})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        if (_disputes.isEmpty)
+          const Text('No disputed bookings right now.', style: TextStyle(color: Colors.black54))
+        else
+          ..._disputes.map((d) {
+            final m = d as Map<String, dynamic>;
+            final id = m['id'].toString();
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFFCA5A5))),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${m['serviceName'] ?? 'Booking'} • ${formatLkr(m['baseAmount'])}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                  Text('${m['customerName']} vs ${m['providerName']}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      OutlinedButton(onPressed: () => _arbitrate(id, 'refund_customer'), child: const Text('Refund')),
+                      OutlinedButton(onPressed: () => _arbitrate(id, 'split_50_50'), child: const Text('50/50')),
+                      FilledButton(style: FilledButton.styleFrom(backgroundColor: kAdminEmerald), onPressed: () => _arbitrate(id, 'release_provider'), child: const Text('Release')),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+}
+
+// ── USERS, CONTROLS & AUDIT LOG TAB ──────────────────────────────────────────
+class AdminUsersTab extends StatefulWidget {
+  final List<dynamic> users;
+  final Future<void> Function() onRefresh;
+  final Future<void> Function() onSignOut;
+  const AdminUsersTab({super.key, required this.users, required this.onRefresh, required this.onSignOut});
+
+  @override
+  State<AdminUsersTab> createState() => _AdminUsersTabState();
+}
+
+class _AdminUsersTabState extends State<AdminUsersTab> {
+  String _query = '';
+  String _roleFilter = 'all';
+
+  Future<void> _showUserActions(Map<String, dynamic> u) async {
+    final id = u['id'].toString();
+    final name = u['fullName']?.toString() ?? 'Account';
+    final passCtrl = TextEditingController();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            Text('${u['accountType']} • ${u['phone'] ?? u['email'] ?? ''} • ${u['location'] ?? ''}', style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(backgroundColor: kAdminEmerald),
+                    onPressed: () async {
+                      await AryAdminApi.updateUserStatus(id, 'active');
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      await widget.onRefresh();
+                    },
+                    child: const Text('Activate'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () async {
+                      await AryAdminApi.updateUserStatus(id, 'suspended', reason: 'Admin suspension');
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      await widget.onRefresh();
+                    },
+                    child: const Text('Suspend'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: passCtrl,
+                    decoration: const InputDecoration(labelText: 'New Password (min 6 chars)', border: OutlineInputBorder()),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: kAdminSlate),
+                  onPressed: () async {
+                    if (passCtrl.text.trim().length < 6) return;
+                    final messenger = ScaffoldMessenger.of(context);
+                    await AryAdminApi.resetUserPassword(id, passCtrl.text.trim());
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx);
+                      messenger.showSnackBar(SnackBar(content: Text('Password reset for $name')));
+                    }
+                  },
+                  child: const Text('Reset'),
+                ),
+              ],
+            ),
+            if (u['accountType'] != 'admin') ...[
+              const SizedBox(height: 10),
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: kAdminRose),
+                onPressed: () async {
+                  await AryAdminApi.deleteUser(id);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  await widget.onRefresh();
+                },
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Delete Account Permanently'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAuditLog() async {
+    List<dynamic> events = [];
+    try {
+      events = await AryAdminApi.fetchAuditLog();
+    } catch (_) {}
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Admin Audit Log', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 8),
+            if (events.isEmpty)
+              const Padding(padding: EdgeInsets.all(24), child: Text('No audit events recorded yet.', style: TextStyle(color: Colors.black54)))
+            else
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: events.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final e = events[i] as Map<String, dynamic>;
+                    return ListTile(
+                      title: Text(e['action']?.toString() ?? 'Event', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                      subtitle: Text('${e['targetType'] ?? ''} • ${e['createdAt'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = widget.users.where((raw) {
+      if (raw is! Map) return false;
+      final roleMatch = _roleFilter == 'all' || raw['accountType'] == _roleFilter;
+      if (!roleMatch) return false;
+      if (_query.trim().isEmpty) return true;
+      final q = _query.trim().toLowerCase();
+      return '${raw['fullName'] ?? ''} ${raw['phone'] ?? ''} ${raw['email'] ?? ''} ${raw['nicNumber'] ?? ''}'.toLowerCase().contains(q);
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          child: TextField(
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search name, phone, email or NIC...',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (v) => setState(() => _query = v),
+          ),
+        ),
+        SizedBox(
+          height: 46,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            children: ['all', 'customer', 'provider', 'driver', 'admin'].map((r) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(r.toUpperCase()),
+                  selected: _roleFilter == r,
+                  onSelected: (_) => setState(() => _roleFilter = r),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: widget.onRefresh,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              children: [
+                ...filtered.map((raw) {
+                  final u = raw as Map<String, dynamic>;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      tileColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                      onTap: () => _showUserActions(u),
+                      title: Text(u['fullName']?.toString() ?? 'User', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: Text('${u['accountType']} • ${u['phone'] ?? u['email'] ?? ''}'),
+                      trailing: adminStatusPill(u['status']?.toString() ?? 'active'),
+                    ),
+                  );
+                }),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(onPressed: _openAuditLog, icon: const Icon(Icons.history), label: const Text('View Security Audit Log')),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(foregroundColor: kAdminRose),
+                  onPressed: widget.onSignOut,
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Sign Out Admin Console'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
