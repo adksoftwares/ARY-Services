@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/ary_api.dart';
 
@@ -33,6 +34,7 @@ class ServicesScreen extends StatefulWidget {
   final String initialQuery;
   final VoidCallback onRequireLogin;
   final VoidCallback? onBookingCreated;
+  final bool isActive;
 
   const ServicesScreen({
     super.key,
@@ -40,25 +42,43 @@ class ServicesScreen extends StatefulWidget {
     this.initialQuery = '',
     required this.onRequireLogin,
     this.onBookingCreated,
+    this.isActive = false,
   });
 
   @override
   State<ServicesScreen> createState() => _ServicesScreenState();
 }
 
-class _ServicesScreenState extends State<ServicesScreen> {
+class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   late String _selectedCategory;
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
+  Timer? _pollTimer;
   String? _error;
   List<dynamic> _providers = [];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _selectedCategory = widget.initialCategory;
     _searchController.text = widget.initialQuery;
     _loadProviders();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _foreground && widget.isActive) {
+        _loadProviders(silent: true);
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) {
+      _loadProviders(silent: true);
+    }
   }
 
   @override
@@ -68,30 +88,44 @@ class _ServicesScreenState extends State<ServicesScreen> {
       _selectedCategory = widget.initialCategory;
       _searchController.text = widget.initialQuery;
       _loadProviders();
+    } else if (widget.isActive && !oldWidget.isActive) {
+      _loadProviders(silent: true);
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadProviders() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _loadProviders({bool silent = false}) async {
+    if (silent && _syncing) return;
+    _syncing = true;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final list = await AryCustomerApi.fetchProviders(
         category: _selectedCategory,
         query: _searchController.text,
       );
-      if (mounted) setState(() => _providers = list);
+      if (mounted) {
+        setState(() {
+          _providers = list;
+          _error = null;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted && !silent) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 

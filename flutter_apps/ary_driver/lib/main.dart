@@ -41,11 +41,12 @@ class DriverCockpitScreen extends StatefulWidget {
   State<DriverCockpitScreen> createState() => _DriverCockpitScreenState();
 }
 
-class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
+class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsBindingObserver {
   final MapController _mapController = MapController();
   DateTime? _lastBackAt;
   bool _online = false;
   bool _busy = false;
+  bool _foreground = true;
   LatLng _driverCoords = const LatLng(7.2906, 80.6337);
   double _heading = 0;
 
@@ -62,13 +63,23 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (AryDriverApi.token != null && AryDriverApi.token!.isNotEmpty) {
       _connectDriverSystems();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && AryDriverApi.token != null && AryDriverApi.token!.isNotEmpty) {
+      _refreshJobs();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _offerTicker?.cancel();
     _pollTimer?.cancel();
     _gpsSub?.cancel();
@@ -93,8 +104,8 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> {
       onRideUpdated: (_) => _refreshJobs(),
     );
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted) _refreshJobs();
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && _foreground) _refreshJobs();
     });
     _refreshJobs();
   }

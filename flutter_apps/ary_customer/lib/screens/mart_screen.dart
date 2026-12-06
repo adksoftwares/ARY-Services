@@ -1,39 +1,78 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/ary_api.dart';
 
 class MartScreen extends StatefulWidget {
   final VoidCallback onRequireLogin;
   final VoidCallback? onOrderPlaced;
+  final bool isActive;
 
   const MartScreen({
     super.key,
     required this.onRequireLogin,
     this.onOrderPlaced,
+    this.isActive = false,
   });
 
   @override
   State<MartScreen> createState() => _MartScreenState();
 }
 
-class _MartScreenState extends State<MartScreen> {
+class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
   final Map<String, int> _cart = {};
   List<dynamic> _products = [];
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
+  Timer? _pollTimer;
   String _query = '';
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadProducts();
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && _foreground && widget.isActive) {
+        _loadProducts(silent: true);
+      }
+    });
   }
 
-  Future<void> _loadProducts() async {
-    setState(() => _loading = true);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) {
+      _loadProducts(silent: true);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant MartScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _loadProducts(silent: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadProducts({bool silent = false}) async {
+    if (silent && _syncing) return;
+    _syncing = true;
+    if (!silent) setState(() => _loading = true);
     try {
       final list = await AryCustomerApi.fetchGroceryProducts();
       if (mounted) setState(() => _products = list);
+    } catch (_) {
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -188,14 +227,21 @@ class _MartScreenState extends State<MartScreen> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : visible.isEmpty
-                    ? const Center(child: Text('No grocery products available right now.'))
-                    : RefreshIndicator(
-                        onRefresh: _loadProducts,
-                        child: ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
-                          itemCount: visible.length,
-                          itemBuilder: (_, idx) {
+                : RefreshIndicator(
+                    onRefresh: _loadProducts,
+                    child: visible.isEmpty
+                        ? ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            children: const [
+                              SizedBox(height: 140),
+                              Center(child: Text('No grocery products available right now.')),
+                            ],
+                          )
+                        : ListView.builder(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
+                            itemCount: visible.length,
+                            itemBuilder: (_, idx) {
                             final p = Map<String, dynamic>.from(visible[idx]);
                             final pid = p['id'].toString();
                             final qty = _cart[pid] ?? 0;

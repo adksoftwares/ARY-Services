@@ -39,15 +39,19 @@ Widget statusPill(String status) {
 // ── MART ORDERS & INVENTORY TAB ─────────────────────────────────────────────
 class ProviderMartTab extends StatefulWidget {
   final VoidCallback onDataChanged;
-  const ProviderMartTab({super.key, required this.onDataChanged});
+  final bool isActive;
+  const ProviderMartTab({super.key, required this.onDataChanged, this.isActive = false});
 
   @override
   State<ProviderMartTab> createState() => _ProviderMartTabState();
 }
 
-class _ProviderMartTabState extends State<ProviderMartTab> {
+class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingObserver {
   int _section = 0; // 0: Orders, 1: Inventory
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
+  Timer? _pollTimer;
   String? _error;
   List<dynamic> _orders = [];
   List<dynamic> _products = [];
@@ -56,31 +60,64 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && _foreground && widget.isActive && _busyIds.isEmpty) {
+        _load(silent: true);
+      }
+    });
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) _load(silent: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderMartTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _load(silent: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (silent && (_syncing || _busyIds.isNotEmpty)) return;
+    _syncing = true;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final results = await Future.wait([
         AryProviderApi.fetchMartOrders(),
         AryProviderApi.fetchMyProducts(),
       ]);
-      if (mounted) {
+      if (mounted && (!silent || _busyIds.isEmpty)) {
         setState(() {
           _orders = results[0];
           _products = results[1];
+          _error = null;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -536,14 +573,18 @@ class _ProviderMartTabState extends State<ProviderMartTab> {
 
 // ── WALLET & COMMISSION REMITTANCE TAB ───────────────────────────────────────
 class ProviderWalletTab extends StatefulWidget {
-  const ProviderWalletTab({super.key});
+  final bool isActive;
+  const ProviderWalletTab({super.key, this.isActive = false});
 
   @override
   State<ProviderWalletTab> createState() => _ProviderWalletTabState();
 }
 
-class _ProviderWalletTabState extends State<ProviderWalletTab> {
+class _ProviderWalletTabState extends State<ProviderWalletTab> with WidgetsBindingObserver {
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
+  Timer? _pollTimer;
   String? _error;
   Map<String, dynamic> _wallet = {};
   Map<String, dynamic> _commission = {};
@@ -552,14 +593,43 @@ class _ProviderWalletTabState extends State<ProviderWalletTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _foreground && widget.isActive) _load(silent: true);
+    });
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) _load(silent: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderWalletTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _load(silent: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (silent && _syncing) return;
+    _syncing = true;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final walletFuture = AryProviderApi.fetchWallet();
       final commFuture = AryProviderApi.fetchCommissionAccount();
@@ -570,12 +640,14 @@ class _ProviderWalletTabState extends State<ProviderWalletTab> {
           _wallet = res[0];
           _commission = res[1];
           _bank = res[2];
+          _error = null;
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted && !silent) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -845,14 +917,18 @@ class _ProviderWalletTabState extends State<ProviderWalletTab> {
 class ProviderProfileTab extends StatefulWidget {
   final Map<String, dynamic> user;
   final Future<void> Function() onSignOut;
-  const ProviderProfileTab({super.key, required this.user, required this.onSignOut});
+  final bool isActive;
+  const ProviderProfileTab({super.key, required this.user, required this.onSignOut, this.isActive = false});
 
   @override
   State<ProviderProfileTab> createState() => _ProviderProfileTabState();
 }
 
-class _ProviderProfileTabState extends State<ProviderProfileTab> {
+class _ProviderProfileTabState extends State<ProviderProfileTab> with WidgetsBindingObserver {
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
+  Timer? _pollTimer;
   Map<String, dynamic> _servicesData = {};
   List<dynamic> _requests = [];
   List<dynamic> _reviews = [];
@@ -861,11 +937,38 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _foreground && widget.isActive) _load(silent: true);
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) _load(silent: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderProfileTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _load(silent: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (silent && _syncing) return;
+    _syncing = true;
+    if (!silent) setState(() => _loading = true);
     try {
       final res = await Future.wait([
         AryProviderApi.fetchServices(),
@@ -883,7 +986,8 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> {
       }
     } catch (_) {
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 

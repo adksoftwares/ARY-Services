@@ -48,9 +48,13 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   final Set<String> _busyKeys = {};
 
   void _switchTab(int i) {
-    if (i == _tabIndex) return;
+    if (i == _tabIndex) {
+      if (_isSignedIn && (i <= 1 || i == 4)) _loadData(silent: true);
+      return;
+    }
     _tabHistory.add(_tabIndex);
     setState(() => _tabIndex = i);
+    if (_isSignedIn && (i <= 1 || i == 4)) _loadData(silent: true);
   }
 
   void _handleBack() {
@@ -493,8 +497,8 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
               children: [
                 _buildPulseTab(pendingQueueCount),
                 _buildVerifyTab(),
-                const AdminDispatchTab(),
-                AdminFinanceTab(onChanged: _loadData),
+                AdminDispatchTab(isActive: _tabIndex == 2),
+                AdminFinanceTab(isActive: _tabIndex == 3, onChanged: () => _loadData(silent: true)),
                 AdminUsersTab(
                   users: _users,
                   onRefresh: _loadData,

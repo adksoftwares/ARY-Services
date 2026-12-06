@@ -225,6 +225,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
         return created;
       });
 
+      broadcastEvent?.('grocery:product_updated', { productId: item.id, providerId: req.user.id, action: 'created' });
       return res.status(201).json({ product: item });
     } catch (error) {
       if (error.code === 'DUPLICATE_SKU') {
@@ -265,6 +266,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       });
 
       if (outcome.notFound) return res.status(404).json({ error: 'Product not found.' });
+      broadcastEvent?.('grocery:product_updated', { productId: outcome.product.id, providerId: req.user.id, action: 'updated' });
       return res.json({ product: outcome.product });
     } catch (error) {
       if (error.code === 'DUPLICATE_SKU') {
@@ -291,6 +293,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       });
 
       if (outcome.notFound) return res.status(404).json({ error: 'Product not found.' });
+      broadcastEvent?.('grocery:product_updated', { productId: req.params.id, providerId: req.user.id, action: 'deleted' });
       return res.json({ success: true });
     } catch (error) {
       console.error('Delete grocery product error:', error);

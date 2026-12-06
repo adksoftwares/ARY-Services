@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
@@ -40,7 +41,7 @@ class CustomerShell extends StatefulWidget {
   State<CustomerShell> createState() => _CustomerShellState();
 }
 
-class _CustomerShellState extends State<CustomerShell> {
+class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserver {
   final GlobalKey<RideScreenState> _rideKey = GlobalKey<RideScreenState>();
   final List<int> _tabHistory = [];
   DateTime? _lastBackAt;
@@ -54,34 +55,106 @@ class _CustomerShellState extends State<CustomerShell> {
 
   List<dynamic> _featuredProviders = [];
   bool _loadingProviders = true;
+  bool _providersSyncing = false;
+  List<dynamic> _myBookings = [];
+  List<dynamic> _myMobilityJobs = [];
+  List<dynamic> _myGroceryOrders = [];
+  bool _activityLoading = false;
+  bool _activityLoadedOnce = false;
+  bool _activitySyncing = false;
+  bool _foreground = true;
+  Timer? _liveTimer;
   final TextEditingController _homeSearchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadFeaturedProviders();
+    if (AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty) {
+      _refreshActivity();
+    }
+    _liveTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || !_foreground) return;
+      if (_tabIndex == 0) {
+        _loadFeaturedProviders(silent: true);
+      } else if (_tabIndex == 4 && AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty) {
+        _refreshActivity(silent: true);
+      }
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && mounted) {
+      if (_tabIndex == 0) {
+        _loadFeaturedProviders(silent: true);
+      } else if (_tabIndex == 4) {
+        _refreshActivity(silent: _activityLoadedOnce);
+      }
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _liveTimer?.cancel();
     _homeSearchCtrl.dispose();
     super.dispose();
   }
 
   void _switchTab(int nextTab) {
-    if (nextTab == _tabIndex) return;
+    if (nextTab == _tabIndex) {
+      if (nextTab == 0) _loadFeaturedProviders(silent: true);
+      if (nextTab == 4) _refreshActivity(silent: _activityLoadedOnce);
+      return;
+    }
     _tabHistory.add(_tabIndex);
     setState(() => _tabIndex = nextTab);
+    if (nextTab == 0) {
+      _loadFeaturedProviders(silent: true);
+    } else if (nextTab == 4) {
+      _refreshActivity(silent: _activityLoadedOnce);
+    }
   }
 
-  Future<void> _loadFeaturedProviders() async {
-    setState(() => _loadingProviders = true);
+  Future<void> _loadFeaturedProviders({bool silent = false}) async {
+    if (silent && _providersSyncing) return;
+    _providersSyncing = true;
+    if (!silent) setState(() => _loadingProviders = true);
     try {
       final list = await AryCustomerApi.fetchProviders();
       if (mounted) setState(() => _featuredProviders = list);
     } catch (_) {
     } finally {
-      if (mounted) setState(() => _loadingProviders = false);
+      _providersSyncing = false;
+      if (mounted && !silent) setState(() => _loadingProviders = false);
+    }
+  }
+
+  Future<void> _refreshActivity({bool silent = false}) async {
+    if (AryCustomerApi.token == null || AryCustomerApi.token!.isEmpty) return;
+    if (silent && _activitySyncing) return;
+    _activitySyncing = true;
+    if (!silent && !_activityLoadedOnce) setState(() => _activityLoading = true);
+    try {
+      final res = await Future.wait([
+        AryCustomerApi.fetchMyBookings().catchError((_) => _myBookings),
+        AryCustomerApi.fetchMyJobs().catchError((_) => _myMobilityJobs),
+        AryCustomerApi.fetchMyGroceryOrders().catchError((_) => _myGroceryOrders),
+      ]);
+      if (mounted) {
+        setState(() {
+          _myBookings = res[0];
+          _myMobilityJobs = res[1];
+          _myGroceryOrders = res[2];
+          _activityLoadedOnce = true;
+        });
+      }
+    } finally {
+      _activitySyncing = false;
+      if (mounted && !silent) setState(() => _activityLoading = false);
     }
   }
 
@@ -307,6 +380,7 @@ class _CustomerShellState extends State<CustomerShell> {
             ServicesScreen(
               initialCategory: _servicesCategory,
               initialQuery: _servicesQuery,
+              isActive: _tabIndex == 1,
               onRequireLogin: _showLoginDialog,
               onBookingCreated: () {
                 _tabHistory.add(_tabIndex);
@@ -314,15 +388,18 @@ class _CustomerShellState extends State<CustomerShell> {
                   _activitySection = 0;
                   _tabIndex = 4;
                 });
+                _refreshActivity(silent: _activityLoadedOnce);
               },
             ),
             RideScreen(
               key: _rideKey,
+              isActive: _tabIndex == 2,
               onRequireLogin: _showLoginDialog,
               initialDestinationLabel: _destLabel,
               initialDestinationCoords: _destCoords,
             ),
             MartScreen(
+              isActive: _tabIndex == 3,
               onRequireLogin: _showLoginDialog,
               onOrderPlaced: () {
                 _tabHistory.add(_tabIndex);
@@ -330,6 +407,7 @@ class _CustomerShellState extends State<CustomerShell> {
                   _activitySection = 2;
                   _tabIndex = 4;
                 });
+                _refreshActivity(silent: _activityLoadedOnce);
               },
             ),
             _buildActivityTab(isSignedIn),
@@ -694,176 +772,209 @@ class _CustomerShellState extends State<CustomerShell> {
   }
 
   Widget _buildServiceBookingsList() {
-    return FutureBuilder<List<dynamic>>(
-      future: AryCustomerApi.fetchMyBookings(),
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        final bookings = (snap.data ?? [])
-            .where((b) => b is Map && !const {'cancelled', 'rejected'}.contains(b['status']))
-            .toList();
-        if (bookings.isEmpty) return const Center(child: Text('No home service bookings yet.'));
-        return RefreshIndicator(
-          onRefresh: () async => setState(() {}),
-          child: ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: bookings.length,
-            itemBuilder: (_, i) {
-              final b = Map<String, dynamic>.from(bookings[i] as Map);
-              final status = (b['status'] ?? 'requested').toString();
-              return Card(
-                color: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text((b['serviceName'] ?? b['categoryName'] ?? 'Service Booking').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                          Chip(label: Text(status.replaceAll('_', ' ').toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800))),
-                        ],
-                      ),
-                      Text('Pro: ${b['providerName'] ?? 'Provider'} · ${b['bookingDate'] ?? ''} ${b['bookingTime'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-                      const SizedBox(height: 4),
-                      Text((b['problemDescription'] ?? '').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
-                      if (status == 'requested')
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              try {
-                                await AryCustomerApi.cancelBooking(b['id'].toString());
-                                if (mounted) {
-                                  setState(() {});
+    if (_activityLoading && !_activityLoadedOnce) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final bookings = _myBookings
+        .where((b) => b is Map && !const {'cancelled', 'rejected'}.contains(b['status']))
+        .toList();
+    return RefreshIndicator(
+      onRefresh: () => _refreshActivity(silent: false),
+      child: bookings.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 120),
+                Center(child: Text('No home service bookings yet.')),
+              ],
+            )
+          : ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              itemCount: bookings.length,
+              itemBuilder: (_, i) {
+                final b = Map<String, dynamic>.from(bookings[i] as Map);
+                final status = (b['status'] ?? 'requested').toString();
+                return Card(
+                  color: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text((b['serviceName'] ?? b['categoryName'] ?? 'Service Booking').toString(), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                            Chip(label: Text(status.replaceAll('_', ' ').toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800))),
+                          ],
+                        ),
+                        Text('Pro: ${b['providerName'] ?? 'Provider'} · ${b['bookingDate'] ?? ''} ${b['bookingTime'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                        const SizedBox(height: 4),
+                        Text((b['problemDescription'] ?? '').toString(), maxLines: 2, overflow: TextOverflow.ellipsis),
+                        if (status == 'requested')
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final bid = b['id'].toString();
+                                final prev = List<dynamic>.from(_myBookings);
+                                setState(() {
+                                  _myBookings = _myBookings.where((item) => item is Map && item['id']?.toString() != bid).toList();
+                                });
+                                try {
+                                  await AryCustomerApi.cancelBooking(bid);
+                                  unawaited(_refreshActivity(silent: true));
+                                  if (mounted) {
+                                    messenger.showSnackBar(
+                                      const SnackBar(content: Text('Booking request cancelled.')),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (mounted) setState(() => _myBookings = prev);
                                   messenger.showSnackBar(
-                                    const SnackBar(content: Text('Booking request cancelled.')),
+                                    SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
                                   );
                                 }
-                              } catch (e) {
-                                messenger.showSnackBar(
-                                  SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                                );
-                              }
-                            },
-                            child: const Text('Cancel Request', style: TextStyle(color: Colors.red)),
+                              },
+                              child: const Text('Cancel Request', style: TextStyle(color: Colors.red)),
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-        );
-      },
+                );
+              },
+            ),
     );
   }
 
   Widget _buildRidesHistoryList() {
-    return FutureBuilder<List<dynamic>>(
-      future: AryCustomerApi.fetchMyJobs(),
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        final items = (snap.data ?? [])
-            .where((j) => j is Map && !const {'cancelled', 'failed_attempt', 'returned'}.contains(j['status']))
-            .toList();
-        if (items.isEmpty) return const Center(child: Text('No mobility trips yet.'));
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: items.length,
-          itemBuilder: (_, i) {
-            final job = Map<String, dynamic>.from(items[i] as Map);
-            final status = (job['status'] ?? '').toString();
-            final canCancel = const {'requested', 'broadcasted', 'assigned', 'accepted', 'arrived', 'arrived_pickup'}.contains(status);
-            return Card(
-              color: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('${job['pickupAddress'] ?? ''} → ${job['destinationAddress'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    Text('Status: $status · LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-                    if (canCancel)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed: () async {
-                            final messenger = ScaffoldMessenger.of(context);
-                            final ok = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: const Text('Cancel Trip?'),
-                                content: const Text('Cancel this trip request before pickup?'),
-                                actions: [
-                                  TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
-                                  FilledButton(
-                                    style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-                                    onPressed: () => Navigator.pop(ctx, true),
-                                    child: const Text('Cancel Trip'),
+    if (_activityLoading && !_activityLoadedOnce) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final items = _myMobilityJobs
+        .where((j) => j is Map && !const {'cancelled', 'failed_attempt', 'returned'}.contains(j['status']))
+        .toList();
+    return RefreshIndicator(
+      onRefresh: () => _refreshActivity(silent: false),
+      child: items.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 120),
+                Center(child: Text('No mobility trips yet.')),
+              ],
+            )
+          : ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              itemCount: items.length,
+              itemBuilder: (_, i) {
+                final job = Map<String, dynamic>.from(items[i] as Map);
+                final status = (job['status'] ?? '').toString();
+                final canCancel = const {'requested', 'broadcasted', 'assigned', 'accepted', 'arrived', 'arrived_pickup'}.contains(status);
+                return Card(
+                  color: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${job['pickupAddress'] ?? ''} → ${job['destinationAddress'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 4),
+                        Text('Status: $status · LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                        if (canCancel)
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (ctx) => AlertDialog(
+                                    title: const Text('Cancel Trip?'),
+                                    content: const Text('Cancel this trip request before pickup?'),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
+                                      FilledButton(
+                                        style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+                                        onPressed: () => Navigator.pop(ctx, true),
+                                        child: const Text('Cancel Trip'),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                            );
-                            if (ok != true) return;
-                            try {
-                              await AryCustomerApi.cancelJob(job['id'].toString(), reason: 'Cancelled from Activity tab');
-                              if (mounted) {
-                                setState(() {});
-                                messenger.showSnackBar(const SnackBar(content: Text('Trip cancelled.')));
-                              }
-                            } catch (e) {
-                              messenger.showSnackBar(
-                                SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                              );
-                            }
-                          },
-                          child: const Text('Cancel Trip', style: TextStyle(color: Colors.red)),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+                                );
+                                if (ok != true) return;
+                                final jid = job['id'].toString();
+                                final prev = List<dynamic>.from(_myMobilityJobs);
+                                setState(() {
+                                  _myMobilityJobs = _myMobilityJobs.where((item) => item is Map && item['id']?.toString() != jid).toList();
+                                });
+                                try {
+                                  await AryCustomerApi.cancelJob(jid, reason: 'Cancelled from Activity tab');
+                                  unawaited(_refreshActivity(silent: true));
+                                  if (mounted) {
+                                    messenger.showSnackBar(const SnackBar(content: Text('Trip cancelled.')));
+                                  }
+                                } catch (e) {
+                                  if (mounted) setState(() => _myMobilityJobs = prev);
+                                  messenger.showSnackBar(
+                                    SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                  );
+                                }
+                              },
+                              child: const Text('Cancel Trip', style: TextStyle(color: Colors.red)),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 
   Widget _buildGroceryOrdersList() {
-    return FutureBuilder<List<dynamic>>(
-      future: AryCustomerApi.fetchMyGroceryOrders(),
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        final orders = (snap.data ?? [])
-            .where((o) => o is Map && !const {'cancelled', 'rejected'}.contains(o['status']))
-            .toList();
-        if (orders.isEmpty) return const Center(child: Text('No Mart orders placed yet.'));
-        return ListView.builder(
-          padding: const EdgeInsets.all(16),
-          itemCount: orders.length,
-          itemBuilder: (_, i) {
-            final o = Map<String, dynamic>.from(orders[i] as Map);
-            return Card(
-              color: Colors.white,
-              elevation: 0,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-              child: ListTile(
-                title: Text('${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}'),
-                subtitle: Text('Status: ${o['status']} · ${o['deliveryAddress'] ?? ''}'),
-              ),
-            );
-          },
-        );
-      },
+    if (_activityLoading && !_activityLoadedOnce) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final orders = _myGroceryOrders
+        .where((o) => o is Map && !const {'cancelled', 'rejected'}.contains(o['status']))
+        .toList();
+    return RefreshIndicator(
+      onRefresh: () => _refreshActivity(silent: false),
+      child: orders.isEmpty
+          ? ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: const [
+                SizedBox(height: 120),
+                Center(child: Text('No Mart orders placed yet.')),
+              ],
+            )
+          : ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              itemCount: orders.length,
+              itemBuilder: (_, i) {
+                final o = Map<String, dynamic>.from(orders[i] as Map);
+                return Card(
+                  color: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
+                  child: ListTile(
+                    title: Text('${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}'),
+                    subtitle: Text('Status: ${o['status']} · ${o['deliveryAddress'] ?? ''}'),
+                  ),
+                );
+              },
+            ),
     );
   }
 }

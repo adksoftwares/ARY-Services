@@ -34,19 +34,21 @@ class RideScreen extends StatefulWidget {
   final VoidCallback onRequireLogin;
   final String? initialDestinationLabel;
   final LatLng? initialDestinationCoords;
+  final bool isActive;
 
   const RideScreen({
     super.key,
     required this.onRequireLogin,
     this.initialDestinationLabel,
     this.initialDestinationCoords,
+    this.isActive = false,
   });
 
   @override
   State<RideScreen> createState() => RideScreenState();
 }
 
-class RideScreenState extends State<RideScreen> {
+class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   final MapController _mapController = MapController();
   final DraggableScrollableController _sheetController = DraggableScrollableController();
   final TextEditingController _pickupController = TextEditingController(text: 'Current GPS Location');
@@ -79,6 +81,8 @@ class RideScreenState extends State<RideScreen> {
   Map<String, dynamic>? _liveDriverLoc;
   int? _liveDriverEta;
   Timer? _pollTimer;
+  bool _foreground = true;
+  int _pollTick = 0;
 
   /// Called by CustomerShell PopScope when Android Back is pressed inside Rides tab.
   /// Returns true if an inner step was popped, false if already at Ride root.
@@ -134,6 +138,7 @@ class RideScreenState extends State<RideScreen> {
       _dropoffCoords = widget.initialDestinationCoords;
       _isSearchingPlace = false;
     }
+    WidgetsBinding.instance.addObserver(this);
     _initGps();
     _loadNearbyDrivers();
     _setupRealtime();
@@ -141,15 +146,32 @@ class RideScreenState extends State<RideScreen> {
     if (_dropoffCoords != null) {
       _loadFareEstimate();
     }
-    _pollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      _loadNearbyDrivers();
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || !_foreground || !widget.isActive) return;
+      _pollTick++;
       _refreshMyJobs();
+      if (_pollTick % 3 == 0 || _activeJob != null) {
+        _loadNearbyDrivers();
+      }
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) {
+      _refreshMyJobs();
+      _loadNearbyDrivers();
+    }
   }
 
   @override
   void didUpdateWidget(covariant RideScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) {
+      _refreshMyJobs();
+      _loadNearbyDrivers();
+    }
     if (widget.initialDestinationCoords != oldWidget.initialDestinationCoords ||
         widget.initialDestinationLabel != oldWidget.initialDestinationLabel) {
       if (widget.initialDestinationCoords != null) {
@@ -177,6 +199,7 @@ class RideScreenState extends State<RideScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _searchDebounce?.cancel();
     _sheetController.dispose();

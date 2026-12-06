@@ -38,15 +38,19 @@ class ProviderShell extends StatefulWidget {
   State<ProviderShell> createState() => _ProviderShellState();
 }
 
-class _ProviderShellState extends State<ProviderShell> {
+class _ProviderShellState extends State<ProviderShell> with WidgetsBindingObserver {
   final List<int> _tabHistory = [];
   DateTime? _lastBackAt;
   int _tabIndex = 0;
 
   void _switchTab(int i) {
-    if (i == _tabIndex) return;
+    if (i == _tabIndex) {
+      if (_isSignedIn && i <= 1) _loadData(silent: true);
+      return;
+    }
     _tabHistory.add(_tabIndex);
     setState(() => _tabIndex = i);
+    if (_isSignedIn && i <= 1) _loadData(silent: true);
   }
 
   void _handleBack() {
@@ -77,6 +81,7 @@ class _ProviderShellState extends State<ProviderShell> {
   List<dynamic> _jobs = [];
   String? _loadError;
   Timer? _pollTimer;
+  bool _foreground = true;
   final Set<String> _busyJobIds = {};
 
   bool get _isSignedIn => AryProviderApi.token != null && AryProviderApi.currentUser != null;
@@ -84,13 +89,23 @@ class _ProviderShellState extends State<ProviderShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_isSignedIn) {
       _connectAndLoad();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && _isSignedIn) {
+      _loadData(silent: true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     AryProviderApi.disconnectSocket();
     super.dispose();
@@ -101,8 +116,8 @@ class _ProviderShellState extends State<ProviderShell> {
       if (mounted) _loadData(silent: true);
     });
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (mounted && _isSignedIn) _loadData(silent: true);
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted && _foreground && _isSignedIn && _tabIndex <= 1) _loadData(silent: true);
     });
     _loadData();
   }
@@ -563,10 +578,11 @@ class _ProviderShellState extends State<ProviderShell> {
               children: [
                 _buildPulseTab(user),
                 _buildJobsTab(),
-                ProviderMartTab(onDataChanged: _loadData),
-                const ProviderWalletTab(),
+                ProviderMartTab(isActive: _tabIndex == 2, onDataChanged: () => _loadData(silent: true)),
+                ProviderWalletTab(isActive: _tabIndex == 3),
                 ProviderProfileTab(
                   user: user,
+                  isActive: _tabIndex == 4,
                   onSignOut: () async {
                     await AryProviderApi.clearSession();
                     if (mounted) {

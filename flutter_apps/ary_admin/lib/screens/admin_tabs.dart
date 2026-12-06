@@ -39,15 +39,18 @@ Widget adminStatusPill(String status) {
 
 // ── LIVE FLEET DISPATCH MAP TAB ──────────────────────────────────────────────
 class AdminDispatchTab extends StatefulWidget {
-  const AdminDispatchTab({super.key});
+  final bool isActive;
+  const AdminDispatchTab({super.key, this.isActive = false});
 
   @override
   State<AdminDispatchTab> createState() => _AdminDispatchTabState();
 }
 
-class _AdminDispatchTabState extends State<AdminDispatchTab> {
+class _AdminDispatchTabState extends State<AdminDispatchTab> with WidgetsBindingObserver {
   final MapController _mapCtrl = MapController();
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
   bool _autoPoll = true;
   Timer? _timer;
   List<dynamic> _drivers = [];
@@ -58,19 +61,35 @@ class _AdminDispatchTabState extends State<AdminDispatchTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_autoPoll && mounted) _load(silent: true);
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_autoPoll && _foreground && widget.isActive && mounted) _load(silent: true);
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) _load(silent: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminDispatchTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _load(silent: true);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     super.dispose();
   }
 
   Future<void> _load({bool silent = false}) async {
+    if (silent && _syncing) return;
+    _syncing = true;
     if (!silent) {
       setState(() {
         _loading = true;
@@ -84,10 +103,12 @@ class _AdminDispatchTabState extends State<AdminDispatchTab> {
         _drivers = (snap['drivers'] as List<dynamic>?) ?? [];
         _activeJobs = (snap['activeJobs'] as List<dynamic>?) ?? [];
         _summary = Map<String, dynamic>.from((snap['summary'] as Map?) ?? {});
+        _error = null;
       });
     } catch (e) {
       if (mounted && !silent) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
+      _syncing = false;
       if (mounted && !silent) setState(() => _loading = false);
     }
   }
@@ -232,16 +253,20 @@ class _AdminDispatchTabState extends State<AdminDispatchTab> {
 // ── FINANCE, REMITTANCES & DISPUTES TAB ─────────────────────────────────────
 class AdminFinanceTab extends StatefulWidget {
   final VoidCallback onChanged;
-  const AdminFinanceTab({super.key, required this.onChanged});
+  final bool isActive;
+  const AdminFinanceTab({super.key, required this.onChanged, this.isActive = false});
 
   @override
   State<AdminFinanceTab> createState() => _AdminFinanceTabState();
 }
 
-class _AdminFinanceTabState extends State<AdminFinanceTab> {
+class _AdminFinanceTabState extends State<AdminFinanceTab> with WidgetsBindingObserver {
   int _section = 0; // 0: Remittances, 1: Cash Ledger, 2: Payouts & Disputes
   String _partnerFilter = 'all'; // all | provider | driver | due
   bool _loading = true;
+  bool _syncing = false;
+  bool _foreground = true;
+  Timer? _pollTimer;
   List<dynamic> _settlements = [];
   Map<String, dynamic> _cashSummary = {};
   List<dynamic> _cashRecords = [];
@@ -253,11 +278,36 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && _foreground && widget.isActive && _busyIds.isEmpty) _load(silent: true);
+    });
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground && widget.isActive) _load(silent: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant AdminFinanceTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isActive && !oldWidget.isActive) _load(silent: true);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (silent && (_syncing || _busyIds.isNotEmpty)) return;
+    _syncing = true;
+    if (!silent) setState(() => _loading = true);
     try {
       final res = await Future.wait([
         AryAdminApi.fetchCommissionSettlements(),
@@ -265,7 +315,7 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
         AryAdminApi.fetchPayoutPreview(),
         AryAdminApi.fetchBookings(),
       ]);
-      if (!mounted) return;
+      if (!mounted || (silent && _busyIds.isNotEmpty)) return;
       final sett = res[0] as Map<String, dynamic>;
       final cash = res[1] as Map<String, dynamic>;
       final pay = res[2] as Map<String, dynamic>;
@@ -279,11 +329,12 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> {
         _disputes = bookings.where((b) => b is Map && (b['status'] == 'disputed' || b['disputeStatus'] == 'opened')).toList();
       });
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
