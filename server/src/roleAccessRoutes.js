@@ -184,31 +184,28 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
     if (!['approved', 'rejected'].includes(decision) || !['provider', 'driver'].includes(role)) {
       return res.status(400).json({ error: 'Invalid role application decision.' });
     }
-    const users = await getUsers();
-    const target = users.find(user => user.id === userId);
-    if (!target) {
-      return res.status(404).json({ error: 'User not found.' });
-    }
-    const application = target.roleApplications?.[role] || {
-      status: 'pending',
-      requestedAt: target.createdAt || new Date().toISOString(),
-      details: {
-        category: target.category,
-        categoryName: target.categoryName,
-        location: target.location,
-        nicNumber: target.nicNumber,
-        nsnNumber: target.nsnNumber,
-        operatingMode: target.operatingMode,
-        baseCharge: target.baseCharge,
-        driverServices: target.driverServices || []
-      }
-    };
 
+    const reasonText = String(req.body?.reason || '').trim();
+    const nowIso = new Date().toISOString();
     const updated = await updateUser(userId, user => {
+      const existing = user.roleApplications?.[role] || {
+        status: 'pending',
+        requestedAt: user.createdAt || nowIso,
+        details: {
+          category: user.category,
+          categoryName: user.categoryName,
+          location: user.location,
+          nicNumber: user.nicNumber,
+          nsnNumber: user.nsnNumber,
+          operatingMode: user.operatingMode,
+          baseCharge: user.baseCharge,
+          driverServices: user.driverServices || []
+        }
+      };
       const next = {
-        ...(user.roleApplications?.[role] || application),
+        ...existing,
         status: decision,
-        reviewedAt: new Date().toISOString(),
+        reviewedAt: nowIso,
         reviewedBy: req.user.id
       };
       user.roleApplications = { ...(user.roleApplications || {}), [role]: next };
@@ -219,22 +216,22 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
         if (role === 'provider') {
           user.accountType = 'provider';
           user.providerStatus = 'active';
-          if (application.details) {
-            if (application.details.category) user.category = application.details.category;
-            if (application.details.categoryName) user.categoryName = application.details.categoryName;
-            if (application.details.location) user.location = application.details.location;
-            if (application.details.nicNumber) user.nicNumber = application.details.nicNumber;
-            if (application.details.nsnNumber) user.nsnNumber = application.details.nsnNumber;
-            if (application.details.operatingMode) user.operatingMode = application.details.operatingMode;
-            if (application.details.baseCharge) user.baseCharge = application.details.baseCharge;
+          if (next.details) {
+            if (next.details.category) user.category = next.details.category;
+            if (next.details.categoryName) user.categoryName = next.details.categoryName;
+            if (next.details.location) user.location = next.details.location;
+            if (next.details.nicNumber) user.nicNumber = next.details.nicNumber;
+            if (next.details.nsnNumber) user.nsnNumber = next.details.nsnNumber;
+            if (next.details.operatingMode) user.operatingMode = next.details.operatingMode;
+            if (next.details.baseCharge) user.baseCharge = next.details.baseCharge;
           }
         } else {
           user.accountType = 'driver';
-          const resolvedServices = (application.details?.driverServices?.length ? application.details.driverServices : user.driverServices) || [];
+          const resolvedServices = (next.details?.driverServices?.length ? next.details.driverServices : user.driverServices) || [];
           user.driverServices = resolvedServices;
           user.driverApprovedServices = resolvedServices;
           user.driverApplicationStatus = 'approved';
-          user.driverReviewedAt = new Date().toISOString();
+          user.driverReviewedAt = nowIso;
           user.driverStatus = 'active';
         }
       } else {
@@ -244,11 +241,11 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
           user.driverStatus = 'rejected';
           user.driverApplicationStatus = 'rejected';
           user.driverApprovedServices = [];
-          user.driverReviewedAt = new Date().toISOString();
+          user.driverReviewedAt = nowIso;
         }
         if (user.accountType === role) {
           user.status = 'rejected';
-          if (req.body?.reason) user.rejectionReason = String(req.body.reason).trim().slice(0, 400);
+          if (reasonText) user.rejectionReason = reasonText.slice(0, 400);
         }
       }
       return user;
@@ -258,12 +255,17 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
       return res.status(404).json({ error: 'User not found.' });
     }
 
+    const postTasks = [
+      recordAdminAudit?.(req, 'role.application_reviewed', 'user', userId, { role, decision, reasonProvided: Boolean(reasonText) })
+    ];
     if (role === 'driver' && typeof syncDriverApplicationsForUser === 'function') {
-      await syncDriverApplicationsForUser(updated, decision, req.user.id);
+      postTasks.push(syncDriverApplicationsForUser(updated, decision, req.user.id));
+    }
+    await Promise.all(postTasks);
+
+    if (role === 'driver') {
       broadcastEvent?.('driver:application_reviewed', { userId, role, status: decision });
     }
-
-    await recordAdminAudit?.(req, 'role.application_reviewed', 'user', userId, { role, decision, reasonProvided: Boolean(String(req.body?.reason || '').trim()) });
     broadcastEvent?.('user:role_application_reviewed', { userId, role, status: decision });
     broadcastEvent?.('user:status_changed', { userId, status: updated.status });
     res.json({ status: 'ok', user: publicUser(updated), application: updated.roleApplications[role] });

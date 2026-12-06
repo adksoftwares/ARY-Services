@@ -306,16 +306,32 @@ export async function getUsers() {
       return [...cachedUsers];
     }
     try {
-      await fs.mkdir(dataDir, { recursive: true });
+      if (!activePostgresPool) {
+        await fs.mkdir(dataDir, { recursive: true });
+      }
       const parsed = await readJsonArray(usersFile);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        // Provision an Admin only when deployment credentials are explicitly configured.
+        let needsPersist = false;
+        // Provision an Admin only when deployment credentials are explicitly configured
+        // and only persist to storage when the stored admin record actually changed.
         if (defaultAdminUser) {
           const adminIdx = parsed.findIndex(u => u.accountType === 'admin' || u.id === defaultAdminUser.id || u.email === defaultAdminUser.email);
           if (adminIdx >= 0) {
-            parsed[adminIdx] = { ...parsed[adminIdx], ...defaultAdminUser };
+            const existingAdmin = parsed[adminIdx];
+            const adminMatches =
+              existingAdmin.id === defaultAdminUser.id &&
+              existingAdmin.email === defaultAdminUser.email &&
+              existingAdmin.fullName === defaultAdminUser.fullName &&
+              existingAdmin.accountType === 'admin' &&
+              existingAdmin.status === 'active' &&
+              verifyPassword(process.env.ADMIN_PASSWORD, existingAdmin.passwordHash);
+            if (!adminMatches) {
+              parsed[adminIdx] = { ...existingAdmin, ...defaultAdminUser };
+              needsPersist = true;
+            }
           } else {
             parsed.unshift(defaultAdminUser);
+            needsPersist = true;
           }
         }
         // Ensure demo catalog providers exist only when demo seeding is explicitly enabled
@@ -323,14 +339,18 @@ export async function getUsers() {
           for (const seedProv of defaultSeedProviders) {
             if (!parsed.some(u => u.id === seedProv.id)) {
               parsed.push(seedProv);
+              needsPersist = true;
             }
           }
           if (defaultSeedDriver && !parsed.some(u => u.id === defaultSeedDriver.id)) {
             parsed.push(defaultSeedDriver);
+            needsPersist = true;
           }
         }
         cachedUsers = parsed;
-        await atomicWriteJson(usersFile, cachedUsers);
+        if (needsPersist) {
+          await atomicWriteJson(usersFile, cachedUsers);
+        }
         return [...cachedUsers];
       }
     } catch {

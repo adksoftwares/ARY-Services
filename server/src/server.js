@@ -2627,32 +2627,36 @@ app.get('/api/admin/users/:id/kyc-documents', requireAdmin, async (req, res) => 
   }
 });
 
+function sanitizeAdminAccount(u) {
+  return {
+    id: u.id,
+    fullName: u.fullName,
+    phone: u.phone,
+    email: u.email,
+    location: u.location || 'Not specified',
+    accountType: u.accountType,
+    roles: [...new Set([...(Array.isArray(u.roles) ? u.roles : []), u.accountType].filter(Boolean))],
+    roleApplications: u.roleApplications || {},
+    providerStatus: u.providerStatus || (u.accountType === 'provider' ? u.status : null),
+    driverStatus: u.driverStatus || (u.accountType === 'driver' ? u.status : null),
+    driverServices: u.driverServices || [],
+    status: u.status || 'active',
+    category: u.category || null,
+    categoryName: u.categoryName || null,
+    baseCharge: u.baseCharge || null,
+    nicNumber: u.nicNumber || null,
+    nsnNumber: u.nsnNumber || null,
+    operatingMode: u.operatingMode || null,
+    kycStatus: u.kycStatus || (['provider', 'driver'].includes(u.accountType) ? 'unverified' : 'verified'),
+    createdAt: u.createdAt || new Date().toISOString()
+  };
+}
+
 // Admin: Get all registered user accounts (PROTECTED BY REQUIRE_ADMIN)
 app.get('/api/admin/users', requireAdmin, async (_req, res) => {
   try {
     const users = await getUsers();
-    const sanitized = users.map(u => ({
-      id: u.id,
-      fullName: u.fullName,
-      phone: u.phone,
-      email: u.email,
-      location: u.location || 'Not specified',
-      accountType: u.accountType,
-      roles: [...new Set([...(Array.isArray(u.roles) ? u.roles : []), u.accountType].filter(Boolean))],
-      roleApplications: u.roleApplications || {},
-      providerStatus: u.providerStatus || (u.accountType === 'provider' ? u.status : null),
-      driverStatus: u.driverStatus || (u.accountType === 'driver' ? u.status : null),
-      driverServices: u.driverServices || [],
-      status: u.status || 'active',
-      category: u.category || null,
-      categoryName: u.categoryName || null,
-      baseCharge: u.baseCharge || null,
-      nicNumber: u.nicNumber || null,
-      nsnNumber: u.nsnNumber || null,
-      operatingMode: u.operatingMode || null,
-      kycStatus: u.kycStatus || (['provider', 'driver'].includes(u.accountType) ? 'unverified' : 'verified'),
-      createdAt: u.createdAt || new Date().toISOString()
-    }));
+    const sanitized = users.map(sanitizeAdminAccount);
 
     res.json({
       status: 'ok',
@@ -2662,6 +2666,86 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
   } catch (err) {
     console.error('Fetch users error:', err);
     res.status(500).json({ error: 'Could not fetch accounts.' });
+  }
+});
+
+// Admin: Single-roundtrip verification queue combining users, driver apps, role apps, and service requests
+app.get('/api/admin/verification-queue', requireAdmin, async (_req, res) => {
+  try {
+    const [users, driverState] = await Promise.all([getUsers(), getDriverState()]);
+    const sanitizedUsers = users.map(sanitizeAdminAccount);
+    const driverApps = Array.isArray(driverState?.applications) ? driverState.applications : [];
+    const roleApps = [];
+    const seen = new Set();
+    const serviceRequests = [];
+
+    for (const user of users) {
+      if (['provider', 'driver'].includes(user.accountType) && ['pending', 'active', 'rejected'].includes(user.status)) {
+        const key = `${user.id}:${user.accountType}`;
+        seen.add(key);
+        const existingApp = user.roleApplications?.[user.accountType];
+        const mappedStatus = existingApp?.status || (user.status === 'active' ? 'approved' : user.status);
+        const effectiveApp = existingApp || {
+          status: mappedStatus,
+          requestedAt: user.createdAt || new Date().toISOString(),
+          details: {
+            category: user.category,
+            categoryName: user.categoryName || user.category,
+            location: user.location,
+            nicNumber: user.nicNumber,
+            nsnNumber: user.nsnNumber,
+            operatingMode: user.operatingMode,
+            baseCharge: user.baseCharge,
+            driverServices: user.driverServices || []
+          }
+        };
+        roleApps.push({
+          userId: user.id,
+          fullName: user.fullName,
+          phone: user.phone,
+          email: user.email,
+          role: user.accountType,
+          status: mappedStatus,
+          requestedAt: effectiveApp.requestedAt || user.createdAt || new Date().toISOString(),
+          application: { ...effectiveApp, status: mappedStatus }
+        });
+      }
+
+      for (const [role, application] of Object.entries(user.roleApplications || {})) {
+        const key = `${user.id}:${role}`;
+        if (!seen.has(key) && ['pending', 'approved', 'rejected'].includes(application?.status)) {
+          seen.add(key);
+          roleApps.push({
+            userId: user.id,
+            fullName: user.fullName,
+            phone: user.phone,
+            email: user.email,
+            role,
+            status: application.status || 'pending',
+            requestedAt: application.requestedAt || application.submittedAt || user.createdAt || new Date().toISOString(),
+            application
+          });
+        }
+      }
+
+      for (const reqItem of user.serviceRequests || []) {
+        serviceRequests.push({
+          ...reqItem,
+          providerId: user.id,
+          providerName: user.fullName
+        });
+      }
+    }
+
+    res.json({
+      users: sanitizedUsers,
+      driverApps,
+      roleApps,
+      serviceRequests
+    });
+  } catch (err) {
+    console.error('Fetch verification queue error:', err);
+    res.status(500).json({ error: 'Could not load verification queue.' });
   }
 });
 

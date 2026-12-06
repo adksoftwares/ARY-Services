@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/admin_tabs.dart';
@@ -38,10 +39,13 @@ class AdminShell extends StatefulWidget {
   State<AdminShell> createState() => _AdminShellState();
 }
 
-class _AdminShellState extends State<AdminShell> {
+class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   final List<int> _tabHistory = [];
   DateTime? _lastBackAt;
   int _tabIndex = 0;
+  Timer? _pollTimer;
+  bool _syncing = false;
+  final Set<String> _busyKeys = {};
 
   void _switchTab(int i) {
     if (i == _tabIndex) return;
@@ -88,51 +92,73 @@ class _AdminShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (_isSignedIn) {
       _connectAndLoad();
     }
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isSignedIn) {
+      _loadData(silent: true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
     AryAdminApi.disconnectSocket();
     super.dispose();
   }
 
   void _connectAndLoad() {
     AryAdminApi.connectSocket(onRefresh: () {
-      if (mounted) _loadData();
+      if (mounted) _loadData(silent: true);
+    });
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted && _isSignedIn) _loadData(silent: true);
     });
     _loadData();
   }
 
-  Future<void> _loadData() async {
+  Future<void> _loadData({bool silent = false}) async {
     if (!_isSignedIn) return;
-    setState(() {
-      _loading = true;
-      _loadError = null;
-    });
+    if (silent && (_syncing || _busyKeys.isNotEmpty)) return;
+    _syncing = true;
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
     try {
       final res = await Future.wait([
+        AryAdminApi.fetchVerificationQueue(),
         AryAdminApi.fetchExecutiveDashboard().catchError((_) => <String, dynamic>{}),
-        AryAdminApi.fetchUsers(),
-        AryAdminApi.fetchDriverApplications().catchError((_) => <dynamic>[]),
-        AryAdminApi.fetchRoleApplications().catchError((_) => <dynamic>[]),
-        AryAdminApi.fetchProviderServiceRequests().catchError((_) => <dynamic>[]),
       ]);
-      if (!mounted) return;
-      final exec = res[0] as Map<String, dynamic>;
+      if (!mounted || (silent && _busyKeys.isNotEmpty)) return;
+      final queueData = res[0];
+      final exec = res[1];
       setState(() {
-        _executive = Map<String, dynamic>.from((exec['executive'] as Map?) ?? exec);
-        _users = res[1] as List<dynamic>;
-        _driverApps = res[2] as List<dynamic>;
-        _roleApps = res[3] as List<dynamic>;
-        _serviceRequests = res[4] as List<dynamic>;
+        _users = (queueData['users'] as List<dynamic>?) ?? [];
+        _driverApps = (queueData['driverApps'] as List<dynamic>?) ?? [];
+        _roleApps = (queueData['roleApps'] as List<dynamic>?) ?? [];
+        _serviceRequests = (queueData['serviceRequests'] as List<dynamic>?) ?? [];
+        if (exec.isNotEmpty) {
+          _executive = Map<String, dynamic>.from((exec['executive'] as Map?) ?? exec);
+        }
+        _loadError = null;
       });
     } catch (e) {
-      if (mounted) setState(() => _loadError = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted && !silent) {
+        setState(() => _loadError = e.toString().replaceFirst('Exception: ', ''));
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      _syncing = false;
+      if (mounted && !silent) setState(() => _loading = false);
     }
   }
 
@@ -272,7 +298,92 @@ class _AdminShellState extends State<AdminShell> {
     }).toList();
   }
 
+  String _queueItemKey(Map<String, dynamic> item) =>
+      '${item['kind']}:${item['rawId']}:${item['role'] ?? ''}:${item['userId'] ?? ''}';
+
+  void _applyOptimisticDecision(Map<String, dynamic> item, String decision) {
+    final kind = item['kind'];
+    final rawId = item['rawId'].toString();
+    final role = item['role']?.toString() ?? '';
+    final nextUserStatus = decision == 'approved' ? 'active' : 'rejected';
+
+    if (kind == 'driver') {
+      String? targetUserId;
+      _driverApps = _driverApps.map((raw) {
+        if (raw is Map && raw['id'].toString() == rawId) {
+          targetUserId = raw['userId']?.toString();
+          return {...raw, 'status': decision};
+        }
+        return raw;
+      }).toList();
+      if (targetUserId != null) {
+        _users = _users.map((raw) {
+          if (raw is Map && raw['id'].toString() == targetUserId) {
+            return {...raw, 'driverApplicationStatus': decision};
+          }
+          return raw;
+        }).toList();
+        _roleApps = _roleApps.map((raw) {
+          if (raw is Map && raw['userId'].toString() == targetUserId && raw['role'] == 'driver') {
+            final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
+            app['status'] = decision;
+            return {...raw, 'application': app, 'status': nextUserStatus};
+          }
+          return raw;
+        }).toList();
+      }
+    } else if (kind == 'role') {
+      _roleApps = _roleApps.map((raw) {
+        if (raw is Map && raw['userId'].toString() == rawId && raw['role'] == role) {
+          final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
+          app['status'] = decision;
+          return {...raw, 'application': app, 'status': nextUserStatus};
+        }
+        return raw;
+      }).toList();
+      _users = _users.map((raw) {
+        if (raw is Map && raw['id'].toString() == rawId) {
+          return {...raw, 'status': nextUserStatus};
+        }
+        return raw;
+      }).toList();
+      if (role == 'driver') {
+        _driverApps = _driverApps.map((raw) {
+          if (raw is Map && raw['userId'].toString() == rawId) {
+            return {...raw, 'status': decision};
+          }
+          return raw;
+        }).toList();
+      }
+    } else if (kind == 'provider') {
+      _users = _users.map((raw) {
+        if (raw is Map && raw['id'].toString() == rawId) {
+          return {...raw, 'status': nextUserStatus};
+        }
+        return raw;
+      }).toList();
+      _roleApps = _roleApps.map((raw) {
+        if (raw is Map && raw['userId'].toString() == rawId && raw['role'] == 'provider') {
+          final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
+          app['status'] = decision;
+          return {...raw, 'application': app, 'status': nextUserStatus};
+        }
+        return raw;
+      }).toList();
+    } else if (kind == 'service') {
+      _serviceRequests = _serviceRequests.map((raw) {
+        if (raw is Map && raw['id'].toString() == rawId) {
+          return {...raw, 'status': decision};
+        }
+        return raw;
+      }).toList();
+    }
+  }
+
   Future<void> _decideQueueItem(Map<String, dynamic> item, String decision) async {
+    final itemKey = _queueItemKey(item);
+    if (_busyKeys.contains(itemKey)) return;
+
     String reason = '';
     if (decision == 'rejected') {
       final ctrl = TextEditingController();
@@ -295,6 +406,16 @@ class _AdminShellState extends State<AdminShell> {
       reason = ctrl.text.trim();
     }
 
+    final prevUsers = List<dynamic>.from(_users);
+    final prevDriverApps = List<dynamic>.from(_driverApps);
+    final prevRoleApps = List<dynamic>.from(_roleApps);
+    final prevServiceRequests = List<dynamic>.from(_serviceRequests);
+
+    setState(() {
+      _busyKeys.add(itemKey);
+      _applyOptimisticDecision(item, decision);
+    });
+
     try {
       final kind = item['kind'];
       if (kind == 'driver') {
@@ -311,11 +432,19 @@ class _AdminShellState extends State<AdminShell> {
           SnackBar(content: Text('${item['title']} marked $decision')),
         );
       }
-      await _loadData();
+      unawaited(_loadData(silent: true));
     } catch (e) {
       if (mounted) {
+        setState(() {
+          _users = prevUsers;
+          _driverApps = prevDriverApps;
+          _roleApps = prevRoleApps;
+          _serviceRequests = prevServiceRequests;
+        });
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
       }
+    } finally {
+      if (mounted) setState(() => _busyKeys.remove(itemKey));
     }
   }
 
@@ -652,23 +781,32 @@ class _AdminShellState extends State<AdminShell> {
                             Text('${item['phone']} ${(item['location'] as String).isNotEmpty ? '• ${item['location']}' : ''}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
                             if (isPending) ...[
                               const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  FilledButton.icon(
-                                    style: FilledButton.styleFrom(backgroundColor: kAdminEmerald),
-                                    onPressed: () => _decideQueueItem(item, 'approved'),
-                                    icon: const Icon(Icons.check, size: 16),
-                                    label: const Text('Approve'),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(foregroundColor: kAdminRose),
-                                    onPressed: () => _decideQueueItem(item, 'rejected'),
-                                    icon: const Icon(Icons.close, size: 16),
-                                    label: const Text('Reject'),
-                                  ),
-                                ],
-                              ),
+                              Builder(builder: (_) {
+                                final busy = _busyKeys.contains(_queueItemKey(item));
+                                return Row(
+                                  children: [
+                                    FilledButton.icon(
+                                      style: FilledButton.styleFrom(backgroundColor: kAdminEmerald),
+                                      onPressed: busy ? null : () => _decideQueueItem(item, 'approved'),
+                                      icon: busy
+                                          ? const SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                            )
+                                          : const Icon(Icons.check, size: 16),
+                                      label: Text(busy ? 'Approving...' : 'Approve'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(foregroundColor: kAdminRose),
+                                      onPressed: busy ? null : () => _decideQueueItem(item, 'rejected'),
+                                      icon: const Icon(Icons.close, size: 16),
+                                      label: const Text('Reject'),
+                                    ),
+                                  ],
+                                );
+                              }),
                             ],
                           ],
                         ),

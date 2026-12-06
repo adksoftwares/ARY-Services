@@ -148,6 +148,9 @@ class AryAdminApi {
   static Future<Map<String, dynamic>> fetchExecutiveDashboard() =>
       _request('GET', '/api/admin/executive-dashboard');
 
+  static Future<Map<String, dynamic>> fetchVerificationQueue() =>
+      _request('GET', '/api/admin/verification-queue');
+
   static Future<List<dynamic>> fetchUsers() async {
     final data = await _request('GET', '/api/admin/users');
     return (data['users'] as List<dynamic>?) ?? [];
