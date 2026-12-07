@@ -911,11 +911,13 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
                     })
                   else
                     Builder(builder: (_) {
-                      final st = activeTrip!['serviceType']?.toString() ?? 'ride';
-                      final shortRef = activeTrip['orderReference'] != null && activeTrip['orderReference'].toString().isNotEmpty
-                          ? 'Order #${activeTrip['orderReference'].toString().split('-').last.toUpperCase()} · '
+                      final trip = activeTrip!;
+                      final tripId = trip['id'].toString();
+                      final st = trip['serviceType']?.toString() ?? 'ride';
+                      final shortRef = trip['orderReference'] != null && trip['orderReference'].toString().isNotEmpty
+                          ? 'Order #${trip['orderReference'].toString().split('-').last.toUpperCase()} · '
                           : '';
-                      final cashNum = ((activeTrip['cashAmount'] ?? activeTrip['estimatedFareLkr']) as num?)?.toDouble();
+                      final cashNum = ((trip['cashAmount'] ?? trip['estimatedFareLkr']) as num?)?.toDouble();
                       final title = st == 'ride'
                           ? 'Verify Passenger Complete PIN'
                           : st == 'parcel_delivery'
@@ -931,7 +933,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
                         onPressed: () => _promptPinDialog(
                           title: title,
                           isCompletion: true,
-                          jobId: activeTrip['id'].toString(),
+                          jobId: tripId,
                           serviceType: st,
                           expectedCash: cashNum,
                           pinHint: hint,
