@@ -445,7 +445,11 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     return res.json({
       orders: orders
         .filter(order => order.customerId === req.user.id)
-        .map(({ deliveryPickupPin, ...order }) => order),
+        .map(({ deliveryPickupPin, deliveryPin, ...order }) => (
+          ['delivered', 'cancelled', 'rejected'].includes(order.status) || order.deliveryStatus === 'delivered'
+            ? order
+            : { ...order, ...(deliveryPin ? { deliveryPin } : {}) }
+        )),
     });
   });
   app.get('/api/grocery/orders/provider', requireAuth, async (req, res) => {
@@ -454,7 +458,11 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     return res.json({
       orders: orders
         .filter(order => order.providerId === req.user.id)
-        .map(({ deliveryPin, ...order }) => order),
+        .map(({ deliveryPickupPin, deliveryPin, ...order }) => (
+          ['delivered', 'cancelled', 'rejected'].includes(order.status) || ['picked_up', 'in_transit', 'delivered'].includes(order.deliveryStatus)
+            ? order
+            : { ...order, ...(deliveryPickupPin ? { deliveryPickupPin } : {}) }
+        )),
     });
   });
   app.post('/api/grocery/orders/:id/cash-payment', requireAuth, async (req, res) => {
@@ -509,7 +517,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       result = await cancelOrderAndRestoreStock({
         orderId: req.params.id, actorId: req.user.id,
         canCancel: order => order.customerId === req.user.id,
-        allowedStatuses: ['pending']
+        allowedStatuses: ['pending', 'accepted', 'preparing', 'ready_for_pickup']
       });
     } catch (error) {
       if (error.status === 409) return res.status(409).json({ error: error.message });

@@ -964,11 +964,16 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               itemCount: orders.length,
               itemBuilder: (_, i) {
                 final o = Map<String, dynamic>.from(orders[i] as Map);
-                final deliveryStatus = (o['deliveryStatus'] ?? '').toString().replaceAll('_', ' ');
+                final rawDeliveryStatus = (o['deliveryStatus'] ?? '').toString();
+                final deliveryStatus = rawDeliveryStatus.replaceAll('_', ' ');
                 final deliveryPin = o['deliveryPin']?.toString();
                 final showFinishPin = deliveryPin != null &&
                     deliveryPin.isNotEmpty &&
-                    !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']);
+                    !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']) &&
+                    rawDeliveryStatus != 'delivered';
+                final canCancelOrder = !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']) &&
+                    !const {'picked_up', 'in_transit', 'delivered'}.contains(rawDeliveryStatus) &&
+                    (o['deliveryDriverName'] == null || o['deliveryDriverName'].toString().isEmpty);
                 return Card(
                   color: Colors.white,
                   elevation: 0,
@@ -1014,6 +1019,33 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                             ),
                           ),
                         ],
+                        if (canCancelOrder)
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                final oid = o['id'].toString();
+                                final prev = List<dynamic>.from(_myGroceryOrders);
+                                setState(() {
+                                  _myGroceryOrders = _myGroceryOrders.where((item) => item is Map && item['id']?.toString() != oid).toList();
+                                });
+                                try {
+                                  await AryCustomerApi.cancelGroceryOrder(oid);
+                                  unawaited(_refreshActivity(silent: true));
+                                  if (mounted) {
+                                    messenger.showSnackBar(const SnackBar(content: Text('Mart order cancelled.')));
+                                  }
+                                } catch (e) {
+                                  if (mounted) setState(() => _myGroceryOrders = prev);
+                                  messenger.showSnackBar(
+                                    SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                  );
+                                }
+                              },
+                              child: const Text('Cancel Order', style: TextStyle(color: Colors.red)),
+                            ),
+                          ),
                       ],
                     ),
                   ),

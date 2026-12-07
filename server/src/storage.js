@@ -302,6 +302,8 @@ async function mutatePostgresArray(filePath, mutator) {
 
 let verifiedBootstrapAdminHash = null;
 
+let bootstrapAdminSynced = false;
+
 export async function getUsers() {
   return usersLock.acquire(async () => {
     if (cachedUsers !== null && !activePostgresPool) {
@@ -316,7 +318,7 @@ export async function getUsers() {
         let needsPersist = false;
         // Provision an Admin only when deployment credentials are explicitly configured
         // and only persist to storage when the stored admin record actually changed.
-        if (defaultAdminUser) {
+        if (defaultAdminUser && !bootstrapAdminSynced) {
           const adminIdx = parsed.findIndex(u => u.accountType === 'admin' || u.id === defaultAdminUser.id || u.email === defaultAdminUser.email);
           if (adminIdx >= 0) {
             const existingAdmin = parsed[adminIdx];
@@ -342,6 +344,7 @@ export async function getUsers() {
             parsed.unshift(defaultAdminUser);
             needsPersist = true;
           }
+          bootstrapAdminSynced = true;
         }
         // Ensure demo catalog providers exist only when demo seeding is explicitly enabled
         if (process.env.ENABLE_DEMO_SEED === 'true') {
@@ -1079,6 +1082,16 @@ export async function initPostgresTables(pool) {
   activePostgresPool = pool;
   const client = await pool.connect();
   try {
+    const schemaCheck = await client.query(
+      `SELECT
+         to_regclass('public.ary_documents') IS NOT NULL AND
+         to_regclass('public.ary_driver_locations') IS NOT NULL AND
+         to_regclass('public.ary_mobility_rides') IS NOT NULL AND
+         to_regclass('public.otp_used_challenges') IS NOT NULL AS ready`
+    );
+    if (schemaCheck.rows[0]?.ready === true) {
+      return;
+    }
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (
         id VARCHAR(100) PRIMARY KEY,
@@ -1359,9 +1372,10 @@ export async function mutatePersistentState(collection, fallbackFile, fallbackVa
     const client = await activePostgresPool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [collection]);
       const result = await client.query(
-        'SELECT payload FROM ary_documents WHERE collection = $1 AND record_id = $2 FOR UPDATE',
+        `SELECT d.payload
+         FROM (SELECT pg_advisory_xact_lock(hashtext($1))) AS lock_acquired
+         LEFT JOIN ary_documents d ON d.collection = $1 AND d.record_id = $2`,
         [collection, 'state']
       );
       const state = result.rows[0]?.payload ?? structuredClone(fallbackValue);

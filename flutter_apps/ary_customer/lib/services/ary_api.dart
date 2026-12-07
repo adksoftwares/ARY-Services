@@ -329,6 +329,18 @@ class AryCustomerApi {
     return data;
   }
 
+  static Future<Map<String, dynamic>> cancelGroceryOrder(String orderId) async {
+    final res = await _client.patch(
+      Uri.parse('$baseUrl/api/grocery/orders/$orderId/cancel'),
+      headers: _headers,
+    ).timeout(_reqTimeout);
+    final data = _parseMap(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not cancel grocery order');
+    }
+    return data;
+  }
+
   static Future<List<dynamic>> fetchMyGroceryOrders() async {
     if (token == null || token!.isEmpty) return [];
     final res = await _client.get(Uri.parse('$baseUrl/api/grocery/orders/mine'), headers: _headers).timeout(_reqTimeout);
@@ -441,13 +453,17 @@ class AryCustomerApi {
     }
   }
 
+  static bool get _socketEnabled =>
+      const bool.fromEnvironment('ARY_ENABLE_SOCKET', defaultValue: false) ||
+      !(baseUrl.contains('vercel.app') || baseUrl.contains('aryservices.adksoftwares.com'));
+
   static void connectSocket({
     void Function(dynamic)? onDriverLocation,
     void Function(dynamic)? onRideMatched,
     void Function(dynamic)? onStatusUpdated,
     void Function(dynamic)? onMatchingProgress,
   }) {
-    if (token == null || token!.isEmpty) return;
+    if (!_socketEnabled || token == null || token!.isEmpty) return;
     disconnectSocket();
     final socket = io.io(
       baseUrl,

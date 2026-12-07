@@ -565,8 +565,10 @@ registerDedicatedAccountRoutes(app, {
   recordAdminAudit
 });
 
-// Initialize atomic file storage on boot
-await initStorage();
+// Initialize local file storage on boot when Postgres is not configured
+if (!pool) {
+  await initStorage();
+}
 
 // Real-time Server-Sent Events (SSE) Dispatch Hub
 app.post('/api/events-ticket', requireAuth, (req, res) => {

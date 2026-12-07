@@ -82,6 +82,8 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   int? _liveDriverEta;
   Timer? _pollTimer;
   bool _foreground = true;
+  bool _refreshingJobs = false;
+  bool _loadingNearby = false;
   int _pollTick = 0;
 
   /// Called by CustomerShell PopScope when Android Back is pressed inside Rides tab.
@@ -267,29 +269,43 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadNearbyDrivers() async {
-    final drivers = await AryCustomerApi.fetchNearbyDrivers(_pickupCoords.latitude, _pickupCoords.longitude);
-    if (mounted) setState(() => _nearbyDrivers = drivers);
+    if (_loadingNearby) return;
+    _loadingNearby = true;
+    try {
+      final drivers = await AryCustomerApi.fetchNearbyDrivers(_pickupCoords.latitude, _pickupCoords.longitude);
+      if (mounted) setState(() => _nearbyDrivers = drivers);
+    } finally {
+      _loadingNearby = false;
+    }
   }
 
   Future<void> _refreshMyJobs() async {
-    final jobs = await AryCustomerApi.fetchMyJobs();
-    if (!mounted) return;
-    const activeStatuses = {'requested', 'assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'};
-    Map<String, dynamic>? foundActive;
-    for (final j in jobs) {
-      if (j is Map<String, dynamic> && activeStatuses.contains(j['status'])) {
-        foundActive = j;
-        break;
+    if (_refreshingJobs) return;
+    _refreshingJobs = true;
+    try {
+      final jobs = await AryCustomerApi.fetchMyJobs();
+      if (!mounted) return;
+      const activeStatuses = {'requested', 'assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'};
+      Map<String, dynamic>? foundActive;
+      for (final j in jobs) {
+        if (j is Map<String, dynamic> &&
+            const {'ride', 'parcel_delivery'}.contains(j['serviceType']) &&
+            activeStatuses.contains(j['status'])) {
+          foundActive = j;
+          break;
+        }
       }
-    }
-    setState(() {
-      _activeJob = foundActive;
-      if (foundActive != null && foundActive['driverLocation'] is Map && _liveDriverLoc == null) {
-        _liveDriverLoc = Map<String, dynamic>.from(foundActive['driverLocation'] as Map);
+      setState(() {
+        _activeJob = foundActive;
+        if (foundActive != null && foundActive['driverLocation'] is Map && _liveDriverLoc == null) {
+          _liveDriverLoc = Map<String, dynamic>.from(foundActive['driverLocation'] as Map);
+        }
+      });
+      if (foundActive != null && foundActive['id'] != null) {
+        AryCustomerApi.subscribeToRide(foundActive['id'].toString());
       }
-    });
-    if (foundActive != null && foundActive['id'] != null) {
-      AryCustomerApi.subscribeToRide(foundActive['id'].toString());
+    } finally {
+      _refreshingJobs = false;
     }
   }
 

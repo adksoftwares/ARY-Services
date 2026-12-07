@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readPersistentState, mutatePersistentState } from './storage.js';
+import { readPersistentState, mutatePersistentState, getUserById } from './storage.js';
 import { cleanSriLankaCoordinates } from './mobilityDispatch.js';
 
 export function registerDedicatedAccountRoutes(app, {
@@ -338,9 +338,12 @@ export function registerDedicatedAccountRoutes(app, {
   // GET /api/provider/dashboard - Partner Pro Performance & KPI Metrics
   app.get('/api/provider/dashboard', requireAuth, requireProviderRole, async (req, res) => {
     try {
-      const users = await getUsers();
-      const provider = users.find(u => u.id === req.user.id) || req.user;
-      const bookings = await getBookings();
+      const [loadedProvider, bookings, reviews] = await Promise.all([
+        getUserById(req.user.id),
+        getBookings(),
+        getReviews()
+      ]);
+      const provider = loadedProvider || req.user;
       const providerBookings = bookings.filter(b => b.providerId === req.user.id);
 
       const completed = providerBookings.filter(b => b.status === 'completed');
@@ -349,7 +352,6 @@ export function registerDedicatedAccountRoutes(app, {
       const pendingQuotes = providerBookings.filter(b => b.status === 'quoted' || b.quoteRequired);
 
       const totalEarnings = completed.reduce((sum, b) => sum + (Number(b.providerPayout) || Number(b.baseAmount) || 0), 0);
-      const reviews = await getReviews();
       const providerReviews = reviews.filter(r => r.providerId === req.user.id);
       const avgRating = providerReviews.length > 0
         ? Number((providerReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / providerReviews.length).toFixed(1))

@@ -153,9 +153,13 @@ class AryProviderApi {
   }
 
   // ── Realtime Socket.IO ─────────────────────────────────────────────────────
+  static bool get _socketEnabled =>
+      const bool.fromEnvironment('ARY_ENABLE_SOCKET', defaultValue: false) ||
+      !(baseUrl.contains('vercel.app') || baseUrl.contains('aryservices.adksoftwares.com'));
+
   static void connectSocket({required void Function() onRefresh}) {
     disconnectSocket();
-    if (token == null || token!.isEmpty) return;
+    if (!_socketEnabled || token == null || token!.isEmpty) return;
 
     _socket = io.io(
       baseUrl,

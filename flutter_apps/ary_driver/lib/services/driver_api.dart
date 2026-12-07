@@ -193,13 +193,17 @@ class AryDriverApi {
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Completion verification failed');
   }
 
+  static bool get _socketEnabled =>
+      const bool.fromEnvironment('ARY_ENABLE_SOCKET', defaultValue: false) ||
+      !(baseUrl.contains('vercel.app') || baseUrl.contains('aryservices.adksoftwares.com'));
+
   static void connectSocket({
     void Function(dynamic)? onNewOffer,
     void Function(dynamic)? onOfferCleared,
     void Function(dynamic)? onOfferExpired,
     void Function(dynamic)? onRideUpdated,
   }) {
-    if (token == null || token!.isEmpty) return;
+    if (!_socketEnabled || token == null || token!.isEmpty) return;
     disconnectSocket();
     final socket = io.io(
       baseUrl,

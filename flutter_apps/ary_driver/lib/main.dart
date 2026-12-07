@@ -47,6 +47,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
   bool _online = false;
   bool _busy = false;
   bool _foreground = true;
+  bool _refreshingJobs = false;
   LatLng _driverCoords = const LatLng(7.2906, 80.6337);
   double _heading = 0;
 
@@ -132,7 +133,8 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
   }
 
   Future<void> _refreshJobs() async {
-    if (AryDriverApi.token == null || AryDriverApi.token!.isEmpty) return;
+    if (_refreshingJobs || AryDriverApi.token == null || AryDriverApi.token!.isEmpty) return;
+    _refreshingJobs = true;
     try {
       final data = await AryDriverApi.fetchDriverJobs();
       if (!mounted) return;
@@ -147,7 +149,10 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
           _startOfferCountdown();
         }
       });
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _refreshingJobs = false;
+    }
   }
 
   Future<void> _toggleOnline() async {

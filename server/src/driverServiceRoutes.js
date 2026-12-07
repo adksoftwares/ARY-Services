@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readPersistentState, mutatePersistentState, mutatePersistentStates, syncMobilityRideToPostgres } from './storage.js';
+import { readPersistentState, mutatePersistentState, mutatePersistentStates, syncMobilityRideToPostgres, getUserById } from './storage.js';
 import { cleanSriLankaCoordinates, isDriverPresenceFresh, rankJobsForDriver, buildAdminDispatchSnapshot, summarizeDriverReliability, isDriverEligibleForRequeuedJob } from './mobilityDispatch.js';
 import { MOBILITY_PIN_TTL_MS, isMobilityPinExpired } from './mobilityPinSecurity.js';
 import { calculateCommission, getCommissionPolicy, resolveCommissionCategory, COMMISSION_RATES } from './commissionPolicy.js';
@@ -282,7 +282,8 @@ function configuredFare(distanceKm, serviceType = 'ride', vehicleType = 'tuk') {
 
 function safeMobilityJob(job, viewerId = null) {
   const { startPinHash, pickupPinHash, deliveryPinHash, pinAttempts, deliveryPinAttempts, startPinForCustomer, pickupPinForCustomer, deliveryPinForCustomer, ...safe } = job;
-  if (viewerId && job.customerId === viewerId) {
+  const isTerminalJob = ['completed', 'delivered', 'cancelled', 'failed_attempt', 'returned'].includes(job.status);
+  if (viewerId && job.customerId === viewerId && !isTerminalJob) {
     if (startPinForCustomer) safe.startPin = startPinForCustomer;
     if (pickupPinForCustomer && job.serviceType !== 'food_delivery') safe.pickupPin = pickupPinForCustomer;
     if (deliveryPinForCustomer) safe.deliveryPin = deliveryPinForCustomer;
@@ -656,9 +657,14 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     return res.json({job:safeMobilityJob(result.job,req.user.id)});
   });
   app.get('/api/my-mobility-jobs',requireAuth,async(req,res)=>{
-    const [d,users]=await Promise.all([readJobs(),getUsers()]);
-    const usersById=new Map(users.map(u=>[u.id,u]));
-    const jobs=d.jobs.filter(job=>job.customerId===req.user.id).map(job=>{
+    const d=await readJobs();
+    const myJobs=d.jobs.filter(job=>job.customerId===req.user.id);
+    const driverIds=[...new Set(myJobs.map(job=>job.driverId).filter(Boolean))];
+    const driverUsers=driverIds.length
+      ? await Promise.all(driverIds.map(driverId=>getUserById(driverId).catch(()=>null)))
+      : [];
+    const usersById=new Map(driverUsers.filter(Boolean).map(u=>[u.id,u]));
+    const jobs=myJobs.map(job=>{
       const assigned=job.driverId?d.presence[job.driverId]:null;
       const driverUser=job.driverId?usersById.get(job.driverId):null;
       const freshLoc=job.driverId?getLiveDriverLocation(job.driverId,assigned):null;
