@@ -1140,15 +1140,28 @@ app.get('/api/service-categories', async (_req, res) => {
 });
 
 // Public / Customer: Get active verified service providers by category / location with Haversine Distance Sorting & Geofencing
+let activeProvidersCache = null;
+let activeProvidersCacheExpiresAt = 0;
+
 app.get('/api/providers', async (req, res) => {
   try {
     const { category, query, location, lat, lng, radiusKm } = req.query;
     const categoryText = typeof category === 'string' ? category.trim() : '';
     const queryText = typeof query === 'string' ? query.trim() : '';
     const locationText = typeof location === 'string' ? location.trim() : '';
-    const users = await getUsers();
+    let baseProviders;
+    if (process.env.NODE_ENV !== 'test' && activeProvidersCache && activeProvidersCacheExpiresAt > Date.now()) {
+      baseProviders = activeProvidersCache;
+    } else {
+      const users = await getUsers();
+      baseProviders = users.filter(u => (u.accountType === 'provider' || (Array.isArray(u.roles) && u.roles.includes('provider'))) && (u.accountType === 'provider' ? u.status === 'active' : u.providerStatus === 'active'));
+      if (process.env.NODE_ENV !== 'test') {
+        activeProvidersCache = baseProviders;
+        activeProvidersCacheExpiresAt = Date.now() + 5000;
+      }
+    }
 
-    let providers = users.filter(u => (u.accountType === 'provider' || (Array.isArray(u.roles) && u.roles.includes('provider'))) && (u.accountType === 'provider' ? u.status === 'active' : u.providerStatus === 'active'));
+    let providers = baseProviders;
 
     if (categoryText && categoryText !== 'all') {
       const catLower = categoryText.toLowerCase();
@@ -1247,6 +1260,7 @@ app.get('/api/providers', async (req, res) => {
       result.reverse();
     }
 
+    res.setHeader('Cache-Control', 'public, max-age=2, stale-while-revalidate=10');
     res.json({
       status: 'ok',
       total: result.length,
@@ -1585,8 +1599,12 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
       return res.status(400).json({ error: 'Enter a valid service address, a clear description, a future booking date and an available time slot.' });
     }
 
-    const users = await getUsers();
-    const provider = users.find(u => u.id === providerId && (u.accountType === 'provider' || (Array.isArray(u.roles) && u.roles.includes('provider'))) && (u.accountType === 'provider' ? u.status === 'active' : u.providerStatus === 'active'));
+    const candidateProvider = await getUserById(String(providerId));
+    const provider = candidateProvider &&
+      (candidateProvider.accountType === 'provider' || (Array.isArray(candidateProvider.roles) && candidateProvider.roles.includes('provider'))) &&
+      (candidateProvider.accountType === 'provider' ? candidateProvider.status === 'active' : candidateProvider.providerStatus === 'active')
+      ? candidateProvider
+      : null;
     if (!provider) return res.status(404).json({ error: 'Selected approved service provider was not found.' });
     const selectedService = serviceId
       ? (provider.approvedServices || []).find(service => service.id === serviceId)

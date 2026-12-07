@@ -2,7 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mutatePersistentState, mutatePersistentStates, readPersistentState } from './storage.js';
+import { mutatePersistentState, mutatePersistentStates, readPersistentState, getUserById } from './storage.js';
 import { calculateCommission } from './commissionPolicy.js';
 
 
@@ -65,18 +65,32 @@ function isGroceryProvider(user) {
     user?.status === 'active';
 }
 
+let productsCache = null;
+let productsCacheExpiresAt = 0;
+
 async function getProducts() {
+  if (process.env.NODE_ENV !== 'test' && productsCache && productsCacheExpiresAt > Date.now()) {
+    return productsCache;
+  }
   const stored = await readPersistentState(COLLECTION, dataFile, EMPTY_PRODUCTS);
-  return Array.isArray(stored) ? stored : [];
+  const list = Array.isArray(stored) ? stored : [];
+  if (process.env.NODE_ENV !== 'test') {
+    productsCache = list;
+    productsCacheExpiresAt = Date.now() + 5000;
+  }
+  return list;
 }
 
 async function mutateProducts(mutator) {
-  return mutatePersistentState(COLLECTION, dataFile, EMPTY_PRODUCTS, async (stored) => {
+  const res = await mutatePersistentState(COLLECTION, dataFile, EMPTY_PRODUCTS, async (stored) => {
     if (!Array.isArray(stored)) {
       throw new Error('Grocery inventory storage is invalid; refusing to overwrite existing data.');
     }
     return mutator(stored);
   });
+  productsCache = null;
+  productsCacheExpiresAt = 0;
+  return res;
 }
 
 async function cancelOrderAndRestoreStock({ orderId, actorId, canCancel, allowedStatuses }) {
@@ -171,6 +185,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
         product.stock > 0 &&
         (!providerId || product.providerId === providerId)
       );
+      res.setHeader('Cache-Control', 'public, max-age=2, stale-while-revalidate=10');
       res.json({ products: visible });
     } catch (error) {
       console.error('Load grocery products error:', error);
@@ -398,8 +413,10 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
         }
       ]);
       try {
-        const users = await getUsers();
-        const provider = users.find(user => user.id === order.providerId && user.accountType === 'provider' && user.status === 'active');
+        const loadedProvider = await getUserById(order.providerId);
+        const provider = loadedProvider && loadedProvider.accountType === 'provider' && loadedProvider.status === 'active'
+          ? loadedProvider
+          : null;
         const dispatch = await createGroceryOrderDeliveryJob(order, provider);
         if (dispatch.available) {
           order = await mutatePersistentState('grocery_orders', ordersFile, EMPTY_ORDERS, stored => {

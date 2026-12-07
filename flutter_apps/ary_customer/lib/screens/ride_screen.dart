@@ -139,6 +139,15 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
     if (widget.initialDestinationCoords != null) {
       _dropoffCoords = widget.initialDestinationCoords;
       _isSearchingPlace = false;
+      _applyInstantLocalEstimate();
+    }
+    for (final j in AryCustomerApi.cachedMyJobs) {
+      if (j is Map<String, dynamic> &&
+          const {'ride', 'parcel_delivery'}.contains(j['serviceType']) &&
+          const {'requested', 'assigned', 'accepted', 'arrived', 'arrived_pickup', 'picked_up', 'in_progress', 'in_transit'}.contains(j['status'])) {
+        _activeJob = j;
+        break;
+      }
     }
     WidgetsBinding.instance.addObserver(this);
     _initGps();
@@ -363,8 +372,9 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
       _mapController.move(_pickupCoords, 15.0);
       _loadNearbyDrivers();
       if (_dropoffCoords != null) {
+        _applyInstantLocalEstimate();
         _animateSheet(0.50);
-        await _loadFareEstimate();
+        unawaited(_loadFareEstimate());
       }
       return;
     }
@@ -375,8 +385,42 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
       _searchResults = [];
       _isSearchingPlace = false;
     });
+    _applyInstantLocalEstimate();
     _animateSheet(0.50);
-    await _loadFareEstimate();
+    unawaited(_loadFareEstimate());
+  }
+
+  void _applyInstantLocalEstimate() {
+    if (_dropoffCoords == null) return;
+    final meters = const Distance().as(LengthUnit.Meter, _pickupCoords, _dropoffCoords!);
+    final km = math.max(0.8, (meters / 1000.0) * 1.22);
+    final quotes = kVehicleTiers.map((t) {
+      final minLkr = (t['minLkr'] as num).toDouble();
+      final baseFare = (t['baseFare'] as num).toDouble();
+      final perKm = (t['perKm'] as num).toDouble();
+      final raw = math.max(minLkr, baseFare + km * perKm);
+      final rounded = ((raw / 10.0).ceil() * 10);
+      return <String, dynamic>{
+        'vehicleType': t['id'],
+        'label': t['label'],
+        'total': rounded,
+        'etaMinutes': math.max(2, (km * 2.2).round()),
+      };
+    }).toList();
+    final selectedQuote = quotes.firstWhere(
+      (q) => q['vehicleType'] == _selectedVehicle,
+      orElse: () => quotes.first,
+    );
+    setState(() {
+      _routePoints = [_pickupCoords, _dropoffCoords!];
+      _vehicleQuotes = quotes;
+      _estimate = {
+        'distanceKm': km.toStringAsFixed(1),
+        'etaMinutes': selectedQuote['etaMinutes'],
+        'total': selectedQuote['total'],
+      };
+    });
+    _fitRouteBounds();
   }
 
   Future<void> _loadFareEstimate() async {

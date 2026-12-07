@@ -48,20 +48,20 @@ class ProviderMartTab extends StatefulWidget {
 
 class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingObserver {
   int _section = 0; // 0: Orders, 1: Inventory
-  bool _loading = true;
+  bool _loading = AryProviderApi.cachedMartOrders.isEmpty && AryProviderApi.cachedMartProducts.isEmpty;
   bool _syncing = false;
   bool _foreground = true;
   Timer? _pollTimer;
   String? _error;
-  List<dynamic> _orders = [];
-  List<dynamic> _products = [];
+  List<dynamic> _orders = List<dynamic>.from(AryProviderApi.cachedMartOrders);
+  List<dynamic> _products = List<dynamic>.from(AryProviderApi.cachedMartProducts);
   final Set<String> _busyIds = {};
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _load(silent: !_loading);
     _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (mounted && _foreground && widget.isActive && _busyIds.isEmpty) {
         _load(silent: true);
@@ -634,20 +634,20 @@ class ProviderWalletTab extends StatefulWidget {
 }
 
 class _ProviderWalletTabState extends State<ProviderWalletTab> with WidgetsBindingObserver {
-  bool _loading = true;
+  bool _loading = AryProviderApi.cachedWallet.isEmpty && AryProviderApi.cachedCommission.isEmpty;
   bool _syncing = false;
   bool _foreground = true;
   Timer? _pollTimer;
   String? _error;
-  Map<String, dynamic> _wallet = {};
-  Map<String, dynamic> _commission = {};
-  Map<String, dynamic> _bank = {};
+  Map<String, dynamic> _wallet = Map<String, dynamic>.from(AryProviderApi.cachedWallet);
+  Map<String, dynamic> _commission = Map<String, dynamic>.from(AryProviderApi.cachedCommission);
+  Map<String, dynamic> _bank = Map<String, dynamic>.from(AryProviderApi.cachedBank);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _load(silent: !_loading);
     _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (mounted && _foreground && widget.isActive) _load(silent: true);
     });
@@ -978,20 +978,20 @@ class ProviderProfileTab extends StatefulWidget {
 }
 
 class _ProviderProfileTabState extends State<ProviderProfileTab> with WidgetsBindingObserver {
-  bool _loading = true;
+  bool _loading = AryProviderApi.cachedServices.isEmpty;
   bool _syncing = false;
   bool _foreground = true;
   Timer? _pollTimer;
-  Map<String, dynamic> _servicesData = {};
-  List<dynamic> _requests = [];
-  List<dynamic> _reviews = [];
-  double _avgRating = 5.0;
+  Map<String, dynamic> _servicesData = Map<String, dynamic>.from(AryProviderApi.cachedServices);
+  List<dynamic> _requests = List<dynamic>.from(AryProviderApi.cachedServiceRequests);
+  List<dynamic> _reviews = List<dynamic>.from((AryProviderApi.cachedReviews['reviews'] as List<dynamic>?) ?? []);
+  double _avgRating = (AryProviderApi.cachedReviews['averageRating'] as num?)?.toDouble() ?? 5.0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _load(silent: !_loading);
     _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (mounted && _foreground && widget.isActive) _load(silent: true);
     });

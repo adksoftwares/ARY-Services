@@ -53,14 +53,16 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
   String _servicesQuery = '';
   int _activitySection = 0; // 0: Services, 1: Rides, 2: Mart
 
-  List<dynamic> _featuredProviders = [];
-  bool _loadingProviders = true;
+  List<dynamic> _featuredProviders = List<dynamic>.from(AryCustomerApi.cachedProviders);
+  bool _loadingProviders = AryCustomerApi.cachedProviders.isEmpty;
   bool _providersSyncing = false;
-  List<dynamic> _myBookings = [];
-  List<dynamic> _myMobilityJobs = [];
-  List<dynamic> _myGroceryOrders = [];
+  List<dynamic> _myBookings = List<dynamic>.from(AryCustomerApi.cachedMyBookings);
+  List<dynamic> _myMobilityJobs = List<dynamic>.from(AryCustomerApi.cachedMyJobs);
+  List<dynamic> _myGroceryOrders = List<dynamic>.from(AryCustomerApi.cachedMyGroceryOrders);
   bool _activityLoading = false;
-  bool _activityLoadedOnce = false;
+  bool _activityLoadedOnce = AryCustomerApi.cachedMyBookings.isNotEmpty ||
+      AryCustomerApi.cachedMyJobs.isNotEmpty ||
+      AryCustomerApi.cachedMyGroceryOrders.isNotEmpty;
   bool _activitySyncing = false;
   bool _foreground = true;
   Timer? _liveTimer;
@@ -70,9 +72,10 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadFeaturedProviders();
+    _loadFeaturedProviders(silent: AryCustomerApi.cachedProviders.isNotEmpty);
+    unawaited(AryCustomerApi.fetchGroceryProducts().catchError((_) => <dynamic>[]));
     if (AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty) {
-      _refreshActivity();
+      _refreshActivity(silent: _activityLoadedOnce);
     }
     _liveTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!mounted || !_foreground) return;

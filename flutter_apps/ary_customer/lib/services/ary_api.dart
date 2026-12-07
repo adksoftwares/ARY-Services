@@ -15,6 +15,12 @@ class AryCustomerApi {
   static final http.Client _client = http.Client();
   static const Duration _reqTimeout = Duration(seconds: 15);
 
+  static List<dynamic> cachedProviders = [];
+  static List<dynamic> cachedGroceryProducts = [];
+  static List<dynamic> cachedMyBookings = [];
+  static List<dynamic> cachedMyJobs = [];
+  static List<dynamic> cachedMyGroceryOrders = [];
+
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
@@ -38,6 +44,20 @@ class AryCustomerApi {
         currentUser = jsonDecode(userRaw) as Map<String, dynamic>;
       } catch (_) {}
     }
+    final provRaw = prefs.getString('ary_cache_providers');
+    if (provRaw != null && provRaw.isNotEmpty) {
+      try {
+        final list = jsonDecode(provRaw);
+        if (list is List) cachedProviders = list;
+      } catch (_) {}
+    }
+    final prodRaw = prefs.getString('ary_cache_grocery_products');
+    if (prodRaw != null && prodRaw.isNotEmpty) {
+      try {
+        final list = jsonDecode(prodRaw);
+        if (list is List) cachedGroceryProducts = list;
+      } catch (_) {}
+    }
   }
 
   static Future<void> saveSession(String newToken, Map<String, dynamic> user) async {
@@ -51,6 +71,9 @@ class AryCustomerApi {
   static Future<void> clearSession() async {
     token = null;
     currentUser = null;
+    cachedMyBookings = [];
+    cachedMyJobs = [];
+    cachedMyGroceryOrders = [];
     disconnectSocket();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('ary_customer_token');
@@ -230,7 +253,12 @@ class AryCustomerApi {
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not load service providers');
     }
-    return (data['providers'] as List<dynamic>?) ?? [];
+    final list = (data['providers'] as List<dynamic>?) ?? [];
+    if (category == 'all' && query.trim().isEmpty && lat == null && lng == null) {
+      cachedProviders = list;
+      SharedPreferences.getInstance().then((p) => p.setString('ary_cache_providers', jsonEncode(list))).catchError((_) => false);
+    }
+    return list;
   }
 
   static Future<Map<String, dynamic>> createBooking({
@@ -270,7 +298,9 @@ class AryCustomerApi {
     final res = await _client.get(Uri.parse('$baseUrl/api/bookings'), headers: _headers).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    return (data['bookings'] as List<dynamic>?) ?? [];
+    final list = (data['bookings'] as List<dynamic>?) ?? [];
+    cachedMyBookings = list;
+    return list;
   }
 
   static Future<void> cancelBooking(String bookingId) async {
@@ -302,7 +332,10 @@ class AryCustomerApi {
     final res = await _client.get(Uri.parse('$baseUrl/api/grocery/products')).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    return (data['products'] as List<dynamic>?) ?? [];
+    final list = (data['products'] as List<dynamic>?) ?? [];
+    cachedGroceryProducts = list;
+    SharedPreferences.getInstance().then((p) => p.setString('ary_cache_grocery_products', jsonEncode(list))).catchError((_) => false);
+    return list;
   }
 
   static Future<Map<String, dynamic>> placeGroceryOrder({
@@ -346,7 +379,9 @@ class AryCustomerApi {
     final res = await _client.get(Uri.parse('$baseUrl/api/grocery/orders/mine'), headers: _headers).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    return (data['orders'] as List<dynamic>?) ?? [];
+    final list = (data['orders'] as List<dynamic>?) ?? [];
+    cachedMyGroceryOrders = list;
+    return list;
   }
 
   // ── Mobility Rides & Parcels ──────────────────────────────────────────────
@@ -424,7 +459,21 @@ class AryCustomerApi {
     final res = await _client.get(Uri.parse('$baseUrl/api/my-mobility-jobs'), headers: _headers).timeout(_reqTimeout);
     if (res.statusCode >= 400) return [];
     final data = jsonDecode(res.body) as Map<String, dynamic>;
-    return (data['jobs'] as List<dynamic>?) ?? [];
+    final list = (data['jobs'] as List<dynamic>?) ?? [];
+    cachedMyJobs = list;
+    return list;
+  }
+
+  static Future<void> prefetchAll() async {
+    await Future.wait([
+      fetchProviders().catchError((_) => cachedProviders),
+      fetchGroceryProducts().catchError((_) => cachedGroceryProducts),
+      if (token != null && token!.isNotEmpty) ...[
+        fetchMyBookings().catchError((_) => cachedMyBookings),
+        fetchMyJobs().catchError((_) => cachedMyJobs),
+        fetchMyGroceryOrders().catchError((_) => cachedMyGroceryOrders),
+      ],
+    ]);
   }
 
   static Future<void> cancelJob(String jobId, {String reason = ''}) async {

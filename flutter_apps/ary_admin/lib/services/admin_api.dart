@@ -14,6 +14,7 @@ class AryAdminApi {
   static io.Socket? _socket;
   static final http.Client _client = http.Client();
   static const Duration _reqTimeout = Duration(seconds: 15);
+  static Map<String, dynamic> cachedDispatch = {};
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -210,8 +211,11 @@ class AryAdminApi {
       });
 
   // ── Live Dispatch ──────────────────────────────────────────────────────────
-  static Future<Map<String, dynamic>> fetchDispatch() =>
-      _request('GET', '/api/admin/driver-dispatch');
+  static Future<Map<String, dynamic>> fetchDispatch() async {
+    final data = await _request('GET', '/api/admin/driver-dispatch');
+    cachedDispatch = data;
+    return data;
+  }
 
   // ── Cash Payments, Commission Settlements, Payouts & Disputes ──────────────
   static Future<Map<String, dynamic>> fetchCashPayments() =>

@@ -48,21 +48,21 @@ class AdminDispatchTab extends StatefulWidget {
 
 class _AdminDispatchTabState extends State<AdminDispatchTab> with WidgetsBindingObserver {
   final MapController _mapCtrl = MapController();
-  bool _loading = true;
+  bool _loading = AryAdminApi.cachedDispatch.isEmpty;
   bool _syncing = false;
   bool _foreground = true;
   bool _autoPoll = true;
   Timer? _timer;
-  List<dynamic> _drivers = [];
-  List<dynamic> _activeJobs = [];
-  Map<String, dynamic> _summary = {};
+  List<dynamic> _drivers = List<dynamic>.from((AryAdminApi.cachedDispatch['drivers'] as List<dynamic>?) ?? []);
+  List<dynamic> _activeJobs = List<dynamic>.from((AryAdminApi.cachedDispatch['activeJobs'] as List<dynamic>?) ?? []);
+  Map<String, dynamic> _summary = Map<String, dynamic>.from((AryAdminApi.cachedDispatch['summary'] as Map?) ?? {});
   String? _error;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _load(silent: !_loading);
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_autoPoll && _foreground && widget.isActive && mounted) _load(silent: true);
     });

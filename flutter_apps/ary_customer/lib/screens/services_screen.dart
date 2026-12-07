@@ -65,7 +65,8 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     _selectedCategory = widget.initialCategory;
     _searchController.text = widget.initialQuery;
-    _loadProviders();
+    _applyLocalProvidersFallback();
+    _loadProviders(silent: _providers.isNotEmpty);
     _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (mounted && _foreground && widget.isActive) {
         _loadProviders(silent: true);
@@ -87,7 +88,8 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
     if (widget.initialCategory != oldWidget.initialCategory || widget.initialQuery != oldWidget.initialQuery) {
       _selectedCategory = widget.initialCategory;
       _searchController.text = widget.initialQuery;
-      _loadProviders();
+      _applyLocalProvidersFallback();
+      _loadProviders(silent: _providers.isNotEmpty);
     } else if (widget.isActive && !oldWidget.isActive) {
       _loadProviders(silent: true);
     }
@@ -101,10 +103,42 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
     super.dispose();
   }
 
+  void _applyLocalProvidersFallback() {
+    final base = AryCustomerApi.cachedProviders;
+    if (base.isEmpty) return;
+    final cat = _selectedCategory.trim().toLowerCase();
+    final q = _searchController.text.trim().toLowerCase();
+    final filtered = base.whereType<Map>().where((p) {
+      if (cat.isNotEmpty && cat != 'all') {
+        final pCat = (p['category'] ?? '').toString().toLowerCase();
+        final pCatName = (p['categoryName'] ?? '').toString().toLowerCase();
+        final services = (p['approvedServices'] as List<dynamic>?) ?? [];
+        final hasSvc = services.any((s) => s is Map && (s['categorySlug'] ?? '').toString().toLowerCase() == cat);
+        if (pCat != cat && !pCatName.contains(cat) && !hasSvc) return false;
+      }
+      if (q.isNotEmpty) {
+        final services = (p['approvedServices'] as List<dynamic>?) ?? [];
+        final hit = [p['fullName'], p['location'], p['category'], p['categoryName']]
+                .any((v) => (v ?? '').toString().toLowerCase().contains(q)) ||
+            services.any((s) =>
+                s is Map &&
+                ((s['serviceName'] ?? '').toString().toLowerCase().contains(q) ||
+                    (s['description'] ?? '').toString().toLowerCase().contains(q)));
+        if (!hit) return false;
+      }
+      return true;
+    }).toList();
+    setState(() {
+      _providers = filtered;
+      _loading = false;
+      _error = null;
+    });
+  }
+
   Future<void> _loadProviders({bool silent = false}) async {
     if (silent && _syncing) return;
     _syncing = true;
-    if (!silent) {
+    if (!silent && _providers.isEmpty) {
       setState(() {
         _loading = true;
         _error = null;
@@ -366,7 +400,8 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
                     Expanded(
                       child: TextField(
                         controller: _searchController,
-                        onSubmitted: (_) => _loadProviders(),
+                        onChanged: (_) => _applyLocalProvidersFallback(),
+                        onSubmitted: (_) => _loadProviders(silent: _providers.isNotEmpty),
                         decoration: InputDecoration(
                           isDense: true,
                           prefixIcon: const Icon(Icons.search),
@@ -411,7 +446,8 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
                         ),
                         onSelected: (_) {
                           setState(() => _selectedCategory = cat.slug);
-                          _loadProviders();
+                          _applyLocalProvidersFallback();
+                          _loadProviders(silent: _providers.isNotEmpty);
                         },
                       );
                     },

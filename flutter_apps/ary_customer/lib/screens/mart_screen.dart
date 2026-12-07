@@ -20,8 +20,8 @@ class MartScreen extends StatefulWidget {
 
 class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
   final Map<String, int> _cart = {};
-  List<dynamic> _products = [];
-  bool _loading = true;
+  List<dynamic> _products = List<dynamic>.from(AryCustomerApi.cachedGroceryProducts);
+  bool _loading = AryCustomerApi.cachedGroceryProducts.isEmpty;
   bool _syncing = false;
   bool _foreground = true;
   Timer? _pollTimer;
@@ -31,7 +31,7 @@ class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadProducts();
+    _loadProducts(silent: _products.isNotEmpty);
     _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (mounted && _foreground && widget.isActive) {
         _loadProducts(silent: true);

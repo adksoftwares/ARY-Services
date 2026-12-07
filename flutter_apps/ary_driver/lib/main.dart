@@ -44,14 +44,15 @@ class DriverCockpitScreen extends StatefulWidget {
 class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsBindingObserver {
   final MapController _mapController = MapController();
   DateTime? _lastBackAt;
-  bool _online = false;
+  bool _online = (AryDriverApi.cachedJobsData['presence'] is Map) &&
+      (AryDriverApi.cachedJobsData['presence']['online'] == true);
   bool _busy = false;
   bool _foreground = true;
   bool _refreshingJobs = false;
   LatLng _driverCoords = const LatLng(7.2906, 80.6337);
   double _heading = 0;
 
-  List<dynamic> _jobs = [];
+  List<dynamic> _jobs = List<dynamic>.from((AryDriverApi.cachedJobsData['jobs'] as List<dynamic>?) ?? []);
   Map<String, dynamic>? _activeOffer;
   int _offerRemainingSec = 0;
   Timer? _offerTicker;

@@ -15,6 +15,15 @@ class AryProviderApi {
   static final http.Client _client = http.Client();
   static const Duration _reqTimeout = Duration(seconds: 15);
 
+  static List<dynamic> cachedMartOrders = [];
+  static List<dynamic> cachedMartProducts = [];
+  static Map<String, dynamic> cachedWallet = {};
+  static Map<String, dynamic> cachedCommission = {};
+  static Map<String, dynamic> cachedBank = {};
+  static Map<String, dynamic> cachedServices = {};
+  static List<dynamic> cachedServiceRequests = [];
+  static Map<String, dynamic> cachedReviews = {};
+
   static const Map<String, String> serviceCategories = {
     'electrical-repair': 'Electrical Repair',
     'plumbing': 'Plumbing',
@@ -52,6 +61,14 @@ class AryProviderApi {
   static Future<void> clearSession() async {
     token = null;
     currentUser = null;
+    cachedMartOrders = [];
+    cachedMartProducts = [];
+    cachedWallet = {};
+    cachedCommission = {};
+    cachedBank = {};
+    cachedServices = {};
+    cachedServiceRequests = [];
+    cachedReviews = {};
     disconnectSocket();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('ary_provider_token');
@@ -241,7 +258,9 @@ class AryProviderApi {
   // ── Mart / Grocery Orders & Inventory ──────────────────────────────────────
   static Future<List<dynamic>> fetchMartOrders() async {
     final data = await _request('GET', '/api/grocery/orders/provider');
-    return (data['orders'] as List<dynamic>?) ?? [];
+    final list = (data['orders'] as List<dynamic>?) ?? [];
+    cachedMartOrders = list;
+    return list;
   }
 
   static Future<void> updateMartOrderStatus(String id, String status) =>
@@ -256,7 +275,9 @@ class AryProviderApi {
 
   static Future<List<dynamic>> fetchMyProducts() async {
     final data = await _request('GET', '/api/grocery/products/mine');
-    return (data['products'] as List<dynamic>?) ?? [];
+    final list = (data['products'] as List<dynamic>?) ?? [];
+    cachedMartProducts = list;
+    return list;
   }
 
   static Future<void> createProduct(Map<String, dynamic> payload) =>
@@ -269,10 +290,17 @@ class AryProviderApi {
       _request('DELETE', '/api/grocery/products/${Uri.encodeComponent(id)}');
 
   // ── Wallet & Commission Settlements ────────────────────────────────────────
-  static Future<Map<String, dynamic>> fetchWallet() => _request('GET', '/api/provider/wallet');
+  static Future<Map<String, dynamic>> fetchWallet() async {
+    final data = await _request('GET', '/api/provider/wallet');
+    cachedWallet = data;
+    return data;
+  }
 
-  static Future<Map<String, dynamic>> fetchCommissionAccount() =>
-      _request('GET', '/api/partner/commission-account');
+  static Future<Map<String, dynamic>> fetchCommissionAccount() async {
+    final data = await _request('GET', '/api/partner/commission-account');
+    cachedCommission = data;
+    return data;
+  }
 
   static Future<Map<String, dynamic>> submitCommissionRemittance(int amount, String bankReference) =>
       _request('POST', '/api/partner/commission-settlements', body: {
@@ -280,8 +308,11 @@ class AryProviderApi {
         'bankReference': bankReference.trim(),
       });
 
-  static Future<Map<String, dynamic>> fetchBankDetails() =>
-      _request('GET', '/api/providers/profile/bank-details');
+  static Future<Map<String, dynamic>> fetchBankDetails() async {
+    final data = await _request('GET', '/api/providers/profile/bank-details');
+    cachedBank = data;
+    return data;
+  }
 
   static Future<Map<String, dynamic>> updateBankProfile({
     String? baseCharge,
@@ -302,7 +333,11 @@ class AryProviderApi {
   }
 
   // ── Services, Reviews & Notifications ──────────────────────────────────────
-  static Future<Map<String, dynamic>> fetchServices() => _request('GET', '/api/provider/services');
+  static Future<Map<String, dynamic>> fetchServices() async {
+    final data = await _request('GET', '/api/provider/services');
+    cachedServices = data;
+    return data;
+  }
 
   static Future<void> updateServices({
     List<String>? services,
@@ -334,10 +369,16 @@ class AryProviderApi {
 
   static Future<List<dynamic>> fetchMyServiceRequests() async {
     final data = await _request('GET', '/api/providers/services/mine');
-    return (data['requests'] as List<dynamic>?) ?? [];
+    final list = (data['requests'] as List<dynamic>?) ?? [];
+    cachedServiceRequests = list;
+    return list;
   }
 
-  static Future<Map<String, dynamic>> fetchReviews() => _request('GET', '/api/provider/reviews');
+  static Future<Map<String, dynamic>> fetchReviews() async {
+    final data = await _request('GET', '/api/provider/reviews');
+    cachedReviews = data;
+    return data;
+  }
 
   static Future<List<dynamic>> fetchNotifications() async {
     final data = await _request('GET', '/api/notifications');

@@ -14,6 +14,7 @@ class AryDriverApi {
   static io.Socket? _socket;
   static final http.Client _client = http.Client();
   static const Duration _reqTimeout = Duration(seconds: 15);
+  static Map<String, dynamic> cachedJobsData = {};
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -51,6 +52,7 @@ class AryDriverApi {
   static Future<void> clearSession() async {
     token = null;
     currentUser = null;
+    cachedJobsData = {};
     disconnectSocket();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('ary_driver_token');
@@ -110,6 +112,7 @@ class AryDriverApi {
     final res = await _client.get(Uri.parse('$baseUrl/api/driver-jobs'), headers: _headers).timeout(_reqTimeout);
     final data = _parseMap(res.body);
     if (res.statusCode >= 400) throw Exception(data['error'] ?? 'Failed to load driver jobs');
+    cachedJobsData = data;
     return data;
   }
 
