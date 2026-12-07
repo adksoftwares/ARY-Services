@@ -1,6 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["iad1"],
   "services": {
     "app": {
       "root": ".",
@@ -8,7 +7,12 @@
     },
     "server": {
       "root": "server",
-      "framework": "express"
+      "framework": "express",
+      "functions": {
+        "**/*": {
+          "regions": ["iad1"]
+        }
+      }
     }
   },
   "rewrites": [

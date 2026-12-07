@@ -395,18 +395,38 @@ export async function findUser(predicate) {
   return users.find(predicate) || null;
 }
 
+const userByIdCache = new Map();
+const USER_BY_ID_TTL_MS = 4000;
+
+function invalidateUserCache(id) {
+  if (id) userByIdCache.delete(id);
+}
+
 export async function getUserById(id) {
   if (typeof id !== 'string' || !id.trim()) return null;
   if (activePostgresPool) {
+    if (process.env.NODE_ENV !== 'test') {
+      const cached = userByIdCache.get(id);
+      if (cached && cached.expiresAt > Date.now()) {
+        return { ...cached.user };
+      }
+    }
     const result = await activePostgresPool.query(
       'SELECT payload FROM ary_documents WHERE collection = $1 AND record_id = $2 LIMIT 1',
       ['users', id]
     );
     if (result.rows[0]?.payload) {
+      if (process.env.NODE_ENV !== 'test') {
+        userByIdCache.set(id, { user: result.rows[0].payload, expiresAt: Date.now() + USER_BY_ID_TTL_MS });
+      }
       return result.rows[0].payload;
     }
     const users = await getUsers();
-    return users.find(user => user.id === id) || null;
+    const match = users.find(user => user.id === id) || null;
+    if (match && process.env.NODE_ENV !== 'test') {
+      userByIdCache.set(id, { user: match, expiresAt: Date.now() + USER_BY_ID_TTL_MS });
+    }
+    return match;
   }
   const users = await getUsers();
   return users.find(user => user.id === id) || null;
@@ -417,6 +437,7 @@ export async function addUser(newUser) {
     return usersLock.acquire(async () => {
       const { data, value } = await mutatePostgresArray(usersFile, current => ({ next: [...current, newUser], value: newUser }));
       cachedUsers = data;
+      invalidateUserCache(newUser?.id);
       return value;
     });
   }
@@ -448,6 +469,7 @@ export async function updateUser(id, updater) {
         return { next, value: updated };
       });
       cachedUsers = data;
+      invalidateUserCache(id);
       return value;
     });
   }
@@ -476,6 +498,7 @@ export async function deleteUser(id) {
     return usersLock.acquire(async () => {
       const { data } = await mutatePostgresArray(usersFile, current => ({ next: current.filter(user => user.id !== id), value: true }));
       cachedUsers = data;
+      invalidateUserCache(id);
       return true;
     });
   }
