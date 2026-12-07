@@ -385,7 +385,14 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
     );
   }
 
-  Future<void> _promptPinDialog({required String title, required bool isCompletion, required String jobId, double? expectedCash, String? pinHint}) async {
+  Future<void> _promptPinDialog({
+    required String title,
+    required bool isCompletion,
+    required String jobId,
+    required String serviceType,
+    double? expectedCash,
+    String? pinHint,
+  }) async {
     final pinCtrl = TextEditingController();
     String? pinError;
     bool verifying = false;
@@ -423,18 +430,39 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
               onPressed: verifying
                   ? null
                   : () async {
+                      final enteredPin = pinCtrl.text.trim();
+                      if (enteredPin.length != 6) {
+                        setDlg(() => pinError = 'Enter the 6-digit numeric PIN.');
+                        return;
+                      }
                       setDlg(() {
                         verifying = true;
                         pinError = null;
                       });
                       try {
                         if (isCompletion) {
-                          await AryDriverApi.verifyDelivery(jobId, pinCtrl.text.trim(), expectedCash ?? 250);
+                          if (expectedCash == null || expectedCash <= 0) {
+                            throw Exception('Cash amount is unavailable for this job. Refresh trips first.');
+                          }
+                          await AryDriverApi.verifyDelivery(jobId, enteredPin, expectedCash);
                         } else {
-                          await AryDriverApi.verifyPickup(jobId, pinCtrl.text.trim());
+                          await AryDriverApi.verifyPickup(jobId, enteredPin);
+                        }
+                        if (mounted) {
+                          final nextStatus = isCompletion
+                              ? (serviceType == 'ride' ? 'completed' : 'delivered')
+                              : (serviceType == 'ride' ? 'in_progress' : 'picked_up');
+                          setState(() {
+                            _jobs = _jobs.map((raw) {
+                              if (raw is Map && raw['id']?.toString() == jobId) {
+                                return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': nextStatus};
+                              }
+                              return raw;
+                            }).toList();
+                          });
                         }
                         if (ctx.mounted) Navigator.pop(ctx);
-                        _refreshJobs();
+                        unawaited(_refreshJobs());
                       } catch (e) {
                         if (ctx.mounted) {
                           setDlg(() {
@@ -793,8 +821,22 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text('ACTIVE TRIP · ${activeTrip['status'].toString().toUpperCase()}', style: const TextStyle(color: Color(0xFF15803D), fontWeight: FontWeight.w900)),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 4),
+                  if (activeTrip['orderReference'] != null && activeTrip['orderReference'].toString().isNotEmpty)
+                    Text(
+                      'Order #${activeTrip['orderReference'].toString().split('-').last.toUpperCase()} · ${activeTrip['restaurantName'] ?? activeTrip['customerName'] ?? ''}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
+                    ),
+                  const SizedBox(height: 4),
                   Text('${activeTrip['pickupAddress']} → ${activeTrip['destinationAddress']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  if ((activeTrip['cashAmount'] ?? activeTrip['estimatedFareLkr']) != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Collect: LKR ${activeTrip['cashAmount'] ?? activeTrip['estimatedFareLkr']}'
+                      '${(activeTrip['deliveryFee'] as num?) != null && (activeTrip['deliveryFee'] as num) > 0 ? ' (Your Delivery Fee: LKR ${activeTrip['deliveryFee']})' : ''}',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: Colors.black87),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   if (['assigned', 'accepted'].contains(activeTrip['status']))
                     Builder(builder: (_) {
@@ -836,29 +878,67 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
                       );
                     })
                   else if (['arrived', 'arrived_pickup'].contains(activeTrip['status']))
-                    ElevatedButton(
-                      onPressed: () => _promptPinDialog(
-                        title: activeTrip!['serviceType'] == 'food_delivery' ? 'Enter Shop Pickup PIN' : 'Enter Pickup PIN',
-                        isCompletion: false,
-                        jobId: activeTrip['id'].toString(),
-                        pinHint: activeTrip['serviceType'] == 'food_delivery'
-                            ? 'Ask the Shop (${activeTrip['restaurantName'] ?? 'Mart'}) for the 6-digit Pickup PIN'
-                            : 'Ask Customer / Sender for the 6-digit Pickup PIN',
-                      ),
-                      child: Text(activeTrip['serviceType'] == 'food_delivery' ? 'Verify Shop Pickup PIN' : 'Verify Pickup PIN'),
-                    )
+                    Builder(builder: (_) {
+                      final st = activeTrip!['serviceType']?.toString() ?? 'ride';
+                      final shortRef = activeTrip['orderReference'] != null && activeTrip['orderReference'].toString().isNotEmpty
+                          ? 'Order #${activeTrip['orderReference'].toString().split('-').last.toUpperCase()} · '
+                          : '';
+                      final title = st == 'ride'
+                          ? 'Enter Ride Start PIN'
+                          : st == 'parcel_delivery'
+                              ? 'Enter Sender Pickup PIN'
+                              : 'Enter Shop Pickup PIN';
+                      final btnText = st == 'ride'
+                          ? 'Verify Start PIN'
+                          : st == 'parcel_delivery'
+                              ? 'Verify Sender Pickup PIN'
+                              : 'Verify Shop Pickup PIN';
+                      final hint = st == 'ride'
+                          ? 'Ask Passenger for the 6-digit Start PIN'
+                          : st == 'parcel_delivery'
+                              ? 'Ask Sender for the 6-digit Pickup PIN'
+                              : '${shortRef}Ask the Shop (${activeTrip['restaurantName'] ?? 'Mart'}) for the 6-digit Pickup PIN';
+                      return ElevatedButton(
+                        onPressed: () => _promptPinDialog(
+                          title: title,
+                          isCompletion: false,
+                          jobId: activeTrip!['id'].toString(),
+                          serviceType: st,
+                          pinHint: hint,
+                        ),
+                        child: Text(btnText),
+                      );
+                    })
                   else
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
-                      onPressed: () => _promptPinDialog(
-                        title: 'Verify Customer Finish PIN',
-                        isCompletion: true,
-                        jobId: activeTrip!['id'].toString(),
-                        expectedCash: (activeTrip['cashAmount'] as num?)?.toDouble(),
-                        pinHint: 'Ask Customer for the 6-digit Finish PIN',
-                      ),
-                      child: const Text('Complete Trip & Collect Cash'),
-                    ),
+                    Builder(builder: (_) {
+                      final st = activeTrip!['serviceType']?.toString() ?? 'ride';
+                      final shortRef = activeTrip['orderReference'] != null && activeTrip['orderReference'].toString().isNotEmpty
+                          ? 'Order #${activeTrip['orderReference'].toString().split('-').last.toUpperCase()} · '
+                          : '';
+                      final cashNum = ((activeTrip['cashAmount'] ?? activeTrip['estimatedFareLkr']) as num?)?.toDouble();
+                      final title = st == 'ride'
+                          ? 'Verify Passenger Complete PIN'
+                          : st == 'parcel_delivery'
+                              ? 'Verify Recipient Delivery PIN'
+                              : 'Verify Customer Finish PIN';
+                      final hint = st == 'ride'
+                          ? 'Ask Passenger for the 6-digit Complete PIN'
+                          : st == 'parcel_delivery'
+                              ? 'Ask Recipient for the 6-digit Delivery PIN'
+                              : '${shortRef}Ask Customer for the 6-digit Finish PIN';
+                      return ElevatedButton(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
+                        onPressed: () => _promptPinDialog(
+                          title: title,
+                          isCompletion: true,
+                          jobId: activeTrip['id'].toString(),
+                          serviceType: st,
+                          expectedCash: cashNum,
+                          pinHint: hint,
+                        ),
+                        child: const Text('Complete Trip & Collect Cash'),
+                      );
+                    }),
                   if (['assigned', 'accepted', 'arrived', 'arrived_pickup'].contains(activeTrip['status'])) ...[
                     const SizedBox(height: 8),
                     OutlinedButton.icon(

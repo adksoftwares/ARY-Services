@@ -34,6 +34,7 @@ class RideScreen extends StatefulWidget {
   final VoidCallback onRequireLogin;
   final String? initialDestinationLabel;
   final LatLng? initialDestinationCoords;
+  final String initialServiceType;
   final bool isActive;
 
   const RideScreen({
@@ -41,6 +42,7 @@ class RideScreen extends StatefulWidget {
     required this.onRequireLogin,
     this.initialDestinationLabel,
     this.initialDestinationCoords,
+    this.initialServiceType = 'ride',
     this.isActive = false,
   });
 
@@ -54,12 +56,16 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   final TextEditingController _pickupController = TextEditingController(text: 'Current GPS Location');
   final TextEditingController _destController = TextEditingController();
   final TextEditingController _promoController = TextEditingController();
+  final TextEditingController _recipientPhoneCtrl = TextEditingController();
+  final TextEditingController _weightCtrl = TextEditingController(text: '1');
+  final TextEditingController _codCtrl = TextEditingController(text: '0');
   final FocusNode _pickupFocus = FocusNode();
   final FocusNode _destFocus = FocusNode();
 
   LatLng _pickupCoords = const LatLng(7.2906, 80.6337);
   String _pickupLabel = 'Current GPS Location';
   LatLng? _dropoffCoords;
+  late String _serviceMode; // 'ride' | 'parcel_delivery'
   String _selectedVehicle = 'tuk';
   String _appliedPromo = '';
   bool _busy = false;
@@ -133,6 +139,10 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _serviceMode = widget.initialServiceType == 'parcel_delivery' ? 'parcel_delivery' : 'ride';
+    if (_serviceMode == 'parcel_delivery') {
+      _selectedVehicle = 'bike';
+    }
     if (widget.initialDestinationLabel != null) {
       _destController.text = widget.initialDestinationLabel!;
     }
@@ -183,6 +193,18 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
       _refreshMyJobs();
       _loadNearbyDrivers();
     }
+    if (widget.initialServiceType != oldWidget.initialServiceType) {
+      setState(() {
+        _serviceMode = widget.initialServiceType == 'parcel_delivery' ? 'parcel_delivery' : 'ride';
+        if (_serviceMode == 'parcel_delivery' && _selectedVehicle == 'tuk') {
+          _selectedVehicle = 'bike';
+        }
+      });
+      if (_dropoffCoords != null) {
+        _applyInstantLocalEstimate();
+        unawaited(_loadFareEstimate());
+      }
+    }
     if (widget.initialDestinationCoords != oldWidget.initialDestinationCoords ||
         widget.initialDestinationLabel != oldWidget.initialDestinationLabel) {
       if (widget.initialDestinationCoords != null) {
@@ -217,6 +239,9 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
     _pickupController.dispose();
     _destController.dispose();
     _promoController.dispose();
+    _recipientPhoneCtrl.dispose();
+    _weightCtrl.dispose();
+    _codCtrl.dispose();
     _pickupFocus.dispose();
     _destFocus.dispose();
     AryCustomerApi.disconnectSocket();
@@ -394,21 +419,34 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
     if (_dropoffCoords == null) return;
     final meters = const Distance().as(LengthUnit.Meter, _pickupCoords, _dropoffCoords!);
     final km = math.max(0.8, (meters / 1000.0) * 1.22);
+    final isParcel = _serviceMode == 'parcel_delivery';
+    const parcelRates = {
+      'bike': {'min': 180.0, 'base': 140.0, 'perKm': 60.0},
+      'tuk': {'min': 240.0, 'base': 160.0, 'perKm': 90.0},
+      'mini': {'min': 340.0, 'base': 250.0, 'perKm': 130.0},
+      'car': {'min': 430.0, 'base': 330.0, 'perKm': 165.0},
+      'van': {'min': 650.0, 'base': 500.0, 'perKm': 230.0},
+    };
     final quotes = kVehicleTiers.map((t) {
-      final minLkr = (t['minLkr'] as num).toDouble();
-      final baseFare = (t['baseFare'] as num).toDouble();
-      final perKm = (t['perKm'] as num).toDouble();
+      final tid = t['id'] as String;
+      final rates = isParcel ? parcelRates[tid]! : null;
+      final minLkr = rates != null ? rates['min']! : (t['minLkr'] as num).toDouble();
+      final baseFare = rates != null ? rates['base']! : (t['baseFare'] as num).toDouble();
+      final perKm = rates != null ? rates['perKm']! : (t['perKm'] as num).toDouble();
       final raw = math.max(minLkr, baseFare + km * perKm);
       final rounded = ((raw / 10.0).ceil() * 10);
       return <String, dynamic>{
-        'vehicleType': t['id'],
+        'id': tid,
+        'vehicleType': tid,
         'label': t['label'],
+        'fareLkr': rounded,
+        'perKmRate': perKm.round(),
         'total': rounded,
         'etaMinutes': math.max(2, (km * 2.2).round()),
       };
     }).toList();
     final selectedQuote = quotes.firstWhere(
-      (q) => q['vehicleType'] == _selectedVehicle,
+      (q) => q['id'] == _selectedVehicle,
       orElse: () => quotes.first,
     );
     setState(() {
@@ -432,8 +470,9 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
         pickupLng: _pickupCoords.longitude,
         destinationLat: _dropoffCoords!.latitude,
         destinationLng: _dropoffCoords!.longitude,
+        serviceType: _serviceMode,
         vehicleType: _selectedVehicle,
-        promoCode: _appliedPromo,
+        promoCode: _serviceMode == 'ride' ? _appliedPromo : '',
       );
       if (!mounted) return;
       final rawGeom = (data['routeGeometry'] as List<dynamic>?) ?? [];
@@ -469,18 +508,44 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
       return;
     }
     if (_dropoffCoords == null) return;
+    final isParcel = _serviceMode == 'parcel_delivery';
+    if (isParcel) {
+      final recipPhone = _recipientPhoneCtrl.text.trim();
+      final wt = double.tryParse(_weightCtrl.text.trim()) ?? 0;
+      if (recipPhone.length < 9 || wt <= 0 || wt > 100) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Enter recipient phone number (+94...) and parcel weight (0.1 - 100 kg).')),
+        );
+        return;
+      }
+    }
     setState(() => _busy = true);
     try {
-      final res = await AryCustomerApi.bookRide(
-        pickupAddress: _pickupLabel,
-        destinationAddress: _destController.text.trim(),
-        pickupLat: _pickupCoords.latitude,
-        pickupLng: _pickupCoords.longitude,
-        destinationLat: _dropoffCoords!.latitude,
-        destinationLng: _dropoffCoords!.longitude,
-        vehicleType: _selectedVehicle,
-        promoCode: _appliedPromo,
-      );
+      final codItem = int.tryParse(_codCtrl.text.trim()) ?? 0;
+      final res = isParcel
+          ? await AryCustomerApi.bookParcel(
+              pickupAddress: _pickupLabel,
+              destinationAddress: _destController.text.trim(),
+              pickupLat: _pickupCoords.latitude,
+              pickupLng: _pickupCoords.longitude,
+              destinationLat: _dropoffCoords!.latitude,
+              destinationLng: _dropoffCoords!.longitude,
+              pickupContact: (AryCustomerApi.currentUser?['phone'] ?? '0770000000').toString(),
+              recipientContact: _recipientPhoneCtrl.text.trim(),
+              weightKg: double.tryParse(_weightCtrl.text.trim()) ?? 1,
+              vehicleType: _selectedVehicle,
+              itemAmount: codItem > 0 ? codItem : 0,
+            )
+          : await AryCustomerApi.bookRide(
+              pickupAddress: _pickupLabel,
+              destinationAddress: _destController.text.trim(),
+              pickupLat: _pickupCoords.latitude,
+              pickupLng: _pickupCoords.longitude,
+              destinationLat: _dropoffCoords!.latitude,
+              destinationLng: _dropoffCoords!.longitude,
+              vehicleType: _selectedVehicle,
+              promoCode: _appliedPromo,
+            );
       _setupRealtime();
       if (mounted && res['job'] is Map) {
         final createdJob = Map<String, dynamic>.from(res['job'] as Map);
@@ -492,7 +557,13 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ride requested! Sequential 15s driver dispatch active.')),
+        SnackBar(
+          content: Text(
+            isParcel
+                ? 'Courier requested! Give Pickup PIN to Rider at pickup & Complete PIN to Recipient.'
+                : 'Ride requested! Sequential 15s driver dispatch active.',
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -692,8 +763,10 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                             if (!showSearchStep || _dropoffCoords != null) const SizedBox(width: 8),
                             Text(
                               showSearchStep
-                                  ? (_editingField == 'pickup' ? 'Pickup Location' : 'Where to?')
-                                  : 'Confirm Your Ride',
+                                  ? (_editingField == 'pickup'
+                                      ? 'Pickup Location'
+                                      : (_serviceMode == 'parcel_delivery' ? 'Courier Drop-off?' : 'Where to?'))
+                                  : (_serviceMode == 'parcel_delivery' ? 'Confirm Courier Parcel' : 'Confirm Your Ride'),
                               style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
                             ),
                           ],
@@ -707,6 +780,25 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                         else if (_estimating)
                           const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'ride', label: Text('🚕 Passenger Ride')),
+                        ButtonSegment(value: 'parcel_delivery', label: Text('📦 Courier / Parcel')),
+                      ],
+                      selected: {_serviceMode},
+                      onSelectionChanged: (sel) {
+                        final next = sel.first;
+                        setState(() {
+                          _serviceMode = next;
+                          if (next == 'parcel_delivery') _selectedVehicle = 'bike';
+                        });
+                        if (_dropoffCoords != null) {
+                          _applyInstantLocalEstimate();
+                          unawaited(_loadFareEstimate());
+                        }
+                      },
                     ),
                     const SizedBox(height: 8),
                     Container(
@@ -855,7 +947,16 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                             final fareVal = liveQuote?['fareLkr'] ?? tier['minLkr'];
                             final perKmVal = liveQuote?['perKmRate'] ?? tier['perKm'];
                             return GestureDetector(
-                              onTap: () => setState(() => _selectedVehicle = id),
+                              onTap: () => setState(() {
+                                _selectedVehicle = id;
+                                if (liveQuote != null && _estimate != null) {
+                                  _estimate = {
+                                    ..._estimate!,
+                                    'total': liveQuote['fareLkr'] ?? liveQuote['total'],
+                                    'etaMinutes': liveQuote['etaMinutes'] ?? _estimate!['etaMinutes'],
+                                  };
+                                }
+                              }),
                               child: Container(
                                 width: 118,
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -894,32 +995,120 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _promoController,
-                              decoration: InputDecoration(
-                                isDense: true,
-                                hintText: 'Promo (ARY50)',
-                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                      if (_serviceMode == 'parcel_delivery') ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: TextField(
+                                controller: _recipientPhoneCtrl,
+                                keyboardType: TextInputType.phone,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  labelText: 'Recipient Phone',
+                                  hintText: '077XXXXXXX',
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _weightCtrl,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  labelText: 'Weight (kg)',
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _codCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setState(() {}),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            labelText: 'Optional Parcel COD Amount (LKR)',
+                            hintText: '0 if pre-paid / no item cash',
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                           ),
-                          const SizedBox(width: 8),
-                          OutlinedButton(
-                            onPressed: () {
-                              final code = _promoController.text.trim().isEmpty ? 'ARY50' : _promoController.text.trim().toUpperCase();
-                              setState(() {
-                                _appliedPromo = _appliedPromo == code ? '' : code;
-                                if (_appliedPromo.isNotEmpty) _promoController.text = _appliedPromo;
-                              });
-                              _loadFareEstimate();
-                            },
-                            child: Text(_appliedPromo.isNotEmpty ? 'Remove $_appliedPromo' : 'Use ARY50'),
-                          ),
+                        ),
+                        if (_estimate != null) ...[
+                          const SizedBox(height: 8),
+                          Builder(builder: (_) {
+                            final feeVal = (_estimate!['total'] as num?)?.toInt() ?? 180;
+                            final codVal = int.tryParse(_codCtrl.text.trim()) ?? 0;
+                            final combined = feeVal + (codVal > 0 ? codVal : 0);
+                            return Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text('Rider Courier Fee', style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+                                      Text('LKR $feeVal', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                    ],
+                                  ),
+                                  if (codVal > 0) ...[
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        const Text('Parcel COD Item Amount', style: TextStyle(fontSize: 12.5, color: Colors.black54)),
+                                        Text('LKR $codVal', style: const TextStyle(fontWeight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                  ],
+                                  const Divider(height: 10),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      const Text('Total Cash Payable to Rider', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                                      Text('LKR $combined', style: const TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF15803D))),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
                         ],
-                      ),
+                      ] else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _promoController,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  hintText: 'Promo (ARY50)',
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton(
+                              onPressed: () {
+                                final code = _promoController.text.trim().isEmpty ? 'ARY50' : _promoController.text.trim().toUpperCase();
+                                setState(() {
+                                  _appliedPromo = _appliedPromo == code ? '' : code;
+                                  if (_appliedPromo.isNotEmpty) _promoController.text = _appliedPromo;
+                                });
+                                _loadFareEstimate();
+                              },
+                              child: Text(_appliedPromo.isNotEmpty ? 'Remove $_appliedPromo' : 'Use ARY50'),
+                            ),
+                          ],
+                        ),
                       const SizedBox(height: 12),
                       SizedBox(
                         width: double.infinity,
@@ -933,12 +1122,17 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                           onPressed: _busy ? null : _bookRide,
                           child: _busy
                               ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                              : Text(
-                                  _estimate != null
-                                      ? 'Book Ride · LKR ${_estimate!['total']} (Cash)'
-                                      : 'Confirm & Request Ride',
-                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                                ),
+                              : Builder(builder: (_) {
+                                  final feeVal = (_estimate?['total'] as num?)?.toInt();
+                                  final codVal = _serviceMode == 'parcel_delivery' ? (int.tryParse(_codCtrl.text.trim()) ?? 0) : 0;
+                                  final grand = feeVal != null ? feeVal + (codVal > 0 ? codVal : 0) : null;
+                                  return Text(
+                                    _serviceMode == 'parcel_delivery'
+                                        ? (grand != null ? 'Send Courier · LKR $grand (Cash)' : 'Confirm & Request Courier')
+                                        : (grand != null ? 'Book Ride · LKR $grand (Cash)' : 'Confirm & Request Ride'),
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                                  );
+                                }),
                         ),
                       ),
                     ],
@@ -1001,7 +1195,7 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                     decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(10)),
                     child: Column(
                       children: [
-                        Text(serviceType == 'parcel_delivery' ? 'PICKUP PIN' : 'START PIN', style: const TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text(serviceType == 'parcel_delivery' ? 'SENDER PICKUP PIN' : 'START PIN', style: const TextStyle(color: Colors.white70, fontSize: 10)),
                         Text(startPin, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17)),
                       ],
                     ),
@@ -1014,7 +1208,14 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                     decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(10)),
                     child: Column(
                       children: [
-                        Text(isShopOrder ? 'FINISH / DELIVERY PIN (YOURS)' : 'COMPLETE PIN', style: const TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text(
+                          serviceType == 'parcel_delivery'
+                              ? 'RECIPIENT FINISH PIN'
+                              : isShopOrder
+                                  ? 'FINISH / DELIVERY PIN (YOURS)'
+                                  : 'COMPLETE PIN',
+                          style: const TextStyle(color: Colors.white70, fontSize: 10),
+                        ),
                         Text(donePin, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17)),
                       ],
                     ),

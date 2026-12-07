@@ -49,6 +49,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
   int _tabIndex = 0;
   String? _destLabel;
   LatLng? _destCoords;
+  String _rideServiceType = 'ride';
   String _servicesCategory = 'all';
   String _servicesQuery = '';
   int _activitySection = 0; // 0: Services, 1: Rides, 2: Mart
@@ -161,11 +162,12 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     }
   }
 
-  void _openRides({SriLankaPlace? preset}) {
+  void _openRides({SriLankaPlace? preset, String serviceType = 'ride'}) {
     if (_tabIndex != 2) _tabHistory.add(_tabIndex);
     setState(() {
       _destLabel = preset?.name;
       _destCoords = preset != null ? LatLng(preset.lat, preset.lng) : null;
+      _rideServiceType = serviceType;
       _tabIndex = 2;
     });
   }
@@ -400,6 +402,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               onRequireLogin: _showLoginDialog,
               initialDestinationLabel: _destLabel,
               initialDestinationCoords: _destCoords,
+              initialServiceType: _rideServiceType,
             ),
             MartScreen(
               isActive: _tabIndex == 3,
@@ -550,9 +553,35 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               children: [
                 _serviceTile('🔧', 'Services', 'Home & Care', () => _openServices(category: 'all')),
                 _serviceTile('🛺', 'Rides', 'Tuk · Bike · Car', () => _openRides()),
-                _serviceTile('🍔', 'Food', 'Shops & Meals', () => _openServices(category: 'food-shops')),
-                _serviceTile('🛒', 'Mart', 'Fresh groceries', () => _switchTab(3)),
+                _serviceTile('📦', 'Courier', 'Parcel Delivery', () => _openRides(serviceType: 'parcel_delivery')),
+                _serviceTile('🛒', 'Mart', 'Food & Grocery', () => _switchTab(3)),
               ],
+            ),
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => _openServices(category: 'food-shops'),
+              borderRadius: BorderRadius.circular(14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF7ED),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFFED7AA)),
+                ),
+                child: const Row(
+                  children: [
+                    Text('🍔', style: TextStyle(fontSize: 20)),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Food Shops & Catering · Browse local restaurants',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: Color(0xFF9A3412)),
+                      ),
+                    ),
+                    Icon(Icons.arrow_forward_ios, size: 13, color: Color(0xFF9A3412)),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(height: 18),
             // Core Home Services Categories Section
@@ -967,16 +996,23 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               itemCount: orders.length,
               itemBuilder: (_, i) {
                 final o = Map<String, dynamic>.from(orders[i] as Map);
+                final oidRaw = (o['id'] ?? '').toString();
+                final shortId = oidRaw.isNotEmpty ? oidRaw.split('-').last.toUpperCase() : '';
                 final rawDeliveryStatus = (o['deliveryStatus'] ?? '').toString();
                 final deliveryStatus = rawDeliveryStatus.replaceAll('_', ' ');
                 final deliveryPin = o['deliveryPin']?.toString();
+                final driverName = o['deliveryDriverName']?.toString();
+                final items = (o['items'] as List<dynamic>?) ?? [];
+                final itemSummary = items.whereType<Map>().map((it) => '${it['quantity'] ?? 1}x ${it['name'] ?? 'Item'}').join(', ');
+                final num subtotalVal = (o['subtotal'] as num?) ?? (o['total'] as num?) ?? 0;
+                final num feeVal = (o['deliveryFee'] as num?) ?? 0;
                 final showFinishPin = deliveryPin != null &&
                     deliveryPin.isNotEmpty &&
                     !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']) &&
                     rawDeliveryStatus != 'delivered';
                 final canCancelOrder = !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']) &&
                     !const {'picked_up', 'in_transit', 'delivered'}.contains(rawDeliveryStatus) &&
-                    (o['deliveryDriverName'] == null || o['deliveryDriverName'].toString().isEmpty);
+                    (driverName == null || driverName.isEmpty);
                 return Card(
                   color: Colors.white,
                   elevation: 0,
@@ -986,13 +1022,33 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}',
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                              ),
+                            ),
+                            if (shortId.isNotEmpty)
+                              Text('#$shortId', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0F766E))),
+                          ],
                         ),
+                        if (itemSummary.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(itemSummary, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                        ],
+                        if (feeVal > 0) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            'Items LKR ${subtotalVal.toStringAsFixed(0)} + Rider Fee LKR ${feeVal.toStringAsFixed(0)} = Total LKR ${o['total']}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF15803D)),
+                          ),
+                        ],
                         const SizedBox(height: 4),
                         Text(
-                          'Status: ${o['status']}${deliveryStatus.isNotEmpty ? ' · $deliveryStatus' : ''} · ${o['deliveryAddress'] ?? ''}',
+                          'Status: ${o['status']}${deliveryStatus.isNotEmpty ? ' · $deliveryStatus' : ''}${driverName != null && driverName.isNotEmpty ? ' · Rider: $driverName' : ''} · ${o['deliveryAddress'] ?? ''}',
                           style: const TextStyle(fontSize: 12.5, color: Colors.black54),
                         ),
                         if (showFinishPin) ...[

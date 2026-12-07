@@ -410,12 +410,24 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
       separatorBuilder: (_, _) => const SizedBox(height: 10),
       itemBuilder: (_, i) {
         final o = Map<String, dynamic>.from(visibleOrders[i] as Map);
+        final orderIdRaw = o['id']?.toString() ?? '';
+        final shortOrderId = orderIdRaw.isNotEmpty ? orderIdRaw.split('-').last.toUpperCase() : '';
         final status = o['status']?.toString() ?? 'pending';
         final deliveryStatus = o['deliveryStatus']?.toString() ?? '';
         final pickupPin = o['deliveryPickupPin']?.toString();
         final driverName = o['deliveryDriverName']?.toString();
         final items = (o['items'] as List<dynamic>?) ?? [];
+        final itemNames = items.whereType<Map>().map((it) => '${it['quantity'] ?? 1}x ${it['name'] ?? 'Item'}').join(', ');
         final hasDriver = o['deliveryJobId'] != null && o['deliveryJobId'].toString().isNotEmpty;
+        final num subtotalVal = (o['subtotal'] as num?) ?? (o['total'] as num?) ?? 0;
+        final num riderFeeVal = (o['deliveryFee'] as num?) ?? 0;
+        final badgeStatus = deliveryStatus == 'picked_up'
+            ? 'picked_up'
+            : deliveryStatus == 'in_transit'
+                ? 'in_transit'
+                : deliveryStatus == 'arrived_pickup'
+                    ? 'at_shop'
+                    : status;
         final showPickupPin = pickupPin != null &&
             pickupPin.isNotEmpty &&
             !const {'picked_up', 'in_transit', 'delivered', 'cancelled', 'rejected'}.contains(deliveryStatus) &&
@@ -434,18 +446,37 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Expanded(
-                    child: Text(
-                      o['customerName']?.toString() ?? 'Customer',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          o['customerName']?.toString() ?? 'Customer',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                        if (shortOrderId.isNotEmpty)
+                          Text(
+                            'Order #$shortOrderId',
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.black54),
+                          ),
+                      ],
                     ),
                   ),
-                  statusPill(status),
+                  statusPill(badgeStatus),
                 ],
               ),
               const SizedBox(height: 6),
+              if (itemNames.isNotEmpty) ...[
+                Text(
+                  itemNames,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                ),
+                const SizedBox(height: 3),
+              ],
               Text(
-                '${items.length} item(s) • ${formatLkr(o['total'])}',
-                style: const TextStyle(fontWeight: FontWeight.w700, color: kEmerald),
+                riderFeeVal > 0
+                    ? 'Shop Items: ${formatLkr(subtotalVal)} • Rider Fee: ${formatLkr(riderFeeVal)} • Total COD: ${formatLkr(o['total'])}'
+                    : '${items.length} item(s) • ${formatLkr(o['total'])}',
+                style: const TextStyle(fontWeight: FontWeight.w700, color: kEmerald, fontSize: 13),
               ),
               if (deliveryStatus.isNotEmpty) ...[
                 const SizedBox(height: 4),
@@ -476,9 +507,9 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'SHOP PICKUP PIN (FOR RIDER)',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF065F46)),
+                          Text(
+                            'SHOP PICKUP PIN${shortOrderId.isNotEmpty ? ' (#$shortOrderId)' : ''}',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF065F46)),
                           ),
                           SelectableText(
                             pickupPin,

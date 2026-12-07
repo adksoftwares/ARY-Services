@@ -49,7 +49,7 @@ import { sendOtp, verifyOtp, normalizePhone, setOtpStoragePool } from './otpServ
 import { subscribeToEvents, broadcastEvent } from './eventHub.js';
 import { calculateDistanceKm, estimateEtaMinutes, resolveCoordinatesFromLocation, searchSriLankaLocations, reverseGeocodeLocation } from './geoService.js';
 import { issueSecurityChallenge, verifySecurityChallenge, setSecurityChallengeStoragePool } from './securityShield.js';
-import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, syncDriverApplicationsForUser, removeDriverRecordsForUser, readJobsSnapshot } from './driverServiceRoutes.js';
+import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, computeFoodDeliveryFee, syncDriverApplicationsForUser, removeDriverRecordsForUser, readJobsSnapshot } from './driverServiceRoutes.js';
 import { initRealtimeSocket } from './realtimeEngine.js';
 import { registerGroceryRoutes } from './groceryRoutes.js';
 import { registerRoleAccessRoutes } from './roleAccessRoutes.js';
@@ -355,9 +355,11 @@ async function getCommissionDueForPartner(partnerId, accountType) {
     }
   } else if (accountType === 'driver') {
     for (const job of Array.isArray(driverState?.jobs) ? driverState.jobs : []) {
-      if (job.driverId !== partnerId || job.paymentStatus !== 'cash_collected' || String(job.orderReference || '').startsWith('gord-')) continue;
+      const isLinkedGrocery = String(job.orderReference || '').startsWith('gord-');
+      if (job.driverId !== partnerId || job.paymentStatus !== 'cash_collected' || (isLinkedGrocery && !(Number(job.deliveryFee) > 0))) continue;
       const fee = Number(job.platformFeeDue ?? job.platformFee ?? 0);
-      if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: job.id, source: 'driver_job', label: job.serviceType === 'ride' ? 'Passenger ride' : 'Parcel delivery', amount: fee, collectedAt: job.cashCollectedAt || job.completedAt || job.createdAt });
+      const label = job.serviceType === 'ride' ? 'Passenger ride' : job.serviceType === 'parcel_delivery' ? 'Parcel delivery' : 'Food delivery';
+      if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: job.id, source: 'driver_job', label, amount: fee, collectedAt: job.cashCollectedAt || job.completedAt || job.createdAt });
     }
   }
   return items;
@@ -546,9 +548,9 @@ app.patch('/api/notifications/:id/read', requireAuth, async (req, res) => {
   }
 });
 
-registerDriverServiceRoutes(app, { requireAuth, requireAdmin, broadcastEvent: publishEvent, getBookings, getUsers, updateUser, recordAdminAudit });
+registerDriverServiceRoutes(app, { requireAuth, requireAdmin, broadcastEvent: publishEvent, getBookings, updateBooking, getUsers, updateUser, recordAdminAudit });
 registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent: publishEvent, recordAdminAudit, syncDriverApplicationsForUser });
-registerGroceryRoutes(app, { requireAuth, broadcastEvent: publishEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, isAdminAuthorized: isDesignatedSuperAdmin });
+registerGroceryRoutes(app, { requireAuth, broadcastEvent: publishEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, computeFoodDeliveryFee, isAdminAuthorized: isDesignatedSuperAdmin });
 registerDedicatedAccountRoutes(app, {
   requireAuth,
   requireAdmin,
@@ -1562,10 +1564,13 @@ app.get('/api/bookings', requireAuth, async (req, res) => {
     // Enrich with review data if available
     const reviews = await getReviews();
     const reviewsByBooking = new Map(reviews.map(r => [r.bookingId, r]));
-    const enrichedBookings = userBookings.map(b => ({
-      ...b,
-      review: reviewsByBooking.get(b.id) || null
-    }));
+    const enrichedBookings = userBookings.map(raw => {
+      const booking = accountType === 'customer' ? (({ deliveryPickupPin, ...rest }) => rest)(raw) : raw;
+      return {
+        ...booking,
+        review: reviewsByBooking.get(raw.id) || null
+      };
+    });
 
     res.json({
       status: 'ok',

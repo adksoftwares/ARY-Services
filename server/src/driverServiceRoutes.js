@@ -71,7 +71,18 @@ async function isGroceryOrderReadyForDriver(orderReference) {
 
 const id=prefix=>prefix+'_'+crypto.randomUUID().replaceAll('-','').slice(0,12);
 const types=['food_delivery','ride','parcel_delivery'];
+const DELIVERY_PIN_TTL_MS = 4 * 60 * 60 * 1000;
 const SUPER_ADMIN_COMMISSION_RATE = 0.10;
+export function computeFoodDeliveryFee(pickupCoords = null, destinationCoords = null) {
+  const defaultFee = Math.max(180, Math.round(Number(process.env.FOOD_DELIVERY_FEE_LKR || 200)));
+  if (pickupCoords && destinationCoords) {
+    const straightKm = calculateDistanceKm(pickupCoords.lat, pickupCoords.lng, destinationCoords.lat, destinationCoords.lng);
+    const distKm = Math.max(0.8, Number((straightKm * 1.2).toFixed(1)));
+    const fare = configuredFare(distKm, 'food_delivery', 'bike');
+    if (fare?.total) return { deliveryFee: fare.total, distanceKm: distKm, method: 'distance' };
+  }
+  return { deliveryFee: defaultFee, distanceKm: null, method: 'flat' };
+}
 function computeCommissionSplit(amount) {
   const gross = Number(amount);
   if (!Number.isFinite(gross) || gross <= 0) return { gross: 0, superAdminCommission: 0, netShare: 0 };
@@ -132,21 +143,52 @@ export async function createGroceryOrderDeliveryJob(order, provider) {
   const pickupAddress = String(provider?.address || provider?.location || provider?.shopAddress || '').trim();
   if (!pickupAddress) return { available: false, reason: 'provider_address_missing' };
   const pickupPin = makePin(), deliveryPin = makePin();
+  const deliveryFee = Math.max(0, Number(order.deliveryFee || 0));
+  const foodSubtotal = Math.max(0, Number(order.subtotal ?? order.total ?? 0));
+  const riderCommission = deliveryFee > 0
+    ? await calculateCommission({ amount: Math.round(deliveryFee), serviceType: 'food_delivery' })
+    : null;
+  const shopCoords = cleanCoordinates(provider?.lat, provider?.lng);
+  const destCoords = cleanCoordinates(order.destinationLat, order.destinationLng);
   const job = {
     id: id('food'), serviceType: 'food_delivery', customerId: order.customerId,
     customerName: order.customerName, customerPhone: order.customerPhone,
     orderReference: order.id, restaurantName: provider.fullName || order.providerName || 'Grocery Shop',
     pickupAddress: pickupAddress.slice(0, 500), destinationAddress: order.deliveryAddress,
-    destinationLat: cleanCoordinates(order.destinationLat, order.destinationLng)?.lat ?? null,
-    destinationLng: cleanCoordinates(order.destinationLat, order.destinationLng)?.lng ?? null,
+    pickupLat: shopCoords?.lat ?? null, pickupLng: shopCoords?.lng ?? null,
+    destinationLat: destCoords?.lat ?? null, destinationLng: destCoords?.lng ?? null,
     notes: 'Grocery order delivery. ' + String(order.notes || '').slice(0, 350),
-    paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid', cashAmount: Number(order.total || 0),
+    paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid',
+    foodSubtotal, deliveryFee, cashAmount: Number(order.total || (foodSubtotal + deliveryFee)),
+    platformFeeRate: riderCommission ? Number((riderCommission.rate / 100).toFixed(4)) : 0,
+    commissionRate: riderCommission?.rate || 0,
+    commissionCategory: riderCommission?.category || 'food_delivery',
+    commissionCampaign: riderCommission?.campaign || null,
+    commissionPayer: 'driver',
+    platformFee: riderCommission?.fee || 0,
+    platformFeeDue: riderCommission?.fee || 0,
+    driverPayout: riderCommission ? riderCommission.providerNet : deliveryFee,
+    driverNetCash: riderCommission ? riderCommission.providerNet : deliveryFee,
     driverId: null, status: 'requested',
     pickupPinHash: pinDigest(pickupPin), deliveryPinHash: pinDigest(deliveryPin),
     pickupPinForCustomer: pickupPin, deliveryPinForCustomer: deliveryPin,
-    pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(), pinAttempts: 0, deliveryPinAttempts: 0, createdAt: new Date().toISOString()
+    pinExpiresAt: new Date(Date.now() + DELIVERY_PIN_TTL_MS).toISOString(), pinAttempts: 0, deliveryPinAttempts: 0, createdAt: new Date().toISOString()
   };
-  await mutateJobs(state => { state.jobs.unshift(job); });
+  const state = await mutateJobs(s => { s.jobs.unshift(job); return s; });
+  const activeDriverIds = new Set((state?.jobs || []).filter(j => j.driverId && !['completed', 'delivered', 'cancelled', 'failed_attempt', 'returned'].includes(j.status)).map(j => j.driverId));
+  const approvedFoodDrivers = new Set((state?.applications || []).filter(a => a.driverType === 'food_delivery' && a.status === 'approved').map(a => a.userId));
+  const candidates = [...approvedFoodDrivers]
+    .filter(drvId => !activeDriverIds.has(drvId) && isDriverPresenceFresh(state?.presence?.[drvId]))
+    .map(drvId => {
+      const loc = getLiveDriverLocation(drvId, state?.presence?.[drvId]);
+      const dist = shopCoords && loc ? calculateDistanceKm(shopCoords.lat, shopCoords.lng, loc.lat, loc.lng) : 99;
+      return { drvId, dist };
+    })
+    .sort((a, b) => a.dist - b.dist)
+    .map(item => item.drvId);
+  if (candidates.length > 0) {
+    startSequentialMatching(job, candidates, safeMobilityJob(job));
+  }
   return { available: true, job, pickupPin, deliveryPin };
 }
 
@@ -346,7 +388,7 @@ export async function removeDriverRecordsForUser(userId) {
   });
 }
 
-export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadcastEvent,getBookings,getUsers,updateUser,recordAdminAudit}){
+export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadcastEvent,getBookings,updateBooking,getUsers,updateUser,recordAdminAudit}){
   app.post('/api/driver-applications',requireAuth,async(req,res)=>{
     if(req.user.accountType!=='driver')return res.status(403).json({error:'Only registered Driver accounts can apply to driver networks.'});
     const requested=Array.isArray(req.body?.driverTypes)?req.body.driverTypes:[req.body?.driverType];
@@ -399,11 +441,36 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const orders=await getBookings();const order=orders.find(b=>b.id===String(orderReference)&&b.customerId===req.user.id&&String(b.categorySlug||'').toLowerCase().includes('food'));
     if(!order)return res.status(404).json({error:'Food order not found for this customer. Place a food shop order first.'});
     if(!['accepted','preparing','ready'].includes(order.status))return res.status(409).json({error:'The restaurant must accept or prepare the food order before delivery can be requested.'});
-    const users=await getUsers();const restaurant=users.find(u=>u.id===order.providerId);
+    const restaurant=await getUserById(order.providerId);
     const destination=cleanCoordinates(req.body?.destinationLat,req.body?.destinationLng);
+    const shopCoords=cleanCoordinates(restaurant?.lat,restaurant?.lng);
+    const quote=computeFoodDeliveryFee(shopCoords,destination);
+    const foodSubtotal=Math.max(0,Number(order.baseAmount||0));
+    const deliveryFee=quote.deliveryFee;
+    const totalPayable=Number((foodSubtotal+deliveryFee).toFixed(2));
+    const riderCommission=deliveryFee>0?await calculateCommission({amount:Math.round(deliveryFee),serviceType:'food_delivery'}):null;
     const pickupPin=makePin(),deliveryPin=makePin();
-    const job={id:id('food'),serviceType:'food_delivery',customerId:req.user.id,customerName:req.user.fullName,orderReference:order.id,restaurantName:String(restaurantName||order.providerName||'Food Shop').slice(0,160),pickupAddress:String(pickupAddress||restaurant?.location||'').slice(0,500),destinationAddress:String(dropoffAddress).slice(0,500),destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,notes:String(notes).slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
+    const job={
+      id:id('food'),serviceType:'food_delivery',customerId:req.user.id,customerName:req.user.fullName,
+      orderReference:order.id,restaurantName:String(restaurantName||order.providerName||'Food Shop').slice(0,160),
+      pickupAddress:String(pickupAddress||restaurant?.location||'').slice(0,500),destinationAddress:String(dropoffAddress).slice(0,500),
+      pickupLat:shopCoords?.lat??null,pickupLng:shopCoords?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,
+      distanceKm:quote.distanceKm,foodSubtotal,deliveryFee,cashAmount:totalPayable,
+      platformFeeRate:riderCommission?Number((riderCommission.rate/100).toFixed(4)):0,
+      commissionRate:riderCommission?.rate||0,commissionCategory:'food_delivery',commissionPayer:'driver',
+      platformFee:riderCommission?.fee||0,platformFeeDue:riderCommission?.fee||0,
+      driverPayout:riderCommission?riderCommission.providerNet:deliveryFee,
+      driverNetCash:riderCommission?riderCommission.providerNet:deliveryFee,
+      notes:String(notes).slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',driverId:null,status:'requested',
+      pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),
+      pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,
+      pinExpiresAt:new Date(Date.now()+DELIVERY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()
+    };
     await mutateJobs(d=>{d.jobs.unshift(job);});
+    if(typeof updateBooking==='function'){
+      await updateBooking(order.id,b=>({...b,deliveryJobId:job.id,deliveryPickupPin:pickupPin,deliveryFee,totalWithDelivery:totalPayable})).catch(()=>{});
+    }
+    syncMobilityRideToPostgres(job).catch(()=>{});
     broadcastEvent?.('driver:job_created',{job:safeMobilityJob(job),customerId:job.customerId,driverId:job.driverId});res.status(201).json({job:safeMobilityJob(job,req.user.id)});
   });
   app.get('/api/mobility/route',requireAuth,async(req,res)=>{
@@ -572,6 +639,8 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const pickupAddress=String(req.body?.pickupAddress||'').trim(),destinationAddress=String(req.body?.destinationAddress||'').trim();
     const pickupContact=String(req.body?.pickupContact||req.user.phone||'').trim().slice(0,120),recipientContact=String(req.body?.recipientContact||'').trim().slice(0,120);
     const weightKg=Number(req.body?.weightKg);
+    const rawItemAmount=Number(req.body?.itemAmount??0);
+    const itemAmount=Number.isFinite(rawItemAmount)&&rawItemAmount>=0&&rawItemAmount<=1000000?Math.round(rawItemAmount):0;
     const tier=VEHICLE_TIERS[req.body?.vehicleType]||VEHICLE_TIERS.bike;
     if(!pickupAddress||!destinationAddress||!pickupContact||!recipientContact||!Number.isFinite(weightKg)||weightKg<=0||weightKg>100)return res.status(400).json({error:'Enter pickup/drop-off addresses, contact numbers and parcel weight (0-100 kg).'});
     const pickup=cleanCoordinates(req.body?.pickupLat,req.body?.pickupLng),destination=cleanCoordinates(req.body?.destinationLat,req.body?.destinationLng);
@@ -582,11 +651,45 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       distanceKm=metrics.distanceKm;
       estimatedFare=configuredFare(distanceKm,'parcel_delivery',tier.id);
     }
+    const deliveryFee=estimatedFare?.total??tier.parcelMinimumFare;
+    const totalPayable=deliveryFee+itemAmount;
+    const parcelCommission=await calculateCommission({amount:Math.round(deliveryFee),serviceType:'parcel_delivery'});
     const pickupPin=makePin(),deliveryPin=makePin();
-    const job={id:id('parcel'),serviceType:'parcel_delivery',vehicleType:tier.id,vehicleLabel:tier.label,customerId:req.user.id,customerName:req.user.fullName,pickupAddress:pickupAddress.slice(0,500),destinationAddress:destinationAddress.slice(0,500),pickupContact,recipientContact,parcelType:String(req.body?.parcelType||'standard').slice(0,60),weightKg,notes:String(req.body?.notes||'').slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,distanceKm,estimatedFareLkr:estimatedFare?.total??null,cashAmount:estimatedFare?.total??null,platformFeeRate:SUPER_ADMIN_COMMISSION_RATE,platformFee:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).superAdminCommission:null,driverPayout:estimatedFare?.total?computeCommissionSplit(estimatedFare.total).netShare:null,driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,pinExpiresAt:new Date(Date.now()+MOBILITY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()};
-    await mutateJobs(state=>{state.jobs.unshift(job);});
-    broadcastEvent?.('driver:job_created',{job:safeMobilityJob(job),customerId:job.customerId,driverId:job.driverId});
-    return res.status(201).json({job:safeMobilityJob(job,req.user.id)});
+    const job={
+      id:id('parcel'),serviceType:'parcel_delivery',vehicleType:tier.id,vehicleLabel:tier.label,
+      customerId:req.user.id,customerName:req.user.fullName,
+      pickupAddress:pickupAddress.slice(0,500),destinationAddress:destinationAddress.slice(0,500),
+      pickupContact,recipientContact,parcelType:String(req.body?.parcelType||'standard').slice(0,60),weightKg,
+      notes:String(req.body?.notes||'').slice(0,500),paymentMethod:'cash',paymentStatus:'pending_cash',
+      pickupLat:pickup?.lat??null,pickupLng:pickup?.lng??null,destinationLat:destination?.lat??null,destinationLng:destination?.lng??null,
+      distanceKm,deliveryFee,itemAmount,estimatedFareLkr:deliveryFee,cashAmount:totalPayable,
+      platformFeeRate:Number((parcelCommission.rate/100).toFixed(4)),
+      commissionRate:parcelCommission.rate,commissionCategory:parcelCommission.category,commissionCampaign:parcelCommission.campaign,commissionPayer:'driver',
+      platformFee:parcelCommission.fee,platformFeeDue:parcelCommission.fee,
+      driverPayout:parcelCommission.providerNet,driverNetCash:parcelCommission.providerNet,
+      driverId:null,status:'requested',pickupPinHash:pinDigest(pickupPin),deliveryPinHash:pinDigest(deliveryPin),
+      pickupPinForCustomer:pickupPin,deliveryPinForCustomer:deliveryPin,
+      pinExpiresAt:new Date(Date.now()+DELIVERY_PIN_TTL_MS).toISOString(),pinAttempts:0,deliveryPinAttempts:0,createdAt:new Date().toISOString()
+    };
+    const state=await mutateJobs(s=>{s.jobs.unshift(job);return s;});
+    syncMobilityRideToPostgres(job).catch(()=>{});
+    const safeForBroadcast=safeMobilityJob(job);
+    const activeDriverIds=new Set((state?.jobs||[]).filter(j=>j.driverId&&!['completed','delivered','cancelled','failed_attempt','returned'].includes(j.status)).map(j=>j.driverId));
+    const approvedParcelDrivers=new Set((state?.applications||[]).filter(a=>a.driverType==='parcel_delivery'&&a.status==='approved').map(a=>a.userId));
+    const candidates=[...approvedParcelDrivers]
+      .filter(drvId=>!activeDriverIds.has(drvId)&&isDriverPresenceFresh(state?.presence?.[drvId]))
+      .map(drvId=>{
+        const loc=getLiveDriverLocation(drvId,state?.presence?.[drvId]);
+        const dist=pickup&&loc?calculateDistanceKm(pickup.lat,pickup.lng,loc.lat,loc.lng):99;
+        return {drvId,dist};
+      })
+      .sort((a,b)=>a.dist-b.dist)
+      .map(item=>item.drvId);
+    if(candidates.length>0){
+      startSequentialMatching(job,candidates,safeForBroadcast);
+    }
+    broadcastEvent?.('driver:job_created',{job:safeForBroadcast,customerId:job.customerId,driverId:job.driverId});
+    return res.status(201).json({job:safeMobilityJob(job,req.user.id),matchingDriversCount:candidates.length});
   });
 
   // Driver presence is opt-in and only available after the relevant network is approved.
@@ -722,9 +825,12 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     const liveLoc=getLiveDriverLocation(req.user.id,presence);
     const mergedPresence=liveLoc?{...presence,...liveLoc,online:true}:presence;
     const freshPresence=isDriverPresenceFresh(mergedPresence);
-    const eligibleJobs = await Promise.all(d.jobs.map(async job => ({ job, ready: await isGroceryOrderReadyForDriver(job.orderReference) })));
+    const hasLinkedGrocery = d.jobs.some(j => String(j.orderReference || '').startsWith('gord-'));
+    const groceryOrders = hasLinkedGrocery ? await readPersistentState('grocery_orders', groceryOrdersFile, []) : [];
+    const readyOrderIds = new Set(groceryOrders.filter(o => o.status === 'ready_for_pickup').map(o => o.id));
     const jobs=rankJobsForDriver(
-      eligibleJobs.filter(item=>item.ready).map(item=>item.job).filter(j=>
+      d.jobs.filter(j=>
+        (!String(j.orderReference||'').startsWith('gord-') || readyOrderIds.has(j.orderReference)) &&
         !['cancelled','failed_attempt','returned'].includes(j.status) &&
         approved.includes(j.serviceType) &&
         (
@@ -830,8 +936,12 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
     }
     if(expectedCashAmount!==null&&Number(cashAmount.toFixed(2))!==Number(expectedCashAmount.toFixed(2)))return res.status(400).json({error:`The cash amount must match the agreed fare/order total of LKR ${expectedCashAmount.toLocaleString('en-LK')}.`});
     const isLinkedGroceryOrder = candidate.serviceType === 'food_delivery' && String(candidate.orderReference || '').startsWith('gord-');
-    const mobilityCommission = ['ride', 'parcel_delivery'].includes(candidate.serviceType)
-      ? await calculateCommission({ amount: Math.round(cashAmount), serviceType: candidate.serviceType })
+    const riderDeliveryFee = Number(candidate.deliveryFee || 0);
+    const commissionBaseAmount = ['ride', 'parcel_delivery'].includes(candidate.serviceType)
+      ? Math.round(Number(candidate.deliveryFee ?? cashAmount))
+      : Math.round(riderDeliveryFee);
+    const mobilityCommission = commissionBaseAmount > 0
+      ? await calculateCommission({ amount: commissionBaseAmount, serviceType: candidate.serviceType })
       : null;
     let result = null;
     let completedOrder = null;
@@ -913,19 +1023,22 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
                 throw error;
               }
               const now = result.job.completedAt;
-              const orderSplit = computeCommissionSplit(cashAmount);
+              const orderSubtotal = Number.isFinite(Number(order.subtotal)) && Number(order.subtotal) > 0
+                ? Number(order.subtotal)
+                : Math.max(0, Number(order.total || 0) - Number(order.deliveryFee || 0));
+              const orderSplit = computeCommissionSplit(orderSubtotal);
               order.status = 'delivered';
               order.deliveryStatus = 'delivered';
               order.paymentMethod = 'cash_on_delivery';
               order.paymentStatus = 'cash_collected';
               order.cashCollectionStatus = 'collected';
-              order.cashCollectedAmount = orderSplit.gross;
+              order.cashCollectedAmount = cashAmount;
               const hasPresetCommission = Number.isFinite(Number(order.platformFee)) && Number(order.platformFee) > 0;
               const fee = hasPresetCommission ? Number(order.platformFee) : orderSplit.superAdminCommission;
               order.platformFeeRate = hasPresetCommission && Number(order.commissionRate) > 0 ? Number((Number(order.commissionRate) / 100).toFixed(4)) : SUPER_ADMIN_COMMISSION_RATE;
               order.platformFee = fee;
               order.platformFeeDue = fee;
-              order.providerPayout = Math.max(0, Number(order.total || 0) - fee);
+              order.providerPayout = Math.max(0, orderSubtotal - fee);
               order.providerNetCash = order.providerPayout;
               order.cashCollectedAt = now;
               order.cashCollectedBy = req.user.id;
@@ -1020,7 +1133,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       }
       for(const order of groceryOrders||[]){
         const cancelled=order.status==='cancelled';
-        const orderAmount=Number(order.total);
+        const orderAmount=Number(order.subtotal??order.total);
         const commissionMeta=buildCommissionFields(orderAmount,order.platformFeeDue??order.platformFee,order.commissionRate,{
           categorySlug:'grocery-products',serviceType:'Grocery order',source:'grocery'
         });
@@ -1039,9 +1152,14 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
         if(cancelled&&records[records.length-1].paymentStatus!=='cash_collected'){records[records.length-1].paymentStatus='not_due';records[records.length-1].superAdminCommission=0;records[records.length-1].partnerNetAmount=0;records[records.length-1].commissionDue=0;}
       }
       for(const job of driverState.jobs||[]){
-        if(String(job.orderReference||'').startsWith('gord-'))continue;
+        const isLinkedOrder=String(job.orderReference||'').startsWith('gord-');
+        if(isLinkedOrder&&!(Number(job.deliveryFee)>0))continue;
         const cancelled=['cancelled','failed_attempt','returned'].includes(job.status);
-        const amount=Number(job.cashCollectedAmount??job.cashAmount??job.estimatedFareLkr);
+        const amount=isLinkedOrder
+          ? Number(job.deliveryFee)
+          : (job.serviceType==='parcel_delivery'&&Number(job.deliveryFee)>0
+              ? Number(job.deliveryFee)
+              : Number(job.cashCollectedAmount??job.cashAmount??job.estimatedFareLkr));
         const serviceLabel=job.serviceType==='ride'?'Passenger ride':job.serviceType==='parcel_delivery'?'Parcel delivery':'Food delivery';
         const commissionMeta=buildCommissionFields(amount,job.platformFeeDue??job.platformFee,job.commissionRate,{
           serviceType:job.serviceType||'ride',source:'driver_job'

@@ -174,8 +174,26 @@ const PRODUCT_CATALOG = [
   { category:'Gas Cylinders', unitGroup:'gas', unit:'kg_cylinder', products:['Litro Gas Cylinder','Laugfs Gas Cylinder'], sizes:[2.3,5,12.5,37.5] }
 ];
 
-export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, isAdminAuthorized = () => false }) {
+export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, computeFoodDeliveryFee, isAdminAuthorized = () => false }) {
   app.get('/api/grocery/catalog', (_req,res) => res.json({catalog:PRODUCT_CATALOG, units:{weight:['g','kg'],volume:['ml','L'],count:['piece','pack','box','bottle','can','sachet','dozen','egg_tray'],length:['cm','m'],area:['sqft'],gas:['kg_cylinder']}, currency:'LKR'}));
+  app.get('/api/grocery/delivery-quote', async (req, res) => {
+    try {
+      const providerId = typeof req.query.providerId === 'string' ? req.query.providerId.trim() : '';
+      const provider = providerId ? await getUserById(providerId) : null;
+      const shopCoords = provider && Number.isFinite(Number(provider.lat)) && Number.isFinite(Number(provider.lng))
+        ? { lat: Number(provider.lat), lng: Number(provider.lng) }
+        : null;
+      const destLat = Number(req.query.destinationLat);
+      const destLng = Number(req.query.destinationLng);
+      const destCoords = Number.isFinite(destLat) && Number.isFinite(destLng) ? { lat: destLat, lng: destLng } : null;
+      const quote = typeof computeFoodDeliveryFee === 'function'
+        ? computeFoodDeliveryFee(shopCoords, destCoords)
+        : { deliveryFee: Math.max(180, Math.round(Number(process.env.FOOD_DELIVERY_FEE_LKR || 200))), distanceKm: null, method: 'flat' };
+      return res.json({ ...quote, currency: 'LKR' });
+    } catch {
+      return res.json({ deliveryFee: 200, distanceKm: null, method: 'flat', currency: 'LKR' });
+    }
+  });
   app.get('/api/grocery/products', async (req, res) => {
     try {
       const products = await getProducts();
@@ -334,6 +352,20 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     let order = null;
     try {
       const snapshotProducts = await readPersistentState(COLLECTION, dataFile, EMPTY_PRODUCTS);
+      const firstMatchProduct = Array.isArray(snapshotProducts)
+        ? snapshotProducts.find(item => quantities.has(item.id) && item.isAvailable === true)
+        : null;
+      const shopProvider = firstMatchProduct?.providerId ? await getUserById(firstMatchProduct.providerId) : null;
+      const shopCoords = shopProvider && Number.isFinite(Number(shopProvider.lat)) && Number.isFinite(Number(shopProvider.lng))
+        ? { lat: Number(shopProvider.lat), lng: Number(shopProvider.lng) }
+        : null;
+      const destLatNum = Number(req.body?.destinationLat);
+      const destLngNum = Number(req.body?.destinationLng);
+      const destCoords = Number.isFinite(destLatNum) && Number.isFinite(destLngNum) ? { lat: destLatNum, lng: destLngNum } : null;
+      const deliveryQuote = typeof computeFoodDeliveryFee === 'function'
+        ? computeFoodDeliveryFee(shopCoords, destCoords)
+        : { deliveryFee: Math.max(180, Math.round(Number(process.env.FOOD_DELIVERY_FEE_LKR || 200))), distanceKm: null };
+      const resolvedDeliveryFee = Number(deliveryQuote.deliveryFee || 200);
       const preliminaryTotal = Array.isArray(snapshotProducts)
         ? [...quantities].reduce((sum, [productId, quantity]) => {
             const p = snapshotProducts.find(item => item.id === productId && item.isAvailable === true);
@@ -367,14 +399,15 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               unit: product.unit, packSize: product.packSize, quantity, unitPrice: product.price,
               lineTotal: Number((product.price * quantity).toFixed(2))
             }));
-            const total = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
-            const fee = total > 0 ? Math.round((Math.round(total) * preCommission.rate) / 100) : 0;
+            const subtotal = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
+            const total = Number((subtotal + resolvedDeliveryFee).toFixed(2));
+            const fee = subtotal > 0 ? Math.round((Math.round(subtotal) * preCommission.rate) / 100) : 0;
             const commission = {
-              rate: total > 0 ? preCommission.rate : 0,
+              rate: subtotal > 0 ? preCommission.rate : 0,
               category: 'grocery',
               fee,
-              providerNet: Math.max(0, Math.round(total) - fee),
-              campaign: total > 0 ? preCommission.campaign : null
+              providerNet: Math.max(0, Math.round(subtotal) - fee),
+              campaign: subtotal > 0 ? preCommission.campaign : null
             };
             selected.forEach(({ product, quantity }) => {
               product.stock -= quantity;
@@ -384,7 +417,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
             order = {
               id: 'gord-' + crypto.randomUUID(), customerId: req.user.id, customerName: req.user.fullName,
               customerPhone: phone, providerId: providerIds[0], providerName: selected[0].product.providerName,
-              items, subtotal: total, deliveryFee: 0, total, currency: 'LKR', deliveryAddress,
+              items, subtotal, deliveryFee: resolvedDeliveryFee, total, currency: 'LKR', deliveryAddress,
               platformFeeRate: Number((commission.rate / 100).toFixed(4)),
               commissionRate: commission.rate, commissionCategory: commission.category,
               platformFee: commission.fee, platformFeeDue: 0, providerPayout: commission.providerNet,
@@ -394,8 +427,8 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid', cashCollectionStatus: 'pending',
               status: 'pending', statusHistory: [{ status: 'pending', at: now, by: req.user.id }],
               createdAt: now, updatedAt: now, deliveryStatus: 'pending_dispatch',
-              destinationLat: Number.isFinite(Number(req.body?.destinationLat)) ? Number(req.body.destinationLat) : null,
-              destinationLng: Number.isFinite(Number(req.body?.destinationLng)) ? Number(req.body.destinationLng) : null
+              destinationLat: destCoords?.lat ?? null,
+              destinationLng: destCoords?.lng ?? null
             };
             return true;
           }

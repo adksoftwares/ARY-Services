@@ -338,6 +338,29 @@ class AryCustomerApi {
     return list;
   }
 
+  static Future<int> fetchGroceryDeliveryQuote({
+    String? providerId,
+    double? destinationLat,
+    double? destinationLng,
+  }) async {
+    try {
+      final params = <String, String>{};
+      if (providerId != null && providerId.isNotEmpty) params['providerId'] = providerId;
+      if (destinationLat != null && destinationLng != null) {
+        params['destinationLat'] = destinationLat.toString();
+        params['destinationLng'] = destinationLng.toString();
+      }
+      final uri = Uri.parse('$baseUrl/api/grocery/delivery-quote').replace(queryParameters: params.isEmpty ? null : params);
+      final res = await _client.get(uri).timeout(_reqTimeout);
+      if (res.statusCode < 400) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final fee = data['deliveryFee'];
+        if (fee is num && fee > 0) return fee.round();
+      }
+    } catch (_) {}
+    return 200;
+  }
+
   static Future<Map<String, dynamic>> placeGroceryOrder({
     required List<Map<String, dynamic>> items,
     required String deliveryAddress,
@@ -390,6 +413,7 @@ class AryCustomerApi {
     required double pickupLng,
     required double destinationLat,
     required double destinationLng,
+    String serviceType = 'ride',
     String vehicleType = 'tuk',
     String promoCode = '',
   }) async {
@@ -399,7 +423,7 @@ class AryCustomerApi {
         'pickupLng': pickupLng.toString(),
         'destinationLat': destinationLat.toString(),
         'destinationLng': destinationLng.toString(),
-        'serviceType': 'ride',
+        'serviceType': serviceType == 'parcel_delivery' ? 'parcel_delivery' : 'ride',
         'vehicleType': vehicleType,
         if (promoCode.isNotEmpty) 'promoCode': promoCode,
       },
@@ -450,6 +474,45 @@ class AryCustomerApi {
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not request ride');
+    }
+    return data;
+  }
+
+  static Future<Map<String, dynamic>> bookParcel({
+    required String pickupAddress,
+    required String destinationAddress,
+    required double pickupLat,
+    required double pickupLng,
+    required double destinationLat,
+    required double destinationLng,
+    required String pickupContact,
+    required String recipientContact,
+    required double weightKg,
+    String vehicleType = 'bike',
+    int itemAmount = 0,
+    String notes = '',
+  }) async {
+    final res = await _client.post(
+      Uri.parse('$baseUrl/api/parcels'),
+      headers: _headers,
+      body: jsonEncode({
+        'pickupAddress': pickupAddress,
+        'destinationAddress': destinationAddress,
+        'pickupLat': pickupLat,
+        'pickupLng': pickupLng,
+        'destinationLat': destinationLat,
+        'destinationLng': destinationLng,
+        'pickupContact': pickupContact.trim(),
+        'recipientContact': recipientContact.trim(),
+        'weightKg': weightKg,
+        'vehicleType': vehicleType,
+        'itemAmount': itemAmount,
+        if (notes.trim().isNotEmpty) 'notes': notes.trim(),
+      }),
+    ).timeout(_reqTimeout);
+    final data = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not request courier delivery');
     }
     return data;
   }

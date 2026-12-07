@@ -105,87 +105,138 @@ class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
     bool submitting = false;
     String? formError;
 
-    double total = 0;
+    double subtotal = 0;
+    String? shopProviderId;
     final itemsPayload = <Map<String, dynamic>>[];
     for (final entry in _cart.entries) {
       final prod = _products.cast<Map?>().firstWhere((p) => p?['id']?.toString() == entry.key, orElse: () => null);
       if (prod != null) {
-        total += ((prod['price'] as num?)?.toDouble() ?? 0) * entry.value;
+        shopProviderId ??= prod['providerId']?.toString();
+        subtotal += ((prod['price'] as num?)?.toDouble() ?? 0) * entry.value;
         itemsPayload.add({'productId': entry.key, 'quantity': entry.value});
       }
     }
+    int deliveryFee = 200;
+    bool quoteRequested = false;
 
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Checkout · LKR ${total.toStringAsFixed(0)} (Cash on Delivery)', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
-              const SizedBox(height: 12),
-              TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Delivery Address', border: OutlineInputBorder())),
-              const SizedBox(height: 10),
-              TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Contact Phone (+94)', border: OutlineInputBorder())),
-              if (formError != null) ...[
+        builder: (ctx, setSheetState) {
+          if (!quoteRequested) {
+            quoteRequested = true;
+            AryCustomerApi.fetchGroceryDeliveryQuote(providerId: shopProviderId).then((fee) {
+              if (ctx.mounted && fee != deliveryFee) {
+                setSheetState(() => deliveryFee = fee);
+              }
+            }).catchError((_) {});
+          }
+          final grandTotal = subtotal + deliveryFee;
+          return Padding(
+            padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Checkout · LKR ${grandTotal.toStringAsFixed(0)} (Cash on Delivery)', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 10),
                 Container(
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFEF2F2),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFFCA5A5)),
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                  child: Text(formError!, style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Shop Items Subtotal', style: TextStyle(fontSize: 13, color: Colors.black54)),
+                          Text('LKR ${subtotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Rider Delivery Fee', style: TextStyle(fontSize: 13, color: Colors.black54)),
+                          Text('LKR $deliveryFee', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF0F766E))),
+                        ],
+                      ),
+                      const Divider(height: 14),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Total Payable on Delivery', style: TextStyle(fontWeight: FontWeight.w800)),
+                          Text('LKR ${grandTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF15803D))),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Delivery Address', border: OutlineInputBorder())),
+                const SizedBox(height: 10),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Contact Phone (+94)', border: OutlineInputBorder())),
+                if (formError != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFCA5A5)),
+                    ),
+                    child: Text(formError!, style: const TextStyle(color: Color(0xFF991B1B), fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
+                  onPressed: submitting
+                      ? null
+                      : () async {
+                          if (addrCtrl.text.trim().length < 3 || phoneCtrl.text.trim().length < 9) {
+                            setSheetState(() => formError = 'Enter a valid delivery address and Sri Lankan mobile number.');
+                            return;
+                          }
+                          setSheetState(() {
+                            submitting = true;
+                            formError = null;
+                          });
+                          try {
+                            await AryCustomerApi.placeGroceryOrder(
+                              items: itemsPayload,
+                              deliveryAddress: addrCtrl.text,
+                              phone: phoneCtrl.text,
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              setState(() => _cart.clear());
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Grocery order placed! Check Activity tab for status.')),
+                              );
+                            }
+                            widget.onOrderPlaced?.call();
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setSheetState(() => formError = e.toString().replaceFirst('Exception: ', ''));
+                            }
+                          } finally {
+                            if (ctx.mounted) setSheetState(() => submitting = false);
+                          }
+                        },
+                  child: submitting
+                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                      : Text('Place Cash Order · LKR ${grandTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ],
-              const SizedBox(height: 14),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(48)),
-                onPressed: submitting
-                    ? null
-                    : () async {
-                        if (addrCtrl.text.trim().length < 3 || phoneCtrl.text.trim().length < 9) {
-                          setSheetState(() => formError = 'Enter a valid delivery address and Sri Lankan mobile number.');
-                          return;
-                        }
-                        setSheetState(() {
-                          submitting = true;
-                          formError = null;
-                        });
-                        try {
-                          await AryCustomerApi.placeGroceryOrder(
-                            items: itemsPayload,
-                            deliveryAddress: addrCtrl.text,
-                            phone: phoneCtrl.text,
-                          );
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            setState(() => _cart.clear());
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Grocery order placed! Check Activity tab for status.')),
-                            );
-                          }
-                          widget.onOrderPlaced?.call();
-                        } catch (e) {
-                          if (ctx.mounted) {
-                            setSheetState(() => formError = e.toString().replaceFirst('Exception: ', ''));
-                          }
-                        } finally {
-                          if (ctx.mounted) setSheetState(() => submitting = false);
-                        }
-                      },
-                child: submitting
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : const Text('Place Cash Order', style: TextStyle(fontWeight: FontWeight.w800)),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
