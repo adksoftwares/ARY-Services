@@ -964,13 +964,58 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               itemCount: orders.length,
               itemBuilder: (_, i) {
                 final o = Map<String, dynamic>.from(orders[i] as Map);
+                final deliveryStatus = (o['deliveryStatus'] ?? '').toString().replaceAll('_', ' ');
+                final deliveryPin = o['deliveryPin']?.toString();
+                final showFinishPin = deliveryPin != null &&
+                    deliveryPin.isNotEmpty &&
+                    !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']);
                 return Card(
                   color: Colors.white,
                   elevation: 0,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-                  child: ListTile(
-                    title: Text('${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}'),
-                    subtitle: Text('Status: ${o['status']} · ${o['deliveryAddress'] ?? ''}'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${o['providerName'] ?? 'Grocery Shop'} · LKR ${o['total']}',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Status: ${o['status']}${deliveryStatus.isNotEmpty ? ' · $deliveryStatus' : ''} · ${o['deliveryAddress'] ?? ''}',
+                          style: const TextStyle(fontSize: 12.5, color: Colors.black54),
+                        ),
+                        if (showFinishPin) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFA7F3D0)),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Expanded(
+                                  child: Text(
+                                    'FINISH / DELIVERY PIN\nShare with rider when delivered',
+                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF065F46)),
+                                  ),
+                                ),
+                                Text(
+                                  deliveryPin,
+                                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 2, color: Color(0xFF064E3B)),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 );
               },

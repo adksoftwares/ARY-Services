@@ -894,7 +894,9 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
 
   Widget _buildActiveTripCard(Map<String, dynamic> job) {
     final status = (job['status'] ?? 'requested').toString().toUpperCase().replaceAll('_', ' ');
-    final startPin = job['startPin']?.toString();
+    final serviceType = job['serviceType']?.toString() ?? 'ride';
+    final isShopOrder = serviceType == 'food_delivery';
+    final startPin = isShopOrder ? null : (job['startPin'] ?? job['pickupPin'])?.toString();
     final donePin = job['deliveryPin']?.toString();
     return Container(
       padding: const EdgeInsets.all(14),
@@ -919,6 +921,15 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                 : 'Offering nearest drivers (15s dispatch)...',
             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15),
           ),
+          if (isShopOrder && ['accepted', 'arrived_pickup'].contains(job['status'])) ...[
+            const SizedBox(height: 4),
+            Text(
+              job['status'] == 'arrived_pickup'
+                  ? 'Rider is at the shop (${job['restaurantName'] ?? 'Mart'}). Shop holds the Pickup PIN.'
+                  : 'Rider heading to ${job['restaurantName'] ?? 'the shop'} for pickup.',
+              style: const TextStyle(color: Colors.white70, fontSize: 12),
+            ),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -930,7 +941,7 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                     decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(10)),
                     child: Column(
                       children: [
-                        const Text('START PIN', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text(serviceType == 'parcel_delivery' ? 'PICKUP PIN' : 'START PIN', style: const TextStyle(color: Colors.white70, fontSize: 10)),
                         Text(startPin, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17)),
                       ],
                     ),
@@ -943,7 +954,7 @@ class RideScreenState extends State<RideScreen> with WidgetsBindingObserver {
                     decoration: BoxDecoration(color: Colors.white12, borderRadius: BorderRadius.circular(10)),
                     child: Column(
                       children: [
-                        const Text('COMPLETE PIN', style: TextStyle(color: Colors.white70, fontSize: 10)),
+                        Text(isShopOrder ? 'FINISH / DELIVERY PIN (YOURS)' : 'COMPLETE PIN', style: const TextStyle(color: Colors.white70, fontSize: 10)),
                         Text(donePin, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 17)),
                       ],
                     ),

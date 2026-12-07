@@ -411,8 +411,15 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
       itemBuilder: (_, i) {
         final o = Map<String, dynamic>.from(visibleOrders[i] as Map);
         final status = o['status']?.toString() ?? 'pending';
+        final deliveryStatus = o['deliveryStatus']?.toString() ?? '';
+        final pickupPin = o['deliveryPickupPin']?.toString();
+        final driverName = o['deliveryDriverName']?.toString();
         final items = (o['items'] as List<dynamic>?) ?? [];
         final hasDriver = o['deliveryJobId'] != null && o['deliveryJobId'].toString().isNotEmpty;
+        final showPickupPin = pickupPin != null &&
+            pickupPin.isNotEmpty &&
+            !const {'picked_up', 'in_transit', 'delivered', 'cancelled', 'rejected'}.contains(deliveryStatus) &&
+            !const {'delivered', 'cancelled', 'rejected'}.contains(status);
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -440,9 +447,55 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
                 '${items.length} item(s) • ${formatLkr(o['total'])}',
                 style: const TextStyle(fontWeight: FontWeight.w700, color: kEmerald),
               ),
+              if (deliveryStatus.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Delivery: ${deliveryStatus.replaceAll('_', ' ').toUpperCase()}${driverName != null && driverName.isNotEmpty ? ' · Rider: $driverName' : ''}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
+                ),
+              ],
               if (o['deliveryAddress'] != null) ...[
                 const SizedBox(height: 4),
                 Text('📍 ${o['deliveryAddress']}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+              ],
+              if (showPickupPin) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: deliveryStatus == 'arrived_pickup' ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: deliveryStatus == 'arrived_pickup' ? const Color(0xFFF59E0B) : const Color(0xFFA7F3D0),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'SHOP PICKUP PIN (FOR RIDER)',
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF065F46)),
+                          ),
+                          SelectableText(
+                            pickupPin,
+                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 3, color: Color(0xFF064E3B)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        deliveryStatus == 'arrived_pickup'
+                            ? 'Rider has arrived at your shop! Give this 6-digit PIN to hand over the order.'
+                            : 'Share this 6-digit Pickup PIN with the delivery rider when they arrive at your shop.',
+                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF065F46)),
+                      ),
+                    ],
+                  ),
+                ),
               ],
               const SizedBox(height: 10),
               Wrap(

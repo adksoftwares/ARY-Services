@@ -433,7 +433,8 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
         });
       }
       broadcastEvent('grocery:order_created', { orderId: order.id, providerId: order.providerId, customerId: order.customerId });
-      return res.status(201).json({ order, message: order.deliveryStatus === 'driver_requested' ? 'Order placed and delivery driver requested. Pay cash on delivery.' : 'Order placed. The shop must confirm its pickup address before a driver can be requested. Pay cash on delivery.' });
+      const { deliveryPickupPin: _hiddenPickupPin, ...customerOrder } = order;
+      return res.status(201).json({ order: customerOrder, message: order.deliveryStatus === 'driver_requested' ? 'Order placed and delivery driver requested. Pay cash on delivery.' : 'Order placed. The shop must confirm its pickup address before a driver can be requested. Pay cash on delivery.' });
     } catch (error) {
       return res.status(409).json({ error: error.message || 'Could not place grocery order.' });
     }
@@ -441,12 +442,20 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
   app.get('/api/grocery/orders/mine', requireAuth, async (req, res) => {
     if (req.user?.accountType !== 'customer') return res.status(403).json({ error: 'Customer account required.' });
     const orders = await readPersistentState('grocery_orders', ordersFile, EMPTY_ORDERS);
-    return res.json({ orders: orders.filter(order => order.customerId === req.user.id) });
+    return res.json({
+      orders: orders
+        .filter(order => order.customerId === req.user.id)
+        .map(({ deliveryPickupPin, ...order }) => order),
+    });
   });
   app.get('/api/grocery/orders/provider', requireAuth, async (req, res) => {
     if (!isGroceryProvider(req.user)) return res.status(403).json({ error: 'Approved Grocery Products provider required.' });
     const orders = await readPersistentState('grocery_orders', ordersFile, EMPTY_ORDERS);
-    return res.json({ orders: orders.filter(order => order.providerId === req.user.id).map(({ deliveryPickupPin, deliveryPin, ...order }) => order) });
+    return res.json({
+      orders: orders
+        .filter(order => order.providerId === req.user.id)
+        .map(({ deliveryPin, ...order }) => order),
+    });
   });
   app.post('/api/grocery/orders/:id/cash-payment', requireAuth, async (req, res) => {
     if (!isGroceryProvider(req.user)) return res.status(403).json({ error: 'Only the assigned Grocery Products provider can record pickup cash.' });

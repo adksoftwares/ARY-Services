@@ -379,7 +379,7 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
     );
   }
 
-  Future<void> _promptPinDialog({required String title, required bool isCompletion, required String jobId, double? expectedCash}) async {
+  Future<void> _promptPinDialog({required String title, required bool isCompletion, required String jobId, double? expectedCash, String? pinHint}) async {
     final pinCtrl = TextEditingController();
     String? pinError;
     bool verifying = false;
@@ -398,7 +398,10 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
                 maxLength: 6,
                 decoration: InputDecoration(
                   hintText: '6-digit PIN',
-                  helperText: isCompletion && expectedCash != null ? 'Collect Cash: LKR ${expectedCash.toStringAsFixed(0)}' : null,
+                  helperText: isCompletion && expectedCash != null
+                      ? '${pinHint != null ? '$pinHint · ' : ''}Collect Cash: LKR ${expectedCash.toStringAsFixed(0)}'
+                      : pinHint,
+                  helperMaxLines: 2,
                 ),
               ),
               if (pinError != null)
@@ -828,17 +831,25 @@ class _DriverCockpitScreenState extends State<DriverCockpitScreen> with WidgetsB
                     })
                   else if (['arrived', 'arrived_pickup'].contains(activeTrip['status']))
                     ElevatedButton(
-                      onPressed: () => _promptPinDialog(title: 'Enter Pickup PIN', isCompletion: false, jobId: activeTrip!['id'].toString()),
-                      child: const Text('Verify Pickup PIN'),
+                      onPressed: () => _promptPinDialog(
+                        title: activeTrip!['serviceType'] == 'food_delivery' ? 'Enter Shop Pickup PIN' : 'Enter Pickup PIN',
+                        isCompletion: false,
+                        jobId: activeTrip['id'].toString(),
+                        pinHint: activeTrip['serviceType'] == 'food_delivery'
+                            ? 'Ask the Shop (${activeTrip['restaurantName'] ?? 'Mart'}) for the 6-digit Pickup PIN'
+                            : 'Ask Customer / Sender for the 6-digit Pickup PIN',
+                      ),
+                      child: Text(activeTrip['serviceType'] == 'food_delivery' ? 'Verify Shop Pickup PIN' : 'Verify Pickup PIN'),
                     )
                   else
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF15803D), foregroundColor: Colors.white),
                       onPressed: () => _promptPinDialog(
-                        title: 'Verify Completion PIN',
+                        title: 'Verify Customer Finish PIN',
                         isCompletion: true,
                         jobId: activeTrip!['id'].toString(),
                         expectedCash: (activeTrip['cashAmount'] as num?)?.toDouble(),
+                        pinHint: 'Ask Customer for the 6-digit Finish PIN',
                       ),
                       child: const Text('Complete Trip & Collect Cash'),
                     ),

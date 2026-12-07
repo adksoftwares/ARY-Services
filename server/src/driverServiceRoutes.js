@@ -96,6 +96,11 @@ async function updateGroceryDeliveryStatus(job, deliveryStatus, broadcastEvent) 
     const current = stored.find(item => item.id === job.orderReference);
     if (!current) return null;
     current.deliveryStatus = deliveryStatus;
+    if (job.driverName) {
+      current.deliveryDriverName = job.driverName;
+    } else if (deliveryStatus === 'driver_requested') {
+      delete current.deliveryDriverName;
+    }
     if (deliveryStatus === 'delivered') {
       const grossAmount = Number(job.cashCollectedAmount || current.total || 0);
       const split = computeCommissionSplit(grossAmount);
@@ -279,7 +284,7 @@ function safeMobilityJob(job, viewerId = null) {
   const { startPinHash, pickupPinHash, deliveryPinHash, pinAttempts, deliveryPinAttempts, startPinForCustomer, pickupPinForCustomer, deliveryPinForCustomer, ...safe } = job;
   if (viewerId && job.customerId === viewerId) {
     if (startPinForCustomer) safe.startPin = startPinForCustomer;
-    if (pickupPinForCustomer) safe.pickupPin = pickupPinForCustomer;
+    if (pickupPinForCustomer && job.serviceType !== 'food_delivery') safe.pickupPin = pickupPinForCustomer;
     if (deliveryPinForCustomer) safe.deliveryPin = deliveryPinForCustomer;
   }
   if (!viewerId || (viewerId !== job.customerId && viewerId !== job.driverId)) { delete safe.customerId; delete safe.customerName; delete safe.customerPhone; delete safe.pickupContact; delete safe.recipientContact; delete safe.notes; }
@@ -764,6 +769,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       });
       if(result.error)return res.status(result.status).json({error:result.error});
       clearMatch(result.job.id);
+      await updateGroceryDeliveryStatus(result.job,'driver_assigned',broadcastEvent);
       upsertDriverTelemetry(req.user.id,{activeJobId:result.job.id});
       syncMobilityRideToPostgres(result.job).catch(()=>{});
       const matchedPayload=safeMobilityJob(result.job);
@@ -784,6 +790,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       job.status=status;job.updatedAt=new Date().toISOString();return {status:200,job};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
+    await updateGroceryDeliveryStatus(result.job,status,broadcastEvent);
     syncMobilityRideToPostgres(result.job).catch(()=>{});
     emitToRide(result.job.id,'ride:status_updated',{job:safeMobilityJob(result.job)});
     broadcastEvent?.('driver:job_updated',{job:safeMobilityJob(result.job),customerId:result.job.customerId,driverId:result.job.driverId});res.json({job:safeMobilityJob(result.job,req.user.id)});
@@ -1240,6 +1247,7 @@ export function registerDriverServiceRoutes(app,{requireAuth,requireAdmin,broadc
       return {status:200,job,previousDriverId:req.user.id};
     });
     if(result.error)return res.status(result.status).json({error:result.error});
+    await updateGroceryDeliveryStatus(result.job,'driver_requested',broadcastEvent);
     upsertDriverTelemetry(req.user.id,{activeJobId:null});
     syncMobilityRideToPostgres(result.job).catch(()=>{});
     emitToUser(result.job.customerId,'ride:status_updated',{job:safeMobilityJob(result.job)});
