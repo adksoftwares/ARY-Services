@@ -80,7 +80,7 @@ export default function DesignSystemShowcase() {
   const sampleUsersTable = [
     { id: '1', name: 'Ramesh Perera', role: 'Electrician', area: 'Colombo 03', rating: 4.9, status: 'active' },
     { id: '2', name: 'Nimal Silva', role: 'Plumber', area: 'Kandy City', rating: 4.8, status: 'pending' },
-    { id: '3', name: 'Kamal Fernando', role: 'Driver', area: 'Galle Fort', rating: 4.7, status: 'in_progress' }
+    { id: '3', name: 'Kamal Fernando', role: 'Plumber', area: 'Galle Fort', rating: 4.7, status: 'in_progress' }
   ];
 
   return (

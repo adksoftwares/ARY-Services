@@ -17,7 +17,7 @@ import {
 import { API_BASE } from '../../config';
 import { useAuth } from '../../context/AuthContext';
 import { subscribeToAppEvents } from '../../utils/events';
-import { Card, Badge, Button, StatusPill, EmptyState, Skeleton, ConfirmDialog, SegmentedControl } from '../../design-system';
+import { Card, Badge, Button, StatusPill, EmptyState, Skeleton, ConfirmDialog, Modal, Input, SegmentedControl } from '../../design-system';
 
 const STATUS_COLUMNS = [
   { id: 'pending', label: 'New Orders', icon: Clock },
@@ -34,6 +34,9 @@ export default function GroceryOrders() {
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState('');
   const [cancelOrderTarget, setCancelOrderTarget] = useState(null);
+  const [cashCollectTarget, setCashCollectTarget] = useState(null);
+  const [cashPinInput, setCashPinInput] = useState('');
+  const [cashPinError, setCashPinError] = useState('');
   const [activeMobileColumn, setActiveMobileColumn] = useState('pending');
   const ordersRequestRef = useRef(0);
 
@@ -101,22 +104,38 @@ export default function GroceryOrders() {
     }
   }
 
-  async function confirmPickupCash(order) {
+  function openCashCollectModal(order) {
+    setCashCollectTarget(order);
+    setCashPinInput('');
+    setCashPinError('');
+  }
+
+  async function submitCashCollect(e) {
+    e?.preventDefault?.();
+    const order = cashCollectTarget;
     if (!order?.id || busyId || !currentUser?.token) return false;
+    const cleanPin = cashPinInput.replace(/\D/g, '').trim();
+    if (cleanPin.length !== 6) {
+      setCashPinError('Enter the 6-digit Customer Order PIN.');
+      return false;
+    }
     setBusyId(order.id);
     setError('');
+    setCashPinError('');
     try {
       const res = await fetch(`${API_BASE}/grocery/orders/${encodeURIComponent(order.id)}/cash-payment`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ amount: Number(order.total) })
+        body: JSON.stringify({ amount: Number(order.total), pin: cleanPin })
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not record pickup cash.');
+      if (!res.ok) throw new Error(data.error || 'Could not verify PIN and record cash.');
+      setCashCollectTarget(null);
+      setCashPinInput('');
       await load();
       return true;
     } catch (error) {
-      setError(error.message || 'Could not record pickup cash.');
+      setCashPinError(error.message || 'Could not verify PIN and record cash.');
       return false;
     } finally {
       setBusyId('');
@@ -153,7 +172,7 @@ export default function GroceryOrders() {
             Grocery Store Orders
           </h2>
           <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: 'var(--color-neutral-500, #64748b)' }}>
-            Accept customer grocery orders, pack items, and coordinate driver pickup
+            Accept customer orders, pack items, and verify the Customer Order PIN on handover
           </p>
         </div>
 
@@ -320,15 +339,9 @@ export default function GroceryOrders() {
                       )}
 
                       {o.status === 'ready_for_pickup' && (
-                        o.deliveryJobId ? (
-                          <div style={{ width: '100%', textAlign: 'center', padding: '8px', background: 'var(--color-brand-50, #edf7f2)', borderRadius: 'var(--radius-sm, 6px)', fontSize: '0.78rem', color: 'var(--color-brand-800, #154636)', fontWeight: 700 }}>
-                            ⏳ Awaiting Driver Pickup · Cash due on delivery
-                          </div>
-                        ) : (
-                          <Button variant="primary" size="sm" loading={busyId === o.id} disabled={Boolean(busyId)} onClick={() => confirmPickupCash(o)} style={{ width: '100%' }}>
-                            <CheckCheck size={14} /> Confirm Customer Pickup & Cash Received · LKR {Number(o.total || 0).toLocaleString('en-LK')}
-                          </Button>
-                        )
+                        <Button variant="primary" size="sm" loading={busyId === o.id} disabled={Boolean(busyId)} onClick={() => openCashCollectModal(o)} style={{ width: '100%' }}>
+                          <CheckCheck size={14} /> Verify Order PIN &amp; Deliver · LKR {Number(o.total || 0).toLocaleString('en-LK')}
+                        </Button>
                       )}
 
                       {['delivered', 'completed'].includes(o.status) && (
@@ -384,6 +397,64 @@ export default function GroceryOrders() {
         }}
         onCancel={() => { if (!busyId) setCancelOrderTarget(null); }}
       />
+
+      {/* Verify 6-Digit Customer Order PIN & Collect Cash Modal */}
+      <Modal
+        isOpen={Boolean(cashCollectTarget)}
+        onClose={() => { if (!busyId) setCashCollectTarget(null); }}
+        title="Verify Customer Order PIN"
+        size="sm"
+        footer={
+          <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+            <Button
+              variant="ghost"
+              size="md"
+              type="button"
+              disabled={Boolean(busyId)}
+              onClick={() => setCashCollectTarget(null)}
+              style={{ flex: 1 }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="md"
+              type="submit"
+              form="provider-order-pin-form"
+              loading={Boolean(cashCollectTarget && busyId === cashCollectTarget.id)}
+              disabled={Boolean(busyId)}
+              style={{ flex: 2 }}
+            >
+              Verify PIN &amp; Complete
+            </Button>
+          </div>
+        }
+      >
+        <form id="provider-order-pin-form" onSubmit={submitCashCollect} style={{ display: 'grid', gap: '12px' }}>
+          <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--text-secondary, #475569)' }}>
+            Ask <b>{cashCollectTarget?.customerName || 'the customer'}</b> for their 6-digit Order PIN and confirm cash received:{' '}
+            <b>LKR {Number(cashCollectTarget?.total || 0).toLocaleString('en-LK')}</b>.
+          </p>
+          <Input
+            label="Customer Order PIN (6 digits) *"
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            value={cashPinInput}
+            onChange={(e) => {
+              setCashPinInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+              if (cashPinError) setCashPinError('');
+            }}
+            placeholder="e.g. 482910"
+            required
+          />
+          {cashPinError && (
+            <div style={{ color: '#b91c1c', background: '#fef2f2', padding: '8px 10px', borderRadius: 8, fontSize: '0.82rem', fontWeight: 600 }}>
+              {cashPinError}
+            </div>
+          )}
+        </form>
+      </Modal>
     </div>
   );
 }

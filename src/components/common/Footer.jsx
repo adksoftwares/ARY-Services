@@ -24,7 +24,7 @@ export default function Footer() {
             <span>ARY <b>Services</b></span>
           </Link>
           <p className="footer-brand-desc">
-            An on-demand service marketplace connecting local service providers, grocery and retail merchants, drivers, and customers across Sri Lanka.
+            An on-demand service marketplace connecting local service providers, grocery and retail merchants, and customers across Sri Lanka.
           </p>
           <div className="footer-trust-pills">
             <span className="trust-pill">
@@ -43,7 +43,6 @@ export default function Footer() {
             <li><a href="#providers-catalog">Home &amp; Trade Services</a></li>
             <li><a href="#grocery-section">Grocery &amp; Fresh Mart</a></li>
             <li><Link to="/bookings">Track Bookings</Link></li>
-            <li><a href="#mobility-services">Rides &amp; Logistics</a></li>
           </ul>
         </div>
 

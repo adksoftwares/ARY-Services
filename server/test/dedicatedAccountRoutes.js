@@ -13,12 +13,10 @@ try {
   const adminUser = users.find(u => u.accountType === 'admin') || { id: 'ary-bootstrap-admin', accountType: 'admin' };
   const providerUser = users.find(u => u.accountType === 'provider') || users[0];
   const customerUser = users.find(u => u.accountType === 'customer') || users[0];
-  const driverUser = users.find(u => u.accountType === 'driver' || (u.roles || []).includes('driver')) || users[0];
 
   const adminToken = generateToken(adminUser);
   const providerToken = generateToken(providerUser);
   const customerToken = generateToken(customerUser);
-  const driverToken = generateToken(driverUser);
 
   // 1. Customer API tests
   const custRes = await fetch(`${baseUrl}/customer/profile`, {
@@ -50,14 +48,12 @@ try {
   assert(provJobsRes.ok, 'GET /api/provider/jobs should succeed');
   console.log('✓ GET /api/provider/jobs returned provider jobs');
 
-  // 3. Driver API tests
+  // 3. Removed Driver endpoints should no longer be registered
   const driverDashRes = await fetch(`${baseUrl}/driver/dashboard`, {
-    headers: { Authorization: `Bearer ${driverToken}` }
+    headers: { Authorization: `Bearer ${customerToken}` }
   });
-  assert(driverDashRes.ok, 'GET /api/driver/dashboard should succeed');
-  const driverDashData = await driverDashRes.json();
-  assert(driverDashData.presence !== undefined && driverDashData.stats, 'Driver dashboard must contain presence and stats');
-  console.log('✓ GET /api/driver/dashboard returned driver presence & stats');
+  assert.equal(driverDashRes.status, 404, 'GET /api/driver/dashboard must return 404');
+  console.log('✓ GET /api/driver/dashboard confirmed removed (404)');
 
   // 4. Admin API tests
   const adminExecRes = await fetch(`${baseUrl}/admin/executive-dashboard`, {

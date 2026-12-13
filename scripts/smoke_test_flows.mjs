@@ -56,8 +56,6 @@ assert(fs.existsSync('apps/customer/public/manifest.json'), 'Customer manifest.j
 assert(fs.existsSync('apps/customer/public/sw.js'), 'Customer Service Worker exists');
 assert(fs.existsSync('apps/provider/public/manifest.json'), 'Provider manifest.json exists');
 assert(fs.existsSync('apps/provider/public/sw.js'), 'Provider Service Worker exists');
-assert(fs.existsSync('apps/driver/public/manifest.json'), 'Driver manifest.json exists');
-assert(fs.existsSync('apps/driver/public/sw.js'), 'Driver Service Worker exists');
 
 const customerVite = fs.readFileSync(path.resolve('apps/customer/vite.config.js'), 'utf8');
 assert(customerVite.includes('manualChunks'), 'Customer vite.config.js includes manualChunks for code splitting');

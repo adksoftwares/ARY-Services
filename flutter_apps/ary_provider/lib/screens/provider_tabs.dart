@@ -156,26 +156,72 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
     final id = order['id'].toString();
     if (_busyIds.contains(id)) return;
     final amount = num.tryParse('${order['total'] ?? 0}') ?? 0;
-    final prevOrders = List<dynamic>.from(_orders);
-    setState(() {
-      _busyIds.add(id);
-      _orders = _orders.map((raw) {
-        if (raw is Map && raw['id']?.toString() == id) {
-          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'paymentStatus': 'cash_collected'};
-        }
-        return raw;
-      }).toList();
-    });
+    final pinCtrl = TextEditingController();
+    String? dialogError;
+
+    final confirmedPin = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Verify Customer Order PIN'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Ask ${order['customerName'] ?? 'the customer'} for their 6-digit Order PIN and confirm cash received: ${formatLkr(amount)}.',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: pinCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: '6-digit Customer Order PIN',
+                  border: const OutlineInputBorder(),
+                  errorText: dialogError,
+                ),
+                onChanged: (_) {
+                  if (dialogError != null) setDialogState(() => dialogError = null);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF047857)),
+              onPressed: () {
+                final pin = pinCtrl.text.replaceAll(RegExp(r'\D'), '').trim();
+                if (pin.length != 6) {
+                  setDialogState(() => dialogError = 'Enter 6 digits.');
+                  return;
+                }
+                Navigator.pop(ctx, pin);
+              },
+              child: const Text('Verify & Complete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    pinCtrl.dispose();
+    if (confirmedPin == null || confirmedPin.isEmpty) return;
+
+    setState(() => _busyIds.add(id));
     try {
-      await AryProviderApi.recordMartCashPayment(id, amount);
+      await AryProviderApi.recordMartCashPayment(id, amount, pin: confirmedPin);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cash pickup recorded')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Order PIN verified & marked delivered')),
+        );
       }
       unawaited(_load());
       widget.onDataChanged();
     } catch (e) {
       if (mounted) {
-        setState(() => _orders = prevOrders);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
         );
@@ -413,25 +459,8 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
         final orderIdRaw = o['id']?.toString() ?? '';
         final shortOrderId = orderIdRaw.isNotEmpty ? orderIdRaw.split('-').last.toUpperCase() : '';
         final status = o['status']?.toString() ?? 'pending';
-        final deliveryStatus = o['deliveryStatus']?.toString() ?? '';
-        final pickupPin = o['deliveryPickupPin']?.toString();
-        final driverName = o['deliveryDriverName']?.toString();
         final items = (o['items'] as List<dynamic>?) ?? [];
         final itemNames = items.whereType<Map>().map((it) => '${it['quantity'] ?? 1}x ${it['name'] ?? 'Item'}').join(', ');
-        final hasDriver = o['deliveryJobId'] != null && o['deliveryJobId'].toString().isNotEmpty;
-        final num subtotalVal = (o['subtotal'] as num?) ?? (o['total'] as num?) ?? 0;
-        final num riderFeeVal = (o['deliveryFee'] as num?) ?? 0;
-        final badgeStatus = deliveryStatus == 'picked_up'
-            ? 'picked_up'
-            : deliveryStatus == 'in_transit'
-                ? 'in_transit'
-                : deliveryStatus == 'arrived_pickup'
-                    ? 'at_shop'
-                    : status;
-        final showPickupPin = pickupPin != null &&
-            pickupPin.isNotEmpty &&
-            !const {'picked_up', 'in_transit', 'delivered', 'cancelled', 'rejected'}.contains(deliveryStatus) &&
-            !const {'delivered', 'cancelled', 'rejected'}.contains(status);
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -453,15 +482,24 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
                           o['customerName']?.toString() ?? 'Customer',
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                         ),
-                        if (shortOrderId.isNotEmpty)
-                          Text(
-                            'Order #$shortOrderId',
-                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.black54),
+                        if (shortOrderId.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Order #$shortOrderId',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF0F766E)),
+                            ),
                           ),
+                        ],
                       ],
                     ),
                   ),
-                  statusPill(badgeStatus),
+                  statusPill(status),
                 ],
               ),
               const SizedBox(height: 6),
@@ -473,60 +511,12 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
                 const SizedBox(height: 3),
               ],
               Text(
-                riderFeeVal > 0
-                    ? 'Shop Items: ${formatLkr(subtotalVal)} • Rider Fee: ${formatLkr(riderFeeVal)} • Total COD: ${formatLkr(o['total'])}'
-                    : '${items.length} item(s) • ${formatLkr(o['total'])}',
+                '${items.length} item(s) • ${formatLkr(o['total'])}',
                 style: const TextStyle(fontWeight: FontWeight.w700, color: kEmerald, fontSize: 13),
               ),
-              if (deliveryStatus.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'Delivery: ${deliveryStatus.replaceAll('_', ' ').toUpperCase()}${driverName != null && driverName.isNotEmpty ? ' · Rider: $driverName' : ''}',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF0F766E)),
-                ),
-              ],
               if (o['deliveryAddress'] != null) ...[
                 const SizedBox(height: 4),
                 Text('📍 ${o['deliveryAddress']}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-              ],
-              if (showPickupPin) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: deliveryStatus == 'arrived_pickup' ? const Color(0xFFFEF3C7) : const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: deliveryStatus == 'arrived_pickup' ? const Color(0xFFF59E0B) : const Color(0xFFA7F3D0),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'SHOP PICKUP PIN${shortOrderId.isNotEmpty ? ' (#$shortOrderId)' : ''}',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Color(0xFF065F46)),
-                          ),
-                          SelectableText(
-                            pickupPin,
-                            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, letterSpacing: 3, color: Color(0xFF064E3B)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        deliveryStatus == 'arrived_pickup'
-                            ? 'Rider has arrived at your shop! Give this 6-digit PIN to hand over the order.'
-                            : 'Share this 6-digit Pickup PIN with the delivery rider when they arrive at your shop.',
-                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF065F46)),
-                      ),
-                    ],
-                  ),
-                ),
               ],
               const SizedBox(height: 10),
               Wrap(
@@ -556,12 +546,12 @@ class _ProviderMartTabState extends State<ProviderMartTab> with WidgetsBindingOb
                       onPressed: () => _advanceOrder(o['id'].toString(), 'ready_for_pickup'),
                       child: const Text('Ready for Pickup'),
                     ),
-                  if (status == 'ready_for_pickup' && !hasDriver && o['paymentStatus'] != 'cash_collected')
+                  if (status == 'ready_for_pickup' && o['paymentStatus'] != 'cash_collected')
                     FilledButton.icon(
                       style: FilledButton.styleFrom(backgroundColor: const Color(0xFF047857)),
                       onPressed: () => _collectOrderCash(o),
-                      icon: const Icon(Icons.payments_outlined, size: 16),
-                      label: const Text('Confirm Pickup Cash'),
+                      icon: const Icon(Icons.verified_user_outlined, size: 16),
+                      label: const Text('Verify Order PIN & Deliver'),
                     ),
                 ],
               ),
@@ -1146,7 +1136,12 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> with WidgetsBin
   }
 
   Future<void> _requestExtraServiceSheet() async {
-    String slug = 'electrical-repair';
+    await AryProviderApi.fetchServiceCategories();
+    if (!mounted) return;
+    String slug = AryProviderApi.dynamicServiceCategories.keys.isNotEmpty
+        ? AryProviderApi.dynamicServiceCategories.keys.first
+        : 'electrical-repair';
+    final newCatCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
     final chargeCtrl = TextEditingController(text: '2500');
@@ -1170,13 +1165,26 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> with WidgetsBin
                 DropdownButtonFormField<String>(
                   initialValue: slug,
                   decoration: const InputDecoration(labelText: 'Category', border: OutlineInputBorder()),
-                  items: AryProviderApi.serviceCategories.entries
-                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-                      .toList(),
+                  items: [
+                    ...AryProviderApi.dynamicServiceCategories.entries
+                        .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))),
+                    const DropdownMenuItem(value: '__new__', child: Text('+ Propose New Service Category')),
+                  ],
                   onChanged: (v) {
                     if (v != null) setModal(() => slug = v);
                   },
                 ),
+                if (slug == '__new__') ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: newCatCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'New Service Category Name *',
+                      hintText: 'e.g. CCTV Installation, Pest Control',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Service Name', border: OutlineInputBorder())),
                 const SizedBox(height: 10),
@@ -1200,6 +1208,7 @@ class _ProviderProfileTabState extends State<ProviderProfileTab> with WidgetsBin
                           try {
                             await AryProviderApi.requestExtraService(
                               categorySlug: slug,
+                              newCategoryName: slug == '__new__' ? newCatCtrl.text : '',
                               serviceName: nameCtrl.text,
                               description: descCtrl.text,
                               baseCharge: int.tryParse(chargeCtrl.text.trim()) ?? 0,

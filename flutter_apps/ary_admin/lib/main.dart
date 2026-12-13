@@ -81,11 +81,10 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
   Map<String, dynamic> _executive = {};
   List<dynamic> _users = [];
-  List<dynamic> _driverApps = [];
   List<dynamic> _roleApps = [];
   List<dynamic> _serviceRequests = [];
 
-  String _verifyType = 'all'; // all | driver | provider | service
+  String _verifyType = 'all'; // all | provider | service
   String _verifyStatus = 'pending'; // pending | all | approved | rejected
 
   bool get _isSignedIn =>
@@ -148,7 +147,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       final exec = res[1];
       setState(() {
         _users = (queueData['users'] as List<dynamic>?) ?? [];
-        _driverApps = (queueData['driverApps'] as List<dynamic>?) ?? [];
         _roleApps = (queueData['roleApps'] as List<dynamic>?) ?? [];
         _serviceRequests = (queueData['serviceRequests'] as List<dynamic>?) ?? [];
         if (exec.isNotEmpty) {
@@ -233,30 +231,19 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _buildUnifiedQueue() {
     final list = <Map<String, dynamic>>[];
 
-    for (final raw in _driverApps) {
-      if (raw is! Map) continue;
-      list.add({
-        'kind': 'driver',
-        'rawId': raw['id'].toString(),
-        'title': raw['driverName']?.toString() ?? raw['userId']?.toString() ?? 'Driver',
-        'subtitle': '${raw['driverType'] ?? 'ride'} • NIC: ${raw['nicNumber'] ?? '—'}',
-        'phone': raw['phone']?.toString() ?? '—',
-        'status': raw['status']?.toString() ?? 'pending',
-        'location': raw['location']?.toString() ?? '',
-      });
-    }
-
     for (final raw in _roleApps) {
       if (raw is! Map) continue;
       final app = (raw['application'] as Map?) ?? {};
       final details = (app['details'] as Map?) ?? {};
       final role = raw['role']?.toString() ?? 'provider';
+      if (role != 'provider') continue;
       list.add({
         'kind': 'role',
         'rawId': raw['userId'].toString(),
         'role': role,
         'title': raw['fullName']?.toString() ?? 'Applicant',
-        'subtitle': 'Role: $role • NIC: ${details['nicNumber'] ?? '—'}',
+        'subtitle': 'Role: $role • ${details['categoryName'] ?? 'Service'} • NIC: ${details['nicNumber'] ?? '—'}',
+        'proposedNewService': details['proposedServiceName']?.toString(),
         'phone': raw['phone']?.toString() ?? raw['email']?.toString() ?? '—',
         'status': app['status']?.toString() ?? raw['status']?.toString() ?? 'pending',
         'location': details['location']?.toString() ?? '',
@@ -267,11 +254,13 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       if (raw is! Map || raw['accountType'] != 'provider' || raw['status'] != 'pending') continue;
       final uid = raw['id'].toString();
       if (list.any((item) => item['rawId'] == uid)) continue;
+      final proposed = raw['proposedNewService'] is Map ? (raw['proposedNewService']['name']?.toString()) : null;
       list.add({
         'kind': 'provider',
         'rawId': uid,
         'title': raw['fullName']?.toString() ?? 'Provider',
         'subtitle': '${raw['categoryName'] ?? 'Service'} • NIC: ${raw['nicNumber'] ?? '—'}',
+        'proposedNewService': proposed,
         'phone': raw['phone']?.toString() ?? '—',
         'status': 'pending',
         'location': raw['location']?.toString() ?? '',
@@ -294,7 +283,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
     return list.where((item) {
       final typeOk = _verifyType == 'all' ||
-          (_verifyType == 'driver' && (item['kind'] == 'driver' || item['role'] == 'driver')) ||
           (_verifyType == 'provider' && (item['kind'] == 'provider' || item['role'] == 'provider')) ||
           (_verifyType == 'service' && item['kind'] == 'service');
       final statusOk = _verifyStatus == 'all' || item['status'] == _verifyStatus;
@@ -311,32 +299,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     final role = item['role']?.toString() ?? '';
     final nextUserStatus = decision == 'approved' ? 'active' : 'rejected';
 
-    if (kind == 'driver') {
-      String? targetUserId;
-      _driverApps = _driverApps.map((raw) {
-        if (raw is Map && raw['id'].toString() == rawId) {
-          targetUserId = raw['userId']?.toString();
-          return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': decision};
-        }
-        return raw;
-      }).toList();
-      if (targetUserId != null) {
-        _users = _users.map((raw) {
-          if (raw is Map && raw['id'].toString() == targetUserId) {
-            return <String, dynamic>{...Map<String, dynamic>.from(raw), 'driverApplicationStatus': decision};
-          }
-          return raw;
-        }).toList();
-        _roleApps = _roleApps.map((raw) {
-          if (raw is Map && raw['userId'].toString() == targetUserId && raw['role'] == 'driver') {
-            final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
-            app['status'] = decision;
-            return <String, dynamic>{...Map<String, dynamic>.from(raw), 'application': app, 'status': nextUserStatus};
-          }
-          return raw;
-        }).toList();
-      }
-    } else if (kind == 'role') {
+    if (kind == 'role') {
       _roleApps = _roleApps.map((raw) {
         if (raw is Map && raw['userId'].toString() == rawId && raw['role'] == role) {
           final app = Map<String, dynamic>.from((raw['application'] as Map?) ?? {});
@@ -351,14 +314,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
         }
         return raw;
       }).toList();
-      if (role == 'driver') {
-        _driverApps = _driverApps.map((raw) {
-          if (raw is Map && raw['userId'].toString() == rawId) {
-            return <String, dynamic>{...Map<String, dynamic>.from(raw), 'status': decision};
-          }
-          return raw;
-        }).toList();
-      }
     } else if (kind == 'provider') {
       _users = _users.map((raw) {
         if (raw is Map && raw['id'].toString() == rawId) {
@@ -411,7 +366,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     }
 
     final prevUsers = List<dynamic>.from(_users);
-    final prevDriverApps = List<dynamic>.from(_driverApps);
     final prevRoleApps = List<dynamic>.from(_roleApps);
     final prevServiceRequests = List<dynamic>.from(_serviceRequests);
 
@@ -422,9 +376,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
 
     try {
       final kind = item['kind'];
-      if (kind == 'driver') {
-        await AryAdminApi.decideDriverApp(item['rawId'], decision, reason: reason);
-      } else if (kind == 'role') {
+      if (kind == 'role') {
         await AryAdminApi.decideRoleApp(item['rawId'], item['role'], decision, reason: reason);
       } else if (kind == 'provider') {
         await AryAdminApi.updateUserStatus(item['rawId'], decision == 'approved' ? 'active' : 'rejected', reason: reason);
@@ -441,7 +393,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _users = prevUsers;
-          _driverApps = prevDriverApps;
           _roleApps = prevRoleApps;
           _serviceRequests = prevServiceRequests;
         });
@@ -497,8 +448,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
               children: [
                 _buildPulseTab(pendingQueueCount),
                 _buildVerifyTab(),
-                AdminDispatchTab(isActive: _tabIndex == 2),
-                AdminFinanceTab(isActive: _tabIndex == 3, onChanged: () => _loadData(silent: true)),
+                AdminFinanceTab(isActive: _tabIndex == 2, onChanged: () => _loadData(silent: true)),
                 AdminUsersTab(
                   users: _users,
                   onRefresh: _loadData,
@@ -525,7 +475,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                   selectedIcon: const Icon(Icons.verified_user),
                   label: 'Verify',
                 ),
-                const NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map), label: 'Dispatch'),
                 const NavigationDestination(icon: Icon(Icons.account_balance_outlined), selectedIcon: Icon(Icons.account_balance), label: 'Finance'),
                 const NavigationDestination(icon: Icon(Icons.group_outlined), selectedIcon: Icon(Icons.group), label: 'Users'),
               ],
@@ -556,7 +505,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
               const Text('Platform Control & Live Oversight', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900, height: 1.15)),
               const SizedBox(height: 10),
               const Text(
-                'Approve Sri Lanka KYC applicants, monitor live fleet coordinates, verify commission bank slips & arbitrate disputes smoothly on mobile.',
+                'Approve Sri Lanka Provider KYC applicants, review orders & service bookings, verify commission bank slips & arbitrate disputes on mobile.',
                 style: TextStyle(color: Colors.white70, fontSize: 14, height: 1.4),
               ),
               const SizedBox(height: 18),
@@ -573,9 +522,9 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 16),
-        _guestCard(Icons.verified_user_outlined, 'KYC & Partner Approvals', 'Review Provider NICs, NSN numbers, Driver applications & service upgrades in 1 tap.'),
+        _guestCard(Icons.verified_user_outlined, 'KYC & Provider Approvals', 'Review Provider NICs, NSN numbers & service requests in 1 tap.'),
         const SizedBox(height: 10),
-        _guestCard(Icons.map_outlined, 'Live OpenStreetMap Fleet Radar', 'Inspect live driver GPS coordinates and trip queues in real time.'),
+        _guestCard(Icons.receipt_long_outlined, 'Bookings & Mart Oversight', 'Monitor service bookings, Mart orders & customer resolutions in real time.'),
         const SizedBox(height: 10),
         _guestCard(Icons.account_balance_outlined, 'Cash Ledger & Remittances', 'Reconcile cash commissions, CEFT payouts & booking disputes cleanly.'),
       ],
@@ -609,12 +558,11 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
     final financials = _executive['financials'] is Map
         ? Map<String, dynamic>.from(_executive['financials'] as Map)
         : <String, dynamic>{};
-    final ops = _executive['operations'] is Map
-        ? Map<String, dynamic>.from(_executive['operations'] as Map)
-        : <String, dynamic>{};
-    final counts = _executive['users'] is Map
-        ? Map<String, dynamic>.from(_executive['users'] as Map)
-        : <String, dynamic>{};
+    final counts = _executive['userCounts'] is Map
+        ? Map<String, dynamic>.from(_executive['userCounts'] as Map)
+        : (_executive['users'] is Map
+            ? Map<String, dynamic>.from(_executive['users'] as Map)
+            : <String, dynamic>{});
 
     return RefreshIndicator(
       onRefresh: _loadData,
@@ -660,9 +608,9 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
             childAspectRatio: 1.55,
             children: [
               _statTile('Pending KYC', '$pendingKycCount', Icons.verified_user_outlined, kAdminRose, onTap: () => setState(() => _tabIndex = 1)),
-              _statTile('Active Dispatches', '${ops['activeDispatches'] ?? 0}', Icons.local_taxi_outlined, kAdminEmerald, onTap: () => setState(() => _tabIndex = 2)),
-              _statTile('Open Disputes', '${ops['activeDisputes'] ?? 0}', Icons.gavel_outlined, const Color(0xFFB45309), onTap: () => setState(() => _tabIndex = 3)),
-              _statTile('Total Accounts', '${_users.length}', Icons.group_outlined, const Color(0xFF0369A1), onTap: () => setState(() => _tabIndex = 4)),
+              _statTile('Service Bookings', '${_executive['totalBookings'] ?? 0}', Icons.handyman_outlined, kAdminEmerald, onTap: () => setState(() => _tabIndex = 2)),
+              _statTile('Open Disputes', '${_executive['activeDisputes'] ?? 0}', Icons.gavel_outlined, const Color(0xFFB45309), onTap: () => setState(() => _tabIndex = 2)),
+              _statTile('Total Accounts', '${_users.length}', Icons.group_outlined, const Color(0xFF0369A1), onTap: () => setState(() => _tabIndex = 3)),
             ],
           ),
           const SizedBox(height: 16),
@@ -674,7 +622,6 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
               children: [
                 _roleMini('Customers', '${counts['customers'] ?? _users.where((u) => u['accountType'] == 'customer').length}'),
                 _roleMini('Providers', '${counts['providers'] ?? _users.where((u) => u['accountType'] == 'provider').length}'),
-                _roleMini('Drivers', '${counts['drivers'] ?? _users.where((u) => u['accountType'] == 'driver').length}'),
               ],
             ),
           ),
@@ -726,7 +673,7 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            children: ['all', 'driver', 'provider', 'service'].map((t) {
+            children: ['all', 'provider', 'service'].map((t) {
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(
@@ -787,6 +734,21 @@ class _AdminShellState extends State<AdminShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 4),
                             Text(item['subtitle'], style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Colors.black87)),
+                            if ((item['proposedNewService']?.toString() ?? '').isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFECFDF5),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: const Color(0xFFA7F3D0)),
+                                ),
+                                child: Text(
+                                  'New Service Proposed: ${item['proposedNewService']}',
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: Color(0xFF065F46)),
+                                ),
+                              ),
+                            ],
                             const SizedBox(height: 2),
                             Text('${item['phone']} ${(item['location'] as String).isNotEmpty ? '• ${item['location']}' : ''}', style: const TextStyle(fontSize: 12, color: Colors.black54)),
                             if (isPending) ...[

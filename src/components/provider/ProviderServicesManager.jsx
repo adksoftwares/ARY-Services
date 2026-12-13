@@ -25,19 +25,23 @@ function formatLkr(value) {
     : 'Rate not provided';
 }
 
-const categories = [
+const DEFAULT_CATEGORIES = [
   { slug: 'food-shops', name: 'Food Shops & Catering' },
   { slug: 'electrical-repair', name: 'Electrical & Appliances' },
   { slug: 'plumbing', name: 'Plumbing & Water Systems' },
   { slug: 'grocery-products', name: 'Grocery & Essentials' },
-  { slug: 'other-services', name: 'Masonry, Painting & Carpentry' }
+  { slug: 'beauty-personal-care', name: 'Beauty & Personal Care' },
+  { slug: 'online-services', name: 'Online Services' },
+  { slug: 'other-services', name: 'Other Services' }
 ];
 
 export default function ProviderServicesManager() {
   const { currentUser } = useAuth();
   const [data, setData] = useState({ primaryCategory: {}, approvedServices: [], requests: [] });
+  const [categoriesList, setCategoriesList] = useState(DEFAULT_CATEGORIES);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [categorySlug, setCategorySlug] = useState('');
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [serviceName, setServiceName] = useState('');
   const [description, setDescription] = useState('');
   const [baseCharge, setBaseCharge] = useState('');
@@ -100,10 +104,12 @@ export default function ProviderServicesManager() {
     }
 
     const normalizedServiceName = serviceName.trim();
+    const normalizedNewCat = newCategoryName.trim();
     const normalizedDescription = description.trim();
     const parsedBaseCharge = Number(baseCharge);
     if (
       !categorySlug ||
+      (categorySlug === '__new__' && normalizedNewCat.length < 2) ||
       normalizedServiceName.length < 2 || normalizedServiceName.length > 120 ||
       normalizedDescription.length < 10 || normalizedDescription.length > 1000 ||
       !Number.isFinite(parsedBaseCharge) || parsedBaseCharge < 1 || parsedBaseCharge > 10000000
@@ -120,11 +126,18 @@ export default function ProviderServicesManager() {
       const response = await fetch(`${API_BASE}/providers/services`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
-        body: JSON.stringify({ categorySlug, serviceName: normalizedServiceName, description: normalizedDescription, baseCharge: parsedBaseCharge })
+        body: JSON.stringify({
+          categorySlug,
+          ...(categorySlug === '__new__' ? { newCategoryName: normalizedNewCat } : {}),
+          serviceName: normalizedServiceName,
+          description: normalizedDescription,
+          baseCharge: parsedBaseCharge
+        })
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || 'Could not submit service request.');
       setNotice(result.message || 'Service request submitted for Admin compliance review.');
+      setNewCategoryName('');
       setServiceName('');
       setDescription('');
       setIsAddModalOpen(false);
@@ -136,7 +149,18 @@ export default function ProviderServicesManager() {
     }
   }
 
-  const available = categories;
+  useEffect(() => {
+    fetch(`${API_BASE}/service-categories`)
+      .then(res => res.ok ? res.json() : null)
+      .then(catData => {
+        if (Array.isArray(catData?.items) && catData.items.length > 0) {
+          setCategoriesList(catData.items.map(c => ({ slug: c.slug, name: c.name })));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const available = categoriesList;
 
   const primarySlug = data.primaryCategory?.categorySlug || currentUser?.category || '';
   const isFoodShop = primarySlug === 'food-shops' || categorySlug === 'food-shops';
@@ -381,8 +405,27 @@ export default function ProviderServicesManager() {
               {available.map(item => (
                 <option key={item.slug} value={item.slug}>{item.name}</option>
               ))}
+              <option value="__new__">+ Propose a New Service Category</option>
             </select>
           </div>
+
+          {categorySlug === '__new__' && (
+            <div className="provider-form-group">
+              <label className="provider-form-label" htmlFor="provider-new-category-name">
+                New Service Category Name *
+              </label>
+              <input
+                id="provider-new-category-name"
+                required
+                minLength={2}
+                maxLength={80}
+                placeholder="e.g. CCTV Installation, Pest Control, AC Repair"
+                value={newCategoryName}
+                onChange={e => setNewCategoryName(e.target.value)}
+                className="provider-form-input"
+              />
+            </div>
+          )}
 
           <div className="provider-form-group">
             <label className="provider-form-label" htmlFor="provider-service-title">

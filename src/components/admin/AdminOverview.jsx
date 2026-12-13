@@ -19,24 +19,19 @@ import { Card, Badge, Button } from '../../design-system';
 export default function AdminOverview({
   adminUsers = [],
   bookings = [],
-  dispatchSnapshot = { drivers: [], activeJobs: [] },
   cashSummary = {},
   onNavigateTab
 }) {
   const users = Array.isArray(adminUsers) ? adminUsers.filter(user => user && typeof user === 'object') : [];
   const bookingRecords = Array.isArray(bookings) ? bookings.filter(booking => booking && typeof booking === 'object') : [];
-  const dispatch = dispatchSnapshot && typeof dispatchSnapshot === 'object' ? dispatchSnapshot : {};
-  const dispatchDrivers = Array.isArray(dispatch.drivers) ? dispatch.drivers.filter(Boolean) : [];
   const totalUsers = users.length;
   const hasRole = (user, role) => user.accountType === role || (Array.isArray(user.roles) && user.roles.includes(role));
   const customers = users.filter(u => hasRole(u, 'customer')).length;
   const providers = users.filter(u => hasRole(u, 'provider')).length;
-  const drivers = users.filter(u => hasRole(u, 'driver')).length;
   const pendingApprovals = users.filter(u => u.status === 'pending').length;
-  const roleTotal = customers + providers + drivers;
+  const roleTotal = customers + providers;
   const customerShare = roleTotal ? (customers / roleTotal) * 100 : 0;
   const providerShare = roleTotal ? (providers / roleTotal) * 100 : 0;
-  const driverShare = roleTotal ? (drivers / roleTotal) * 100 : 0;
 
   const totalBookings = bookingRecords.length;
   const inProgressBookings = bookingRecords.filter(b => ['accepted', 'in_progress'].includes(b.status)).length;
@@ -96,29 +91,7 @@ export default function AdminOverview({
           </div>
           <div className="admin-kpi-value">{totalUsers}</div>
           <div className="admin-kpi-subtext">
-            <span>{customers} customers · {providers} pros · {drivers} drivers</span>
-          </div>
-        </div>
-
-        {/* Online Drivers */}
-        <div
-          className="admin-kpi-card interactive"
-          onClick={() => onNavigateTab?.('dispatch')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onNavigateTab?.('dispatch'); } }}
-        >
-          <div className="admin-kpi-header">
-            <span className="admin-kpi-label">Broadcasting Drivers</span>
-            <div className="admin-kpi-icon-box green">
-              <Bike size={18} />
-            </div>
-          </div>
-          <div className="admin-kpi-value" style={{ color: '#047857' }}>
-            {Number.isFinite(Number(dispatch.summary?.onlineDrivers)) ? Number(dispatch.summary.onlineDrivers) : dispatchDrivers.length}
-          </div>
-          <div className="admin-kpi-subtext">
-            <span>Driver records currently returned by dispatch</span>
+            <span>{customers} customers · {providers} pros</span>
           </div>
         </div>
 
@@ -328,12 +301,6 @@ export default function AdminOverview({
                 strokeDasharray={`${providerShare} ${100 - providerShare}`}
                 strokeDashoffset={-customerShare}
               />
-              <circle
-                cx="21" cy="21" r="15.91549430918954"
-                fill="transparent" stroke="#059669" strokeWidth="5"
-                strokeDasharray={`${driverShare} ${100 - driverShare}`}
-                strokeDashoffset={-(customerShare + providerShare)}
-              />
             </svg>
 
             {/* Legend */}
@@ -345,10 +312,6 @@ export default function AdminOverview({
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#d18b54' }} />
                 <span>Providers: <b>{providers}</b></span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ width: 10, height: 10, borderRadius: '50%', background: '#059669' }} />
-                <span>Drivers: <b>{drivers}</b></span>
               </div>
               {pendingApprovals > 0 && (
                 <div style={{ marginTop: 4 }}>
@@ -444,33 +407,6 @@ export default function AdminOverview({
             <div>
               <b style={{ fontSize: '0.88rem', color: 'var(--color-text, #0f172a)', display: 'block' }}>Manual Payout Management</b>
               <span style={{ fontSize: '0.74rem', color: 'var(--color-neutral-500, #64748b)' }}>Review payout requests and records</span>
-            </div>
-          </div>
-          <ArrowRight size={16} color="#94a3b8" />
-        </div>
-
-        <div
-          onClick={() => onNavigateTab?.('dispatch')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onNavigateTab?.('dispatch'); } }}
-          style={{
-            padding: '16px',
-            background: 'var(--color-surface, #ffffff)',
-            border: '1px solid var(--color-border-subtle, #e2e8f0)',
-            borderRadius: 'var(--radius-md, 10px)',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            transition: 'all 0.15s ease'
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Radio size={20} color="#059669" />
-            <div>
-              <b style={{ fontSize: '0.88rem', color: 'var(--color-text, #0f172a)', display: 'block' }}>Driver Dispatch</b>
-              <span style={{ fontSize: '0.74rem', color: 'var(--color-neutral-500, #64748b)' }}>Review available dispatch information</span>
             </div>
           </div>
           <ArrowRight size={16} color="#94a3b8" />

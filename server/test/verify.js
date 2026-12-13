@@ -330,6 +330,12 @@ try {
   console.log('✓ POST /api/auth/login for Super Admin passed');
 
   // Provider Registration
+  const getShieldToken = async () => {
+    const chRes = await fetch(`${API_URL}/auth/shield/challenge`);
+    const chData = await chRes.json();
+    return chData.token;
+  };
+
   const providerPhone = '0778' + Date.now().toString().slice(-6);
   const regProvRes = await fetch(`${API_URL}/auth/register`, {
     method: 'POST',
@@ -346,7 +352,8 @@ try {
       nsnNumber: 'NSN-TEST-1001',
       operatingMode: 'shop',
       nicNumber: '199512345678',
-      location: 'Bambalapitiya, Colombo'
+      location: 'Bambalapitiya, Colombo',
+      shieldToken: await getShieldToken()
     })
   });
   const regProvData = await regProvRes.json();
@@ -627,7 +634,8 @@ try {
       nsnNumber: 'NSN-ROGUE-001',
       operatingMode: 'mobile',
       location: 'Negombo, Sri Lanka',
-      nicNumber: '199512345678'
+      nicNumber: '199512345678',
+      shieldToken: await getShieldToken()
     })
   });
   const rogueData = await rogueRegRes.json();
@@ -681,7 +689,8 @@ try {
       fullName: 'Escrow Test Customer',
       phone: '0778882233',
       accountType: 'customer',
-      password: 'customerpass'
+      password: 'customerpass',
+      shieldToken: await getShieldToken()
     })
   });
   const escrowCustomer = await escrowCustomerRes.json();
@@ -717,7 +726,8 @@ try {
       nsnNumber: 'NSN-INVALID-001',
       operatingMode: 'shop',
       location: 'Negombo, Sri Lanka',
-      nicNumber: '12345-invalid'
+      nicNumber: '12345-invalid',
+      shieldToken: await getShieldToken()
     })
   });
   assert.equal(invalidNicRes.status, 400, 'Invalid NIC format must be rejected');
@@ -734,7 +744,8 @@ try {
       nsnNumber: 'NSN-VALID-001',
       operatingMode: 'shop',
       location: 'Negombo, Sri Lanka',
-      nicNumber: '951234567V'
+      nicNumber: '951234567V',
+      shieldToken: await getShieldToken()
     })
   });
   assert.equal(validNicRes.status, 200, 'Valid 9-digit+V Sri Lankan NIC must be accepted');

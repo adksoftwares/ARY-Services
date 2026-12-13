@@ -103,8 +103,7 @@ function ProviderWorkspace() {
       'booking:reschedule_requested': refresh,
       'booking:reschedule_decided': refresh,
       'grocery:order_created': refresh,
-      'grocery:order_updated': refresh,
-      'driver:job_updated': refresh
+      'grocery:order_updated': refresh
     });
   }, [currentUser, fetchBookings]);
 

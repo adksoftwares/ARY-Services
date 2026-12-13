@@ -82,10 +82,39 @@ function AdminPortal() {
     }
   }, [currentUser?.token, currentUser?.accountType]);
 
+  const fetchAdminCategories = useCallback(async () => {
+    if (!currentUser?.token || currentUser.accountType !== 'admin') return;
+    try {
+      const res = await fetch(`${API_BASE}/admin/service-categories`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` }
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        setServices(data.items);
+      }
+    } catch {}
+  }, [currentUser?.token, currentUser?.accountType]);
+
+  const updateAdminServices = useCallback((nextOrUpdater) => {
+    setServices(prev => {
+      const nextList = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev) : nextOrUpdater;
+      if (currentUser?.token && Array.isArray(nextList)) {
+        fetch(`${API_BASE}/admin/service-categories`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+          body: JSON.stringify({ items: nextList })
+        }).catch(() => {});
+      }
+      return nextList;
+    });
+  }, [currentUser?.token]);
+
   useEffect(() => {
     fetchAdminUsers();
+    fetchAdminCategories();
     return () => { usersRequestRef.current += 1; };
-  }, [fetchAdminUsers]);
+  }, [fetchAdminUsers, fetchAdminCategories]);
 
   return (
     <div className="admin-app-shell ary-app-root ary-admin-root">
@@ -95,7 +124,7 @@ function AdminPortal() {
           adminUsers={adminUsers}
           setAdminUsers={setAdminUsers}
           services={services}
-          setServices={setServices}
+          setServices={updateAdminServices}
           isLoadingUsers={isLoadingUsers}
           fetchAdminUsers={fetchAdminUsers}
           onNotice={setNotice}
@@ -134,7 +163,7 @@ function AdminPortal() {
                 Super Administrator Workspace
               </h1>
               <p className="admin-guest-subtitle">
-                Authorized master access for platform security, KYC identity approvals, customer disputes, live GPS dispatches, and financial settlements.
+                Authorized master access for platform security, KYC identity approvals, customer disputes, and financial settlements.
               </p>
 
               <div className="admin-guest-features">
@@ -144,7 +173,7 @@ function AdminPortal() {
                   </div>
                   <div>
                     <div className="admin-guest-feature-title">KYC & Identity Verification</div>
-                    <p className="admin-guest-feature-desc">Audit citizen NIC documents, driver vehicle revenue licenses, and trade certificates with tamper-proof logs.</p>
+                    <p className="admin-guest-feature-desc">Audit citizen NIC documents and trade certificates with tamper-proof logs.</p>
                   </div>
                 </div>
 
@@ -153,8 +182,8 @@ function AdminPortal() {
                     <Radio size={18} />
                   </div>
                   <div>
-                    <div className="admin-guest-feature-title">Live Dispatch & Dispute Oversight</div>
-                    <p className="admin-guest-feature-desc">Monitor real-time ride-hailing trips and grocery deliveries, resolve booking escalations, and reassign jobs.</p>
+                    <div className="admin-guest-feature-title">Order &amp; Dispute Oversight</div>
+                    <p className="admin-guest-feature-desc">Monitor service bookings and Mart orders, resolve customer escalations, and track completions.</p>
                   </div>
                 </div>
 

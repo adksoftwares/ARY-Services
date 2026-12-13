@@ -17,6 +17,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { API_BASE } from '../../config.js';
 import { getFriendlyErrorMessage } from '../../utils/errorMessage';
 import AddressAutocompleteField from './AddressAutocompleteField';
 
@@ -50,21 +51,43 @@ export default function AuthModal({ onNotice, portal = null }) {
   const [regPassword, setRegPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [regAccountType, setRegAccountType] = useState(() => (
-    currentPortal === 'driver' ? 'driver' : currentPortal === 'provider' ? 'provider' : 'customer'
+    currentPortal === 'provider' ? 'provider' : 'customer'
   ));
   const [regCategory, setRegCategory] = useState('electrical-repair');
+  const [regNewServiceName, setRegNewServiceName] = useState('');
+  const [regNewServiceDesc, setRegNewServiceDesc] = useState('');
+  const [availableCategories, setAvailableCategories] = useState([
+    { slug: 'electrical-repair', name: 'Electrical Repair' },
+    { slug: 'plumbing', name: 'Plumbing' },
+    { slug: 'food-shops', name: 'Food Shops & Groceries' },
+    { slug: 'grocery-products', name: 'Grocery Products / Mini Mart' },
+    { slug: 'other-services', name: 'Other Services (AC, Cleaning, Carpentry)' },
+    { slug: 'beauty-personal-care', name: 'Beauty & Personal Care (Salon, Spa, Grooming)' },
+    { slug: 'online-services', name: 'Online Services (Design, IT, Digital Support)' }
+  ]);
   const [regNsnNumber, setRegNsnNumber] = useState('');
   const [regOperatingMode, setRegOperatingMode] = useState('mobile');
   const [regNicNumber, setRegNicNumber] = useState('');
   const [regNicDoc, setRegNicDoc] = useState('');
   const [regTradeCert, setRegTradeCert] = useState('');
-  const [regDriverServices, setRegDriverServices] = useState(['food_delivery']);
+
+  // Load dynamic approved service categories when modal opens for providers
+  useEffect(() => {
+    if (!isAuthModalOpen || regAccountType !== 'provider') return undefined;
+    let cancelled = false;
+    fetch(`${API_BASE}/service-categories`)
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (cancelled || !Array.isArray(data?.items) || data.items.length === 0) return;
+        setAvailableCategories(data.items.map(item => ({ slug: item.slug, name: item.name })));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isAuthModalOpen, regAccountType]);
 
   // Sync regAccountType with the currentPortal
   useEffect(() => {
-    if (currentPortal === 'driver') {
-      setRegAccountType('driver');
-    } else if (currentPortal === 'provider') {
+    if (currentPortal === 'provider') {
       setRegAccountType('provider');
     } else if (currentPortal === 'admin') {
       setAuthMode('login');
@@ -192,13 +215,20 @@ export default function AuthModal({ onNotice, portal = null }) {
       setIsSubmitting(false);
       return;
     }
-    if (regAccountType === 'driver' && regDriverServices.length === 0) {
-      setAuthError('Choose Passenger Ride, Shop & Grocery Delivery, Parcel Courier, or any combination.');
+    if (regPassword.length < 8) {
+      setAuthError('Password must be at least 8 characters long.');
+      setIsSubmitting(false);
+      return;
+    }
+    if (regAccountType === 'provider' && regCategory === '__new__' && regNewServiceName.trim().length < 2) {
+      setAuthError('Enter the name of the new service you are proposing.');
       setIsSubmitting(false);
       return;
     }
 
     try {
+      const selectedCatObj = availableCategories.find(c => c.slug === regCategory);
+      const cleanProposed = regNewServiceName.trim();
       const payload = {
         fullName: regFullName.trim(),
         phone: regPhone.trim(),
@@ -208,30 +238,26 @@ export default function AuthModal({ onNotice, portal = null }) {
         lng: regCoords?.lng,
         password: regPassword,
         accountType: regAccountType,
-        driverServices: regAccountType === 'driver' ? regDriverServices : [],
         category: regAccountType === 'provider' ? regCategory : null,
-        categoryName: regAccountType === 'provider' ? (
-          regCategory === 'electrical-repair' ? 'Electrical Repair' :
-          regCategory === 'plumbing' ? 'Plumbing' :
-          regCategory === 'food-shops' ? 'Food Shops' :
-          regCategory === 'grocery-products' ? 'Grocery Products / Mini Mart' :
-          regCategory === 'beauty-personal-care' ? 'Beauty & Personal Care' :
-          regCategory === 'online-services' ? 'Online Services' : 'Other Services'
-        ) : null,
+        categoryName: regAccountType === 'provider'
+          ? (regCategory === '__new__' ? cleanProposed : (selectedCatObj?.name || 'General Services'))
+          : null,
+        proposedServiceName: regAccountType === 'provider' && cleanProposed ? cleanProposed : null,
+        proposedServiceDescription: regAccountType === 'provider' && regNewServiceDesc.trim() ? regNewServiceDesc.trim() : null,
         baseCharge: null,
         nsnNumber: regAccountType === 'provider' && regNsnNumber.trim() ? regNsnNumber.trim() : null,
         operatingMode: regAccountType === 'provider' ? regOperatingMode : null,
-        nicNumber: ['provider', 'driver'].includes(regAccountType) ? regNicNumber.trim() : null,
-        nicDocument: ['provider', 'driver'].includes(regAccountType) ? regNicDoc : null,
-        tradeCertificate: ['provider', 'driver'].includes(regAccountType) ? regTradeCert : null
+        nicNumber: regAccountType === 'provider' ? regNicNumber.trim() : null,
+        nicDocument: regAccountType === 'provider' ? regNicDoc : null,
+        tradeCertificate: regAccountType === 'provider' ? regTradeCert : null
       };
 
       const data = await register(payload);
       closeAuthModal();
       resetForms();
 
-      if (['provider', 'driver'].includes(regAccountType)) {
-        if (onNotice) onNotice(regAccountType === 'driver' ? 'Driver account created! Submit your selected driver services for Admin approval before accepting jobs.' : 'Provider application submitted! Your account is pending Admin approval before activation.');
+      if (regAccountType === 'provider') {
+        if (onNotice) onNotice('Provider application submitted! Your account is pending Admin approval before activation.');
       } else {
         if (onNotice && data.user) {
           onNotice(`Welcome, ${data.user.fullName}! Registered successfully.`);
@@ -253,13 +279,14 @@ export default function AuthModal({ onNotice, portal = null }) {
     setRegLocation('');
     setRegCoords(null);
     setRegPassword('');
-    setRegAccountType(currentPortal === 'driver' ? 'driver' : currentPortal === 'provider' ? 'provider' : 'customer');
+    setRegAccountType(currentPortal === 'provider' ? 'provider' : 'customer');
+    setRegNewServiceName('');
+    setRegNewServiceDesc('');
     setRegNicNumber('');
     setRegNsnNumber('');
     setRegOperatingMode('mobile');
     setRegNicDoc('');
     setRegTradeCert('');
-    setRegDriverServices(['food_delivery']);
   }
 
   return (
@@ -276,26 +303,20 @@ export default function AuthModal({ onNotice, portal = null }) {
             <h3>
               {currentPortal === 'admin'
                 ? 'Super Admin Control Center'
-                : currentPortal === 'driver'
-                  ? (authMode === 'login' ? 'Sign In to ARY Driver' : 'Register as ARY Driver')
-                  : currentPortal === 'provider'
-                    ? (authMode === 'login' ? 'Sign In to ARY Provider' : 'Register as ARY Service Partner')
-                    : (authMode === 'login' ? 'Sign In to ARY Services' : 'Create Customer Account')}
+                : currentPortal === 'provider'
+                  ? (authMode === 'login' ? 'Sign In to ARY Provider' : 'Register as ARY Service Partner')
+                  : (authMode === 'login' ? 'Sign In to ARY Services' : 'Create Customer Account')}
             </h3>
             <p>
               {currentPortal === 'admin'
                 ? 'Restricted Master Console: Super Admin credentials required.'
-                : currentPortal === 'driver'
+                : currentPortal === 'provider'
                   ? (authMode === 'login'
-                    ? 'Enter your driver phone or email to open your dispatch cockpit.'
-                    : 'Register your vehicle and license for mobility & courier dispatch.')
-                  : currentPortal === 'provider'
-                    ? (authMode === 'login'
-                      ? 'Enter your partner credentials to manage bookings & inventory.'
-                      : 'Join the verified merchant & professional services network.')
-                    : (authMode === 'login'
-                      ? 'Enter your mobile number or email to access services & shopping.'
-                      : 'Sign up to book home repairs, rides and order fresh groceries.')}
+                    ? 'Enter your partner credentials to manage bookings & inventory.'
+                    : 'Join the verified merchant & professional services network.')
+                  : (authMode === 'login'
+                    ? 'Enter your mobile number or email to access services & shopping.'
+                    : 'Sign up to book home repairs and order fresh groceries.')}
             </p>
           </div>
           <button className="modal-close" onClick={closeAuthModal} aria-label="Close modal">
@@ -320,7 +341,7 @@ export default function AuthModal({ onNotice, portal = null }) {
               onClick={() => { setAuthMode('register'); setAuthError(''); }}
               style={{ padding: '8px 4px', fontSize: '13px' }}
             >
-              {currentPortal === 'driver' ? 'Driver Sign Up' : currentPortal === 'provider' ? 'Partner Sign Up' : 'Create Account'}
+              {currentPortal === 'provider' ? 'Partner Sign Up' : 'Create Account'}
             </button>
           </div>
         ) : (
@@ -436,7 +457,7 @@ export default function AuthModal({ onNotice, portal = null }) {
                         padding: 0
                       }}
                     >
-                      {currentPortal === 'driver' ? 'Register as ARY Driver' : currentPortal === 'provider' ? 'Register as Service Partner' : 'Create Customer Account'}
+                      {currentPortal === 'provider' ? 'Register as Service Partner' : 'Create Customer Account'}
                     </button>
                   </div>
                 </div>
@@ -483,11 +504,11 @@ export default function AuthModal({ onNotice, portal = null }) {
                   <div className="password-input-wrapper">
                     <input
                       required
-                      minLength={6}
+                      minLength={8}
                       type={showRegPassword ? 'text' : 'password'}
                       value={regPassword}
                       onChange={e => setRegPassword(e.target.value)}
-                      placeholder="Create a password (min. 6 characters)"
+                      placeholder="Create a password (min. 8 characters)"
                     autoComplete="new-password"
                     />
                     <button
@@ -599,31 +620,53 @@ export default function AuthModal({ onNotice, portal = null }) {
                   />
                 </div>
 
-                {regAccountType === 'provider' && <label>
-                  <span>Primary Service Category *</span>
-                  <select
-                    value={regCategory}
-                    onChange={e => setRegCategory(e.target.value)}
-                    style={{
-                      width: '100%',
-                      padding: '11px',
-                      borderRadius: '8px',
-                      border: '1px solid #dce2d9',
-                      background: 'white',
-                      fontSize: '13px',
-                      color: '#20332d',
-                      outline: 'none'
-                    }}
-                  >
-                    <option value="electrical-repair">Electrical Repair</option>
-                    <option value="plumbing">Plumbing</option>
-                    <option value="food-shops">Food Shops & Groceries</option>
-                    <option value="grocery-products">Grocery Products / Mini Mart</option>
-                    <option value="other-services">Other Services (AC, Cleaning, Carpentry)</option>
-                    <option value="beauty-personal-care">Beauty & Personal Care (Salon, Spa, Grooming)</option>
-                    <option value="online-services">Online Services (Design, IT, Digital Support)</option>
-                  </select>
-                </label>}
+                {regAccountType === 'provider' && <>
+                  <label>
+                    <span>Primary Service Category *</span>
+                    <select
+                      value={regCategory}
+                      onChange={e => setRegCategory(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '11px',
+                        borderRadius: '8px',
+                        border: '1px solid #dce2d9',
+                        background: 'white',
+                        fontSize: '13px',
+                        color: '#20332d',
+                        outline: 'none'
+                      }}
+                    >
+                      {availableCategories.map(cat => (
+                        <option key={cat.slug} value={cat.slug}>{cat.name}</option>
+                      ))}
+                      <option value="__new__">+ Propose a New Service / Category</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    <span>{regCategory === '__new__' ? 'New Service / Category Name *' : 'Propose an Additional New Service (Optional)'}</span>
+                    <input
+                      type="text"
+                      required={regCategory === '__new__'}
+                      value={regNewServiceName}
+                      onChange={e => setRegNewServiceName(e.target.value)}
+                      placeholder={regCategory === '__new__' ? 'e.g. CCTV Installation, Pest Control, Tailoring' : 'Optional — e.g. Solar Repair, Car Wash'}
+                    />
+                  </label>
+
+                  {(regCategory === '__new__' || regNewServiceName.trim().length > 0) && (
+                    <label>
+                      <span>New Service Description (Optional)</span>
+                      <input
+                        type="text"
+                        value={regNewServiceDesc}
+                        onChange={e => setRegNewServiceDesc(e.target.value)}
+                        placeholder="Short summary shown to customers after Admin approval"
+                      />
+                    </label>
+                  )}
+                </>}
 
                 {regAccountType === 'provider' && <>
                   <label>
@@ -666,12 +709,6 @@ export default function AuthModal({ onNotice, portal = null }) {
                         : 'service you offer in Services & Rates.'}
                   </div>
                 )}
-
-                {regAccountType === 'driver' && <section style={{background:'#f0f7f3',border:'1px solid #cfe3d6',borderRadius:10,padding:12,margin:'8px 0 12px',color:'#174d3d'}}>
-                  <b style={{fontSize:13,color: '#174d3d'}}>Choose your driver services *</b>
-                  <p style={{fontSize:12,color:'#647268',margin:'5px 0 10px'}}>Register for one service or both using a single Driver Account.</p>
-                  {[["ride","Passenger Ride Service"],["food_delivery","Shop & Grocery Delivery Service"],["parcel_delivery","Express Parcel Courier Service"]].map(([value,label]) => <label key={value} style={{display:'flex',alignItems:'center',gap:8,margin:'8px 0',fontSize:13}}><input type="checkbox" checked={regDriverServices.includes(value)} onChange={e=>setRegDriverServices(prev=>e.target.checked?[...prev,value]:prev.filter(x=>x!==value))}/>{label}</label>)}
-                </section>}
 
                 {/* Sri Lankan KYC Verification */}
                 <div style={{
@@ -747,10 +784,11 @@ export default function AuthModal({ onNotice, portal = null }) {
                   <div className="password-input-wrapper">
                     <input
                       required
+                      minLength={8}
                       type={showRegPassword ? 'text' : 'password'}
                       value={regPassword}
                       onChange={e => setRegPassword(e.target.value)}
-                      placeholder={regAccountType === 'driver' ? 'Create your driver password (min 6 characters)' : 'Create your provider password (min 6 characters)'}
+                      placeholder="Create your provider password (min 8 characters)"
                     />
                     <button
                       type="button"
@@ -764,7 +802,7 @@ export default function AuthModal({ onNotice, portal = null }) {
                 </label>
 
                 <div className="provider-helper-note">
-                  ℹ️ {regAccountType === 'driver' ? 'Driver accounts require Super Admin approval before activation.' : 'Provider accounts require Super Admin approval before activation.'}
+                  ℹ️ Provider accounts require Super Admin approval before activation.
                 </div>
 
                 {authError && <div className="auth-error-msg" style={{ marginBottom: 12 }}>{authError}</div>}
@@ -781,7 +819,7 @@ export default function AuthModal({ onNotice, portal = null }) {
                     boxShadow: '0 4px 14px rgba(0, 0, 0, 0.4)'
                   }}
                 >
-                  {isSubmitting ? 'Submitting Registration...' : (regAccountType === 'driver' ? 'Register as Driver' : 'Register as Service Provider')} <ArrowRight size={18} />
+                  {isSubmitting ? 'Submitting Registration...' : 'Register as Service Provider'} <ArrowRight size={18} />
                 </button>
 
                 <div style={{

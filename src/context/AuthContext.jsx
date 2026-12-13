@@ -4,12 +4,26 @@ import { getFriendlyErrorMessage } from '../utils/errorMessage.js';
 
 const AuthContext = createContext(null);
 
+function isJwtExpired(token) {
+  if (!token || typeof token !== 'string') return false;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(base64));
+    if (typeof json?.exp === 'number' && json.exp <= Date.now()) return true;
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function getStoredUser(key) {
   try {
     const saved = localStorage.getItem(key);
     if (!saved) return null;
     const u = JSON.parse(saved);
-    if (u && (u.status === 'rejected' || u.status === 'suspended')) {
+    if (!u || u.status === 'rejected' || u.status === 'suspended' || (u.token && isJwtExpired(u.token))) {
       localStorage.removeItem(key);
       return null;
     }
@@ -21,7 +35,6 @@ function getStoredUser(key) {
 
 function resolvePortalFromPath(pathname = '') {
   if (pathname.includes('/admin') || pathname.endsWith('admin.html')) return 'admin';
-  if (pathname.includes('/driver') || pathname.endsWith('driver.html')) return 'driver';
   if (pathname.includes('/provider') || pathname.endsWith('provider.html')) return 'provider';
   return 'customer';
 }
@@ -54,12 +67,11 @@ export function AuthProvider({ children, defaultPortal = null }) {
 
   const activePortal = useMemo(() => defaultPortal || resolvePortalFromPath(currentPath), [defaultPortal, currentPath]);
 
-  // 2. Dedicated Sessions for Customer, Partner Pro, Driver & Super Admin (100% Isolated)
+  // 2. Dedicated Sessions for Customer, Partner Pro & Super Admin (100% Isolated)
   const [sessions, setSessions] = useState(() => {
     return {
       customer: getStoredUser('ary_user_customer'),
       provider: getStoredUser('ary_user_provider'),
-      driver: getStoredUser('ary_user_driver'),
       admin: getStoredUser('ary_user_admin')
     };
   });
@@ -71,7 +83,6 @@ export function AuthProvider({ children, defaultPortal = null }) {
     if (!directUser) return null;
 
     if (activePortal === 'customer' && directUser.accountType === 'customer') return directUser;
-    if (activePortal === 'driver' && directUser.accountType === 'driver') return directUser;
     if (activePortal === 'provider' && directUser.accountType === 'provider') return directUser;
     if (activePortal === 'admin' && directUser.accountType === 'admin') return directUser;
 
@@ -81,7 +92,6 @@ export function AuthProvider({ children, defaultPortal = null }) {
   const [role, setRole] = useState(() => {
     if (currentUser) {
       if (currentUser.accountType === 'provider') return 'Provider';
-      if (currentUser.accountType === 'driver') return 'Driver';
       if (currentUser.accountType === 'admin') return 'Admin';
       return 'Customer';
     }
@@ -91,11 +101,10 @@ export function AuthProvider({ children, defaultPortal = null }) {
   useEffect(() => {
     if (currentUser) {
       if (currentUser.accountType === 'provider') setRole('Provider');
-      else if (currentUser.accountType === 'driver') setRole('Driver');
       else if (currentUser.accountType === 'admin') setRole('Admin');
       else setRole('Customer');
     } else {
-      setRole(activePortal === 'admin' ? 'Admin' : activePortal === 'driver' ? 'Driver' : activePortal === 'provider' ? 'Provider' : 'Customer');
+      setRole(activePortal === 'admin' ? 'Admin' : activePortal === 'provider' ? 'Provider' : 'Customer');
     }
   }, [currentUser, activePortal]);
 
@@ -109,7 +118,7 @@ export function AuthProvider({ children, defaultPortal = null }) {
     function syncSharedSession(event) {
       if (!event.key || !event.key.startsWith('ary_user_')) return;
       const portal = event.key.replace('ary_user_', '');
-      if (['customer', 'provider', 'driver', 'admin'].includes(portal)) {
+      if (['customer', 'provider', 'admin'].includes(portal)) {
         setSessions(prev => ({
           ...prev,
           [portal]: getStoredUser(event.key)
@@ -124,7 +133,6 @@ export function AuthProvider({ children, defaultPortal = null }) {
     if (!user) return;
     const portal = targetPortal || (
       user.accountType === 'admin' ? 'admin' :
-      user.accountType === 'driver' ? 'driver' :
       user.accountType === 'provider' ? 'provider' : 'customer'
     );
     try {
@@ -186,9 +194,6 @@ export function AuthProvider({ children, defaultPortal = null }) {
   function assertPortalAccountMatch(portal, userType) {
     if (portal === 'customer' && userType !== 'customer') {
       throw new Error(`This app is exclusively for Customers. Your account is registered as a ${userType.toUpperCase()}. Please use the dedicated ARY ${userType.charAt(0).toUpperCase() + userType.slice(1)} App.`);
-    }
-    if (portal === 'driver' && userType !== 'driver') {
-      throw new Error(`This app is exclusively for Drivers. Your account is registered as a ${userType.toUpperCase()}. Please use the dedicated ARY ${userType.charAt(0).toUpperCase() + userType.slice(1)} App.`);
     }
     if (portal === 'provider' && userType !== 'provider') {
       throw new Error(`This app is exclusively for Service Providers. Your account is registered as a ${userType.toUpperCase()}. Please use the dedicated ARY ${userType.charAt(0).toUpperCase() + userType.slice(1)} App.`);
@@ -254,9 +259,23 @@ export function AuthProvider({ children, defaultPortal = null }) {
       throw new Error('Public registration is not permitted for Super Admin accounts.');
     }
 
+    let shieldToken = userData?.shieldToken || null;
+    if (!shieldToken && !userData?.registrationToken) {
+      try {
+        const challengeRes = await fetch(`${API_BASE}/auth/shield/challenge`);
+        if (challengeRes.ok) {
+          const chData = await challengeRes.json();
+          shieldToken = chData.token || null;
+        }
+      } catch (err) {
+        console.warn('Could not fetch security shield challenge token:', err);
+      }
+    }
+
     const payload = {
       ...userData,
-      accountType: portal === 'driver' ? 'driver' : portal === 'provider' ? 'provider' : 'customer'
+      ...(shieldToken ? { shieldToken } : {}),
+      accountType: portal === 'provider' ? 'provider' : 'customer'
     };
 
     const res = await fetch(`${API_BASE}/auth/register`, {
@@ -290,7 +309,7 @@ export function AuthProvider({ children, defaultPortal = null }) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'Could not switch account role.');
     persistUser(data.user, String(nextRole).toLowerCase());
-    setRole(nextRole === 'provider' ? 'Provider' : nextRole === 'driver' ? 'Driver' : 'Customer');
+    setRole(nextRole === 'provider' ? 'Provider' : 'Customer');
     return data.user;
   }
 
@@ -346,7 +365,6 @@ export function AuthProvider({ children, defaultPortal = null }) {
     sessions,
     customerUser: sessions.customer,
     providerUser: sessions.provider,
-    driverUser: sessions.driver,
     adminUser: sessions.admin,
     currentUser,
     token: currentUser?.token,

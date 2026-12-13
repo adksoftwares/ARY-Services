@@ -80,9 +80,9 @@ export default function AdminKycModal({
     }] : []),
     ...(kycDocuments.tradeCertificate ? [{
       id: 'trade_certificate',
-      title: user.accountType === 'driver' ? 'Driving / Professional Licence' : 'Trade Certificate / Qualification',
-      category: user.accountType === 'driver' ? 'Driver Credential' : 'Professional Credential',
-      icon: user.accountType === 'driver' ? Truck : Award,
+      title: 'Trade Certificate / Qualification',
+      category: 'Professional Credential',
+      icon: Award,
       data: kycDocuments.tradeCertificate
     }] : [])
   ];
@@ -117,7 +117,7 @@ export default function AdminKycModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Provider / Driver Document Review"
+      title="Provider Document Review"
       maxWidth="860px"
     >
       <div style={{ padding: '4px 0' }}>

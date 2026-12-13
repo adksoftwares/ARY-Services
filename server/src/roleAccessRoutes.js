@@ -1,6 +1,6 @@
-const ROLE_TYPES = new Set(['customer', 'provider', 'driver']);
-const PROVIDER_CATEGORIES = new Set(['electrical-repair', 'plumbing', 'food-shops', 'grocery-products', 'other-services']);
-const DRIVER_TYPES = new Set(['food_delivery', 'ride', 'parcel_delivery']);
+import { findServiceCategory, slugifyCategoryName } from './serviceCategoryStore.js';
+
+const ROLE_TYPES = new Set(['customer', 'provider']);
 
 function rolesFor(user) {
   return [...new Set([...(user.accountType === 'admin' ? [] : ['customer']), ...(Array.isArray(user.roles) ? user.roles : []), user.accountType].filter(Boolean))];
@@ -19,12 +19,11 @@ function publicUser(user, token, activeRole = user.accountType) {
     status: user.status,
     category: user.category || null,
     categoryName: user.categoryName || null,
-    driverServices: user.driverServices || [],
     token
   };
 }
 
-export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent, recordAdminAudit, syncDriverApplicationsForUser }) {
+export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent, recordAdminAudit, onProviderApproved }) {
   // Return the roles currently approved for this account and the status of pending requests.
   app.get('/api/auth/roles', requireAuth, async (req, res) => {
     const users = await getUsers();
@@ -48,16 +47,17 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
     }
     const token = generateToken({
       id: user.id, fullName: user.fullName, phone: user.phone,
-      email: user.email, accountType: requestedRole
+      email: user.email, accountType: requestedRole,
+      tokenVersion: Number(user.tokenVersion || 0)
     });
     res.json({ user: publicUser(user, token, requestedRole), token, activeRole: requestedRole });
   });
 
-  // A signed-in Customer can request an additional Provider or Driver role without creating a duplicate account.
+  // A signed-in Customer can request an additional Provider role without creating a duplicate account.
   app.post('/api/account/role-applications', requireAuth, async (req, res) => {
     const role = String(req.body?.role || '').toLowerCase();
-    if (!['provider', 'driver'].includes(role)) {
-      return res.status(400).json({ error: 'Only Provider or Driver roles can be requested here.' });
+    if (role !== 'provider') {
+      return res.status(400).json({ error: 'Only Provider roles can be requested here.' });
     }
     const users = await getUsers();
     const current = users.find(item => item.id === req.user.id);
@@ -79,13 +79,17 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
     };
 
     if (role === 'provider') {
-      const category = String(details.category || '');
+      const rawCategory = String(details.category || '');
+      const proposedNewName = String(details.proposedServiceName || details.newServiceName || '').trim().slice(0, 80);
+      const existingCategory = rawCategory && rawCategory !== '__new__' ? await findServiceCategory(rawCategory) : null;
+      const category = rawCategory === '__new__' ? slugifyCategoryName(proposedNewName) : (existingCategory?.slug || '');
+      const categoryName = rawCategory === '__new__' ? proposedNewName : (existingCategory?.name || '');
       const location = String(details.location || current.location || '').trim();
       const nicNumber = String(details.nicNumber || '').trim().toUpperCase();
       const operatingMode = String(details.operatingMode || '').trim();
       const nsnNumber = String(details.nsnNumber || '').trim();
-      if (!PROVIDER_CATEGORIES.has(category) || !location || !nicNumber || !operatingMode) {
-        return res.status(400).json({ error: 'Provider applications require a valid category, business/service address, NIC number and operating mode.' });
+      if (!category || category.length < 2 || !categoryName || !location || !nicNumber || !operatingMode) {
+        return res.status(400).json({ error: 'Provider applications require a valid category or new service name, business/service address, NIC number and operating mode.' });
       }
       if (!/^([0-9]{9}[VX]|[0-9]{12})$/.test(nicNumber)) {
         return res.status(400).json({ error: 'Enter a valid Sri Lankan NIC number.' });
@@ -97,16 +101,14 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
         return res.status(400).json({ error: 'NSN number must be 40 characters or fewer.' });
       }
       application.details = {
-        category, categoryName: String(details.categoryName || category).slice(0, 100),
+        category, categoryName: String(details.categoryName || categoryName).slice(0, 100),
+        proposedServiceName: proposedNewName || null,
+        proposedServiceDescription: String(details.proposedServiceDescription || details.newServiceDescription || '').trim().slice(0, 400) || null,
         location: location.slice(0, 300), nicNumber,
         operatingMode,
         nsnNumber: nsnNumber || null,
         baseCharge: String(details.baseCharge || '').trim().slice(0, 40) || null
       };
-    } else {
-      const driverServices = [...new Set((Array.isArray(details.driverServices) ? details.driverServices : []).map(String).filter(value => DRIVER_TYPES.has(value)))];
-      if (!driverServices.length) return res.status(400).json({ error: 'Select Passenger Ride, Shop & Grocery Delivery, or both.' });
-      application.details = { driverServices };
     }
 
     const updated = await updateUser(current.id, user => {
@@ -125,8 +127,8 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
     const seen = new Set();
 
     for (const user of users) {
-      // 1. Direct provider/driver registrations (pending, approved/active, or rejected)
-      if (['provider', 'driver'].includes(user.accountType) && ['pending', 'active', 'rejected'].includes(user.status)) {
+      // 1. Direct provider registrations (pending, approved/active, or rejected)
+      if (user.accountType === 'provider' && ['pending', 'active', 'rejected'].includes(user.status)) {
         const key = `${user.id}:${user.accountType}`;
         seen.add(key);
         const existingApp = user.roleApplications?.[user.accountType];
@@ -141,8 +143,7 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
             nicNumber: user.nicNumber,
             nsnNumber: user.nsnNumber,
             operatingMode: user.operatingMode,
-            baseCharge: user.baseCharge,
-            driverServices: user.driverServices || []
+            baseCharge: user.baseCharge
           }
         };
         applications.push({
@@ -181,7 +182,7 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
   app.patch('/api/admin/role-applications/:userId/:role', requireAdmin, async (req, res) => {
     const { userId, role } = req.params;
     const decision = String(req.body?.status || '');
-    if (!['approved', 'rejected'].includes(decision) || !['provider', 'driver'].includes(role)) {
+    if (!['approved', 'rejected'].includes(decision) || role !== 'provider') {
       return res.status(400).json({ error: 'Invalid role application decision.' });
     }
 
@@ -198,8 +199,7 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
           nicNumber: user.nicNumber,
           nsnNumber: user.nsnNumber,
           operatingMode: user.operatingMode,
-          baseCharge: user.baseCharge,
-          driverServices: user.driverServices || []
+          baseCharge: user.baseCharge
         }
       };
       const next = {
@@ -213,36 +213,50 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
         user.roles = [...new Set([...rolesFor(user), role])];
         user.status = 'active';
         user.kycStatus = 'verified';
-        if (role === 'provider') {
-          user.accountType = 'provider';
-          user.providerStatus = 'active';
-          if (next.details) {
-            if (next.details.category) user.category = next.details.category;
-            if (next.details.categoryName) user.categoryName = next.details.categoryName;
-            if (next.details.location) user.location = next.details.location;
-            if (next.details.nicNumber) user.nicNumber = next.details.nicNumber;
-            if (next.details.nsnNumber) user.nsnNumber = next.details.nsnNumber;
-            if (next.details.operatingMode) user.operatingMode = next.details.operatingMode;
-            if (next.details.baseCharge) user.baseCharge = next.details.baseCharge;
+        user.accountType = 'provider';
+        user.providerStatus = 'active';
+        if (next.details) {
+          if (next.details.category) user.category = next.details.category;
+          if (next.details.categoryName) user.categoryName = next.details.categoryName;
+          if (next.details.location) user.location = next.details.location;
+          if (next.details.nicNumber) user.nicNumber = next.details.nicNumber;
+          if (next.details.nsnNumber) user.nsnNumber = next.details.nsnNumber;
+          if (next.details.operatingMode) user.operatingMode = next.details.operatingMode;
+          if (next.details.baseCharge) user.baseCharge = next.details.baseCharge;
+        }
+        const proposed = user.proposedNewService || (next.details?.proposedServiceName ? {
+          id: `svc-${Date.now()}`,
+          slug: user.category,
+          name: next.details.proposedServiceName,
+          description: next.details.proposedServiceDescription || ''
+        } : null);
+        if (proposed && proposed.name) {
+          proposed.status = 'approved';
+          proposed.approvedAt = nowIso;
+          user.proposedNewService = proposed;
+          user.approvedServices = Array.isArray(user.approvedServices) ? user.approvedServices : [];
+          const targetSlug = slugifyCategoryName(proposed.slug || proposed.name) || user.category;
+          if (!user.approvedServices.some(s => s.categorySlug === targetSlug && String(s.serviceName || '').toLowerCase() === proposed.name.toLowerCase())) {
+            user.approvedServices.push({
+              id: proposed.id || `svc-${Date.now()}`,
+              categorySlug: targetSlug,
+              categoryName: proposed.name,
+              serviceName: proposed.name,
+              description: proposed.description || `${proposed.name} service by ${user.fullName}`,
+              baseCharge: user.baseCharge || null,
+              approvedAt: nowIso
+            });
           }
-        } else {
-          user.accountType = 'driver';
-          const resolvedServices = (next.details?.driverServices?.length ? next.details.driverServices : user.driverServices) || [];
-          user.driverServices = resolvedServices;
-          user.driverApprovedServices = resolvedServices;
-          user.driverApplicationStatus = 'approved';
-          user.driverReviewedAt = nowIso;
-          user.driverStatus = 'active';
+          if (Array.isArray(user.serviceRequests)) {
+            user.serviceRequests = user.serviceRequests.map(reqItem =>
+              reqItem && reqItem.status === 'pending' && String(reqItem.serviceName || '').toLowerCase() === proposed.name.toLowerCase()
+                ? { ...reqItem, status: 'approved', reviewedAt: nowIso, reviewedBy: req.user.id }
+                : reqItem
+            );
+          }
         }
       } else {
-        if (role === 'provider') {
-          user.providerStatus = 'rejected';
-        } else {
-          user.driverStatus = 'rejected';
-          user.driverApplicationStatus = 'rejected';
-          user.driverApprovedServices = [];
-          user.driverReviewedAt = nowIso;
-        }
+        user.providerStatus = 'rejected';
         if (user.accountType === role) {
           user.status = 'rejected';
           if (reasonText) user.rejectionReason = reasonText.slice(0, 400);
@@ -255,17 +269,11 @@ export function registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUs
       return res.status(404).json({ error: 'User not found.' });
     }
 
-    const postTasks = [
-      recordAdminAudit?.(req, 'role.application_reviewed', 'user', userId, { role, decision, reasonProvided: Boolean(reasonText) })
-    ];
-    if (role === 'driver' && typeof syncDriverApplicationsForUser === 'function') {
-      postTasks.push(syncDriverApplicationsForUser(updated, decision, req.user.id));
+    if (decision === 'approved') {
+      await onProviderApproved?.(updated, req.user.id);
     }
-    await Promise.all(postTasks);
 
-    if (role === 'driver') {
-      broadcastEvent?.('driver:application_reviewed', { userId, role, status: decision });
-    }
+    await recordAdminAudit?.(req, 'role.application_reviewed', 'user', userId, { role, decision, reasonProvided: Boolean(reasonText) });
     broadcastEvent?.('user:role_application_reviewed', { userId, role, status: decision });
     broadcastEvent?.('user:status_changed', { userId, status: updated.status });
     res.json({ status: 'ok', user: publicUser(updated), application: updated.roleApplications[role] });

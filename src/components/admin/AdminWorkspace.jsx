@@ -33,7 +33,6 @@ import AdminCategories from './AdminCategories';
 import AdminDisputes from './AdminDisputes';
 import AdminPayouts from './AdminPayouts';
 import AdminCashPayments from './AdminCashPayments';
-import AdminDispatch from './AdminDispatch';
 import AdminNotifications from './AdminNotifications';
 
 export default function AdminWorkspace({
@@ -57,9 +56,6 @@ export default function AdminWorkspace({
   const [arbitratingId, setArbitratingId] = useState(null);
   const [payoutResult, setPayoutResult] = useState(null);
   const [isSettling, setIsSettling] = useState(false);
-  const [dispatchSnapshot, setDispatchSnapshot] = useState({ drivers: [], activeJobs: [], summary: {} });
-  const [dispatchLoading, setDispatchLoading] = useState(false);
-  const [dispatchError, setDispatchError] = useState('');
   const [auditEvents, setAuditEvents] = useState([]);
   const [cashPayments, setCashPayments] = useState({ records: [], summary: {} });
   const [cashPaymentsLoading, setCashPaymentsLoading] = useState(false);
@@ -97,7 +93,7 @@ export default function AdminWorkspace({
     }
   }, [currentUser, isAdmin]);
 
-  // Cash-only reconciliation across bookings, grocery orders and driver jobs.
+  // Cash-only reconciliation across bookings and Mart orders.
   const fetchCashPayments = useCallback(async () => {
     if (!currentUser?.token || !isAdmin) return;
     setCashPaymentsLoading(true);
@@ -119,40 +115,14 @@ export default function AdminWorkspace({
     }
   }, [currentUser?.token, isAdmin]);
 
-  // 2. Fetch Dispatch Snapshot
-  const fetchDispatchSnapshot = useCallback(async () => {
-    if (!currentUser?.token || !isAdmin) return;
-    setDispatchLoading(true);
-    try {
-      const res = await fetch(`${API_BASE}/admin/driver-dispatch`, {
-        headers: { Authorization: `Bearer ${currentUser.token}` }
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not load dispatch information.');
-      setDispatchSnapshot({
-        drivers: Array.isArray(data.drivers) ? data.drivers.filter(driver => driver && typeof driver === 'object') : [],
-        activeJobs: Array.isArray(data.activeJobs) ? data.activeJobs.filter(job => job && typeof job === 'object') : [],
-        summary: data.summary && typeof data.summary === 'object' ? data.summary : {}
-      });
-      setDispatchError('');
-    } catch (e) {
-      const message = e.message || 'Could not load dispatch information.';
-      setDispatchError(message);
-      console.warn('Could not load dispatch information:', e);
-    } finally {
-      setDispatchLoading(false);
-    }
-  }, [currentUser, isAdmin]);
-
   // Initial load
   useEffect(() => {
     if (isAdmin) {
       fetchAdminUsers?.();
       fetchBookings();
-      fetchDispatchSnapshot();
       fetchCashPayments();
     }
-  }, [isAdmin, fetchAdminUsers, fetchBookings, fetchDispatchSnapshot, fetchCashPayments]);
+  }, [isAdmin, fetchAdminUsers, fetchBookings, fetchCashPayments]);
 
   // Real-time SSE Event Subscription
   useEffect(() => {
@@ -161,23 +131,10 @@ export default function AdminWorkspace({
     const refreshData = () => {
       fetchAdminUsers?.();
       fetchBookings();
-      fetchDispatchSnapshot();
       fetchCashPayments();
     };
 
     return subscribeToAppEvents(currentUser.token, {
-      'driver:application_created': (data) => {
-        refreshData();
-        setAuditEvents(prev => [{
-          id: Date.now(),
-          type: 'kyc',
-          title: 'New Driver Application Received',
-          description: `Applicant: ${data?.driverName || 'Driver'}`,
-          createdAt: new Date().toISOString(),
-          color: 'accent',
-          targetTab: 'applications'
-        }, ...prev]);
-      },
       'user:role_application_created': (data) => {
         refreshData();
         setAuditEvents(prev => [{
@@ -192,11 +149,6 @@ export default function AdminWorkspace({
       },
       'user:registered': () => refreshData(),
       'user:status_changed': () => refreshData(),
-      'driver:location_updated': () => fetchDispatchSnapshot(),
-      'job:dispatched': (data) => {
-        fetchDispatchSnapshot();
-        fetchBookings();
-      },
       'booking:created': (data) => {
         fetchBookings();
         setAuditEvents(prev => [{
@@ -211,7 +163,6 @@ export default function AdminWorkspace({
       },
       'booking:cash_collected': refreshData,
       'grocery:order_updated': refreshData,
-      'driver:job_updated': refreshData,
       'dispute:raised': (data) => {
         fetchBookings();
         setAuditEvents(prev => [{
@@ -225,7 +176,7 @@ export default function AdminWorkspace({
         }, ...prev]);
       }
     });
-  }, [isAdmin, currentUser?.token, fetchAdminUsers, fetchBookings, fetchDispatchSnapshot, fetchCashPayments]);
+  }, [isAdmin, currentUser?.token, fetchAdminUsers, fetchBookings, fetchCashPayments]);
 
   // Action: Update User Status
   async function handleUpdateUserStatus(userId, newStatus, userName, reason = '') {
@@ -247,7 +198,7 @@ export default function AdminWorkspace({
       setAdminUsers(prev => prev.map(u => (u.id === userId ? {
         ...u,
         status: newStatus,
-        ...(newStatus === 'active' && ['provider', 'driver'].includes(u.accountType) ? { kycStatus: 'verified' } : {})
+        ...(newStatus === 'active' && u.accountType === 'provider' ? { kycStatus: 'verified' } : {})
       } : u)));
       fetchAdminUsers?.();
       onNotice?.(newStatus === 'active' ? `Approved: "${userName}" is now active.` : `Status updated to ${newStatus}.`);
@@ -423,7 +374,6 @@ export default function AdminWorkspace({
     { id: 'disputes', label: 'Disputes', icon: Scale, count: disputedCount, badgeType: 'danger' },
     { id: 'payouts', label: 'Manual Payouts', icon: Banknote },
     { id: 'cash_payments', label: 'Cash Payments', icon: Banknote, count: cashPayments.summary?.pendingCount || 0, badgeType: 'warning' },
-    { id: 'dispatch', label: 'Driver Dispatch', icon: Radio, count: dispatchSnapshot.summary?.onlineDrivers ?? dispatchSnapshot.drivers?.length ?? 0, badgeType: 'brand' },
     { id: 'notifications', label: 'System Audit Log', icon: Bell }
   ];
 
@@ -579,10 +529,9 @@ export default function AdminWorkspace({
               onClick={() => {
                 fetchAdminUsers?.();
                 fetchBookings();
-                fetchDispatchSnapshot();
                 fetchCashPayments();
               }}
-              loading={isLoadingUsers || isLoadingBookings || dispatchLoading || cashPaymentsLoading}
+              loading={isLoadingUsers || isLoadingBookings || cashPaymentsLoading}
               title="Refresh Platform Data"
               aria-label="Refresh platform data"
               style={{ color: 'var(--color-text, #1e293b)', border: '1px solid var(--color-border-subtle, #e2e8f0)' }}
@@ -640,17 +589,10 @@ export default function AdminWorkspace({
               <Button size="sm" variant="outline" onClick={fetchCashPayments}>Retry</Button>
             </div>
           )}
-          {(activeTab === 'overview' || activeTab === 'dispatch') && dispatchError && (
-            <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '12px 14px', marginBottom: 14, border: '1px solid #fecaca', borderRadius: 10, background: '#fef2f2', color: '#991b1b' }}>
-              <span>Dispatch data could not be refreshed: {dispatchError}. Previously loaded records may be shown.</span>
-              <Button size="sm" variant="outline" onClick={fetchDispatchSnapshot}>Retry</Button>
-            </div>
-          )}
           {activeTab === 'overview' && (
             <AdminOverview
               adminUsers={adminUsers}
               bookings={allBookings}
-              dispatchSnapshot={dispatchSnapshot}
               cashSummary={cashPayments.summary}
               onNavigateTab={setActiveTab}
             />
@@ -716,14 +658,6 @@ export default function AdminWorkspace({
               payoutResult={payoutResult}
               onRunPayout={handleRunPayoutSettlement}
               isSettling={isSettling}
-            />
-          )}
-
-          {activeTab === 'dispatch' && (
-            <AdminDispatch
-              dispatchSnapshot={dispatchSnapshot}
-              isLoading={dispatchLoading}
-              onRefresh={fetchDispatchSnapshot}
             />
           )}
 

@@ -42,11 +42,5 @@ def clean_data(base_dir="server/data"):
         json.dump([], f, indent=2)
     print("Cleaned reviews.json: reset to []")
 
-    # 7. driver-services.json
-    driver_path = os.path.join(base_dir, "driver-services.json")
-    with open(driver_path, "w", encoding="utf-8") as f:
-        json.dump({"applications": [], "jobs": [], "presence": {}}, f, indent=2)
-    print("Cleaned driver-services.json: reset applications, jobs, presence to empty")
-
 if __name__ == "__main__":
     clean_data()

@@ -56,10 +56,10 @@ function runTest(testFile) {
 try {
   await runTest('test/verify.js');
   await runTest('test/persistentStateFile.js');
-  await runTest('test/mobilityPinSecurity.js');
-  await runTest('test/mobilityFareDistance.js');
   await runTest('test/superAdminCommission.js');
   await runTest('test/dedicatedAccountRoutes.js');
+  await runTest('test/dynamicServiceCategories.js');
+  await runTest('test/securityAuditFixes.js');
   console.log('\n🎉 ALL INTEGRATION TESTS COMPLETED SUCCESSFULLY IN ISOLATED SANDBOX!\n');
 } finally {
   await fs.rm(tempDir, { recursive: true, force: true });

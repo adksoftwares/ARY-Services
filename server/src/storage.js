@@ -153,25 +153,9 @@ export const defaultSeedProviders = process.env.NODE_ENV === 'production' ? [] :
   }
 ];
 
-export const defaultSeedDriver = process.env.NODE_ENV === 'production' ? null : {
-  id: 'user-driver-saman',
-  passwordHash: hashPassword('DriverPass@123'),
-  fullName: 'Express Courier & Rider Saman',
-  phone: '0778887766',
-  email: 'saman.driver@example.local',
-  location: 'Hospital Road, Batticaloa',
-  accountType: 'driver',
-  roles: ['customer', 'driver'],
-  driverServices: ['ride', 'food_delivery', 'parcel_delivery'],
-  status: 'active',
-  isOnline: true,
-  createdAt: '2026-01-01T00:00:00.000Z'
-};
-
 export const defaultUsers = [
   ...(defaultAdminUser ? [defaultAdminUser] : []),
-  ...(process.env.ENABLE_DEMO_SEED === 'true' ? defaultSeedProviders : []),
-  ...(process.env.ENABLE_DEMO_SEED === 'true' && defaultSeedDriver ? [defaultSeedDriver] : [])
+  ...(process.env.ENABLE_DEMO_SEED === 'true' ? defaultSeedProviders : [])
 ];
 
 class AsyncLock {
@@ -353,10 +337,6 @@ export async function getUsers() {
               parsed.push(seedProv);
               needsPersist = true;
             }
-          }
-          if (defaultSeedDriver && !parsed.some(u => u.id === defaultSeedDriver.id)) {
-            parsed.push(defaultSeedDriver);
-            needsPersist = true;
           }
         }
         cachedUsers = parsed;
@@ -1108,8 +1088,6 @@ export async function initPostgresTables(pool) {
     const schemaCheck = await client.query(
       `SELECT
          to_regclass('public.ary_documents') IS NOT NULL AND
-         to_regclass('public.ary_driver_locations') IS NOT NULL AND
-         to_regclass('public.ary_mobility_rides') IS NOT NULL AND
          to_regclass('public.otp_used_challenges') IS NOT NULL AS ready`
     );
     if (schemaCheck.rows[0]?.ready === true) {
@@ -1218,105 +1196,9 @@ export async function initPostgresTables(pool) {
       CREATE INDEX IF NOT EXISTS otp_used_challenges_expires_idx ON otp_used_challenges (expires_at);
       CREATE INDEX IF NOT EXISTS ary_documents_collection_position_idx
         ON ary_documents (collection, position);
-
-      CREATE TABLE IF NOT EXISTS ary_driver_locations (
-        driver_id VARCHAR(120) PRIMARY KEY,
-        online BOOLEAN NOT NULL DEFAULT FALSE,
-        lat DOUBLE PRECISION,
-        lng DOUBLE PRECISION,
-        heading DOUBLE PRECISION NOT NULL DEFAULT 0,
-        speed_kmh DOUBLE PRECISION NOT NULL DEFAULT 0,
-        vehicle_type VARCHAR(30) NOT NULL DEFAULT 'tuk',
-        accuracy_m DOUBLE PRECISION,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS ary_driver_locations_geo_idx
-        ON ary_driver_locations (online, lat, lng);
-
-      CREATE TABLE IF NOT EXISTS ary_mobility_rides (
-        id VARCHAR(120) PRIMARY KEY,
-        customer_id VARCHAR(120) NOT NULL,
-        driver_id VARCHAR(120),
-        service_type VARCHAR(40) NOT NULL,
-        vehicle_type VARCHAR(30) DEFAULT 'tuk',
-        status VARCHAR(40) NOT NULL,
-        pickup_lat DOUBLE PRECISION,
-        pickup_lng DOUBLE PRECISION,
-        destination_lat DOUBLE PRECISION,
-        destination_lng DOUBLE PRECISION,
-        fare_lkr INT,
-        distance_km DOUBLE PRECISION,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS ary_mobility_rides_customer_idx ON ary_mobility_rides (customer_id, created_at DESC);
-      CREATE INDEX IF NOT EXISTS ary_mobility_rides_driver_idx ON ary_mobility_rides (driver_id, status);
     `);
   } finally {
     client.release();
-  }
-}
-
-export async function syncDriverLocationToPostgres(record) {
-  if (!activePostgresPool || !record?.driverId) return;
-  try {
-    await activePostgresPool.query(
-      `INSERT INTO ary_driver_locations (driver_id, online, lat, lng, heading, speed_kmh, vehicle_type, accuracy_m, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
-       ON CONFLICT (driver_id) DO UPDATE SET
-         online = EXCLUDED.online,
-         lat = COALESCE(EXCLUDED.lat, ary_driver_locations.lat),
-         lng = COALESCE(EXCLUDED.lng, ary_driver_locations.lng),
-         heading = EXCLUDED.heading,
-         speed_kmh = EXCLUDED.speed_kmh,
-         vehicle_type = EXCLUDED.vehicle_type,
-         accuracy_m = EXCLUDED.accuracy_m,
-         updated_at = NOW()`,
-      [
-        record.driverId,
-        Boolean(record.online),
-        Number.isFinite(Number(record.lat)) ? Number(record.lat) : null,
-        Number.isFinite(Number(record.lng)) ? Number(record.lng) : null,
-        Number.isFinite(Number(record.heading)) ? Number(record.heading) : 0,
-        Number.isFinite(Number(record.speedKmh)) ? Number(record.speedKmh) : 0,
-        String(record.vehicleType || 'tuk').slice(0, 30),
-        Number.isFinite(Number(record.accuracyM)) ? Number(record.accuracyM) : null
-      ]
-    );
-  } catch {
-    // Telemetry write-through failure must never block live dispatch
-  }
-}
-
-export async function syncMobilityRideToPostgres(job) {
-  if (!activePostgresPool || !job?.id || !job?.customerId) return;
-  try {
-    await activePostgresPool.query(
-      `INSERT INTO ary_mobility_rides (id, customer_id, driver_id, service_type, vehicle_type, status, pickup_lat, pickup_lng, destination_lat, destination_lng, fare_lkr, distance_km, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE($13::timestamptz, NOW()), NOW())
-       ON CONFLICT (id) DO UPDATE SET
-         driver_id = EXCLUDED.driver_id,
-         status = EXCLUDED.status,
-         fare_lkr = COALESCE(EXCLUDED.fare_lkr, ary_mobility_rides.fare_lkr),
-         updated_at = NOW()`,
-      [
-        job.id,
-        job.customerId,
-        job.driverId || null,
-        String(job.serviceType || 'ride').slice(0, 40),
-        String(job.vehicleType || 'tuk').slice(0, 30),
-        String(job.status || 'requested').slice(0, 40),
-        Number.isFinite(Number(job.pickupLat)) ? Number(job.pickupLat) : null,
-        Number.isFinite(Number(job.pickupLng)) ? Number(job.pickupLng) : null,
-        Number.isFinite(Number(job.destinationLat)) ? Number(job.destinationLat) : null,
-        Number.isFinite(Number(job.destinationLng)) ? Number(job.destinationLng) : null,
-        Number.isFinite(Number(job.cashAmount ?? job.estimatedFareLkr)) ? Math.round(Number(job.cashAmount ?? job.estimatedFareLkr)) : null,
-        Number.isFinite(Number(job.distanceKm)) ? Number(job.distanceKm) : null,
-        job.createdAt || null
-      ]
-    );
-  } catch {
-    // Non-fatal sync
   }
 }
 

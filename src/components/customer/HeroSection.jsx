@@ -11,8 +11,6 @@ import {
   ShoppingBag,
   Zap,
   Utensils,
-  Package,
-  Car,
   Star,
   Clock,
   Sparkles,
@@ -37,8 +35,8 @@ export default function HeroSection({
   onSelectCategory,
   onBookProvider,
   popularProviders = [],
+  serviceCategories = [],
   onOpenLocationModal,
-  onOpenRides,
   onOpenGrocery
 }) {
   const { isCustomerLoggedIn, openAuthModal } = useAuth();
@@ -66,91 +64,82 @@ export default function HeroSection({
     ? popularProviders.filter(provider => provider && typeof provider === 'object' && provider.id !== null && provider.id !== undefined)
     : [];
 
-  const CORE_CATEGORIES = [
-    {
-      id: 'electrical-repair',
-      label: 'Electrician',
-      subtitle: 'Wiring & Fans',
-      icon: Zap,
-      slug: 'electrical-repair',
-      theme: 'amber',
-      badge: 'Popular'
-    },
-    {
-      id: 'plumbing',
-      label: 'Plumbing',
-      subtitle: 'Pipes & Taps',
-      icon: Wrench,
-      slug: 'plumbing',
-      theme: 'blue',
-      badge: null
-    },
-    {
-      id: 'ac-repair',
-      label: 'AC & Repairs',
-      subtitle: 'Gas & Service',
-      icon: Sparkles,
-      slug: 'electrical-repair',
-      theme: 'teal',
-      badge: null
-    },
-    {
-      id: 'cleaning',
-      label: 'Cleaning',
-      subtitle: 'Home & Office',
-      icon: CheckCircle2,
-      slug: 'other-services',
-      theme: 'purple',
-      badge: null
-    },
-    {
-      id: 'rides',
-      label: 'Rides & Tuk',
-      subtitle: 'City Travel',
-      icon: Car,
-      slug: 'ride',
-      theme: 'emerald',
-      badge: 'Fast'
-    },
-    {
-      id: 'grocery',
-      label: 'Grocery Mart',
-      subtitle: 'Fresh Mart',
-      icon: ShoppingBag,
-      slug: 'grocery-products',
-      theme: 'coral',
-      badge: null
-    },
-    {
-      id: 'food',
-      label: 'Food Delivery',
-      subtitle: 'Hot Meals',
-      icon: Utensils,
-      slug: 'food',
-      theme: 'orange',
-      badge: null
-    },
-    {
-      id: 'courier',
-      label: 'Express Courier',
-      subtitle: 'Express',
-      icon: Package,
-      slug: 'parcel',
-      theme: 'indigo',
-      badge: null
-    }
-  ];
+  const ICON_META = {
+    'electrical-repair': { icon: Zap, theme: 'amber', badge: 'Popular', subtitle: 'Wiring & Fans' },
+    plumbing: { icon: Wrench, theme: 'blue', badge: null, subtitle: 'Pipes & Taps' },
+    'beauty-personal-care': { icon: Sparkles, theme: 'purple', badge: null, subtitle: 'Salon & Care' },
+    'online-services': { icon: CheckCircle2, theme: 'teal', badge: null, subtitle: 'Digital & IT' },
+    'other-services': { icon: Wrench, theme: 'indigo', badge: null, subtitle: 'Repairs & More' },
+    'grocery-products': { icon: ShoppingBag, theme: 'coral', badge: null, subtitle: 'Fresh Mart' },
+    'food-shops': { icon: Utensils, theme: 'orange', badge: null, subtitle: 'Hot Meals' }
+  };
+  const DYNAMIC_THEMES = ['teal', 'amber', 'blue', 'purple', 'orange'];
+
+  const DYNAMIC_CATEGORIES = Array.isArray(serviceCategories) && serviceCategories.length > 0
+    ? serviceCategories
+        .filter(cat => cat && cat.slug && !['food-shops', 'grocery-products'].includes(cat.slug))
+        .map((cat, idx) => {
+          const meta = ICON_META[cat.slug] || {
+            icon: Sparkles,
+            theme: DYNAMIC_THEMES[idx % DYNAMIC_THEMES.length],
+            badge: cat.isCustom ? 'New' : null,
+            subtitle: null
+          };
+          const count = Number(cat.providerCount);
+          const subtitle = Number.isFinite(count) && count > 0
+            ? `${count} verified pro${count === 1 ? '' : 's'}`
+            : (meta.subtitle || 'Verified Pros');
+          return {
+            id: cat.id || cat.slug,
+            label: cat.name || cat.slug,
+            subtitle,
+            icon: meta.icon,
+            slug: cat.slug,
+            theme: meta.theme,
+            badge: meta.badge
+          };
+        })
+    : [
+        {
+          id: 'electrical-repair',
+          label: 'Electrician',
+          subtitle: 'Wiring & Fans',
+          icon: Zap,
+          slug: 'electrical-repair',
+          theme: 'amber',
+          badge: 'Popular'
+        },
+        {
+          id: 'plumbing',
+          label: 'Plumbing',
+          subtitle: 'Pipes & Taps',
+          icon: Wrench,
+          slug: 'plumbing',
+          theme: 'blue',
+          badge: null
+        },
+        {
+          id: 'beauty-personal-care',
+          label: 'Beauty & Care',
+          subtitle: 'Salon & Grooming',
+          icon: Sparkles,
+          slug: 'beauty-personal-care',
+          theme: 'teal',
+          badge: null
+        },
+        {
+          id: 'other-services',
+          label: 'More Repairs',
+          subtitle: 'AC & Cleaning',
+          icon: CheckCircle2,
+          slug: 'other-services',
+          theme: 'purple',
+          badge: null
+        }
+      ];
 
   function handleCategoryClick(cat) {
-    if (cat.slug === 'ride') {
-      if (onOpenRides) { onOpenRides('mode=ride'); return; }
-      const mobEl = document.getElementById('mobility-section');
-      if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
-    } else if (cat.slug === 'parcel') {
-      if (onOpenRides) { onOpenRides('mode=parcel'); return; }
-    } else if (cat.slug === 'food') {
-      if (onOpenRides) { onOpenRides('mode=food'); return; }
-    } else if (cat.slug === 'grocery-products') {
+    if (cat.slug === 'food' || cat.slug === 'food-shops' || cat.slug === 'grocery-products') {
       if (onOpenGrocery) { onOpenGrocery(); return; }
       const grocEl = document.getElementById('grocery-section');
       if (grocEl) grocEl.scrollIntoView({ behavior: 'smooth' });
@@ -166,7 +155,7 @@ export default function HeroSection({
 
   return (
     <section className="ary-mobile-hub-container" aria-labelledby="hero-main-title">
-      {/* 1. PickMe / Uber Super-App Launcher Hub */}
+      {/* 1. Location Hub */}
       <div className="ary-search-hub-card ary-pickme-home-hub">
         <div className="ary-location-subrow">
           <button
@@ -177,7 +166,7 @@ export default function HeroSection({
           >
             <div className="ary-pulse-dot" />
             <MapPin size={15} className="ary-loc-icon" />
-            <span className="ary-loc-text">{address || 'Set Pickup & Service Area'}</span>
+            <span className="ary-loc-text">{address || 'Set Service & Order Area'}</span>
             <ChevronRight size={14} className="ary-loc-chevron" />
           </button>
           <button
@@ -191,68 +180,25 @@ export default function HeroSection({
             <span>{isLocating ? 'GPS...' : 'GPS'}</span>
           </button>
         </div>
-
-        {/* Big Bold Uber/PickMe "Where to?" Bar */}
-        <button
-          type="button"
-          className="ary-uber-whereto-bar"
-          onClick={() => {
-            if (onOpenRides) { onOpenRides('mode=ride'); return; }
-            const mobEl = document.getElementById('mobility-section');
-            if (mobEl) mobEl.scrollIntoView({ behavior: 'smooth' });
-          }}
-        >
-          <Search size={18} className="ary-whereto-search-icon" />
-          <span className="ary-whereto-label">Where to?</span>
-          <span className="ary-whereto-now-pill">🛺 Book Ride</span>
-        </button>
-
-        {/* Quick Destination Shortcuts straight into Map */}
-        <div className="ary-home-quick-places" aria-label="Quick ride destinations">
-          {['kollupitiya', 'kandy', 'batticaloa', 'galle']
-            .map(key => SRI_LANKA_PRESET_LOCATIONS.find(loc => loc.query === key))
-            .filter(Boolean)
-            .map(loc => (
-              <button
-                key={loc.query}
-                type="button"
-                className="ary-home-place-chip"
-                onClick={() => {
-                  if (onOpenRides) {
-                    const qs = new URLSearchParams({
-                      mode: 'ride',
-                      dest: `${loc.name}, ${loc.city}`,
-                      lat: String(loc.coords.lat),
-                      lng: String(loc.coords.lng)
-                    }).toString();
-                    onOpenRides(qs);
-                  }
-                }}
-              >
-                <MapPin size={12} />
-                <span>{loc.city}</span>
-              </button>
-            ))}
-        </div>
       </div>
 
-      {/* 2. Super-App Primary 4-Tile Strip + Local Service Search */}
+      {/* 2. Primary Marketplace Strip + Local Service Search */}
       <div className="ary-categories-hub">
         <div className="ary-superapp-quad-grid">
-          <button type="button" className="ary-super-tile ride" onClick={() => onOpenRides && onOpenRides('mode=ride')}>
-            <span className="ary-super-emoji" aria-hidden="true">🛺</span>
-            <b>Rides</b>
-            <small>Tuk · Bike · Car</small>
+          <button type="button" className="ary-super-tile services" onClick={() => handleCategoryClick({ slug: 'all', label: 'All Services' })}>
+            <span className="ary-super-emoji" aria-hidden="true">🛠️</span>
+            <b>Services</b>
+            <small>Local Experts</small>
           </button>
-          <button type="button" className="ary-super-tile parcel" onClick={() => onOpenRides && onOpenRides('mode=parcel')}>
-            <span className="ary-super-emoji" aria-hidden="true">📦</span>
-            <b>Courier</b>
-            <small>Same-day parcel</small>
+          <button type="button" className="ary-super-tile repairs" onClick={() => handleCategoryClick({ slug: 'electrical-repair', label: 'Electrician' })}>
+            <span className="ary-super-emoji" aria-hidden="true">⚡</span>
+            <b>Repairs</b>
+            <small>Plumbing & AC</small>
           </button>
-          <button type="button" className="ary-super-tile food" onClick={() => onOpenRides && onOpenRides('mode=food')}>
+          <button type="button" className="ary-super-tile food" onClick={() => onOpenGrocery && onOpenGrocery()}>
             <span className="ary-super-emoji" aria-hidden="true">🍔</span>
-            <b>Food</b>
-            <small>Express delivery</small>
+            <b>Food Shops</b>
+            <small>Order direct</small>
           </button>
           <button type="button" className="ary-super-tile mart" onClick={() => onOpenGrocery && onOpenGrocery()}>
             <span className="ary-super-emoji" aria-hidden="true">🛒</span>
@@ -291,7 +237,7 @@ export default function HeroSection({
         </div>
 
         <div className="ary-native-category-grid">
-          {CORE_CATEGORIES.filter(cat => !['rides', 'food', 'courier', 'grocery'].includes(cat.id)).map(cat => {
+          {DYNAMIC_CATEGORIES.map(cat => {
             const Icon = cat.icon;
             const isMatch = query.toLowerCase().includes(cat.label.toLowerCase());
             return (
@@ -339,7 +285,7 @@ export default function HeroSection({
           </div>
           <div className="ary-trust-info">
             <b>6-Digit PIN Security</b>
-            <p>Secure verification handoff on every trip &amp; delivery</p>
+            <p>Secure 6-digit Order PIN verification on every Mart handover</p>
           </div>
         </div>
       </div>

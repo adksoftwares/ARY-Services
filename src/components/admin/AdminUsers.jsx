@@ -124,7 +124,6 @@ export default function AdminUsers({
     { id: 'all', value: 'all', label: `All (${users.length})` },
     { id: 'customer', value: 'customer', label: 'Customers' },
     { id: 'provider', value: 'provider', label: 'Providers' },
-    { id: 'driver', value: 'driver', label: 'Drivers' },
     { id: 'admin', value: 'admin', label: 'Admins' }
   ];
 
@@ -273,8 +272,8 @@ export default function AdminUsers({
                             width: 36,
                             height: 36,
                             borderRadius: '50%',
-                            background: user.accountType === 'admin' ? '#fef3c7' : user.accountType === 'provider' ? 'var(--color-brand-100, #d4ebd8)' : user.accountType === 'driver' ? '#eff6ff' : '#f1f5f9',
-                            color: user.accountType === 'admin' ? '#b45309' : user.accountType === 'provider' ? 'var(--color-brand-800, #154636)' : user.accountType === 'driver' ? '#1d4ed8' : '#475569',
+                            background: user.accountType === 'admin' ? '#fef3c7' : user.accountType === 'provider' ? 'var(--color-brand-100, #d4ebd8)' : '#f1f5f9',
+                            color: user.accountType === 'admin' ? '#b45309' : user.accountType === 'provider' ? 'var(--color-brand-800, #154636)' : '#475569',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
@@ -298,7 +297,7 @@ export default function AdminUsers({
                       {/* Account Role */}
                       <td>
                         <Badge
-                          variant={user.accountType === 'admin' ? 'warning' : user.accountType === 'provider' ? 'brand' : user.accountType === 'driver' ? 'accent' : 'neutral'}
+                          variant={user.accountType === 'admin' ? 'warning' : user.accountType === 'provider' ? 'brand' : 'neutral'}
                           dot={false}
                         >
                           {String(user.accountType || 'customer').toUpperCase()}
@@ -325,8 +324,8 @@ export default function AdminUsers({
                       {/* Management Actions */}
                       <td style={{ textAlign: 'right' }}>
                         <div className="admin-table-actions">
-                          {/* KYC Inspector for Providers & Drivers */}
-                          {(user.accountType === 'provider' || user.accountType === 'driver') && (
+                          {/* KYC Inspector for Providers */}
+                          {user.accountType === 'provider' && (
                             <button
                               type="button"
                               onClick={() => setKycUser(user)}
@@ -545,7 +544,7 @@ export default function AdminUsers({
           await onPurgeNonAdmin?.();
         }}
         title="Remove All Non-Admin Accounts?"
-        message={`This will permanently delete all ${nonAdminCount} non-admin account(s) (Customer, Service Provider, Driver, and demo accounts) while preserving Super Admin.`}
+        message={`This will permanently delete all ${nonAdminCount} non-admin account(s) (Customer, Service Provider, and demo accounts) while preserving Super Admin.`}
         confirmLabel="Delete All Non-Admin"
         isDanger={true}
       />

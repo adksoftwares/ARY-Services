@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:socket_io_client/socket_io_client.dart' as io;
 
 class AryCustomerApi {
   static const String baseUrl = String.fromEnvironment(
@@ -11,14 +10,13 @@ class AryCustomerApi {
 
   static String? token;
   static Map<String, dynamic>? currentUser;
-  static io.Socket? _socket;
   static final http.Client _client = http.Client();
   static const Duration _reqTimeout = Duration(seconds: 15);
 
   static List<dynamic> cachedProviders = [];
+  static List<dynamic> cachedServiceCategories = [];
   static List<dynamic> cachedGroceryProducts = [];
   static List<dynamic> cachedMyBookings = [];
-  static List<dynamic> cachedMyJobs = [];
   static List<dynamic> cachedMyGroceryOrders = [];
 
   static Map<String, String> get _headers => {
@@ -58,6 +56,13 @@ class AryCustomerApi {
         if (list is List) cachedGroceryProducts = list;
       } catch (_) {}
     }
+    final catRaw = prefs.getString('ary_cache_service_categories');
+    if (catRaw != null && catRaw.isNotEmpty) {
+      try {
+        final list = jsonDecode(catRaw);
+        if (list is List) cachedServiceCategories = list;
+      } catch (_) {}
+    }
   }
 
   static Future<void> saveSession(String newToken, Map<String, dynamic> user) async {
@@ -72,9 +77,7 @@ class AryCustomerApi {
     token = null;
     currentUser = null;
     cachedMyBookings = [];
-    cachedMyJobs = [];
     cachedMyGroceryOrders = [];
-    disconnectSocket();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('ary_customer_token');
     await prefs.remove('ary_customer_user');
@@ -97,6 +100,17 @@ class AryCustomerApi {
     return data;
   }
 
+  static Future<String?> _fetchShieldToken() async {
+    try {
+      final res = await _client.get(Uri.parse('$baseUrl/api/auth/shield/challenge')).timeout(const Duration(seconds: 6));
+      if (res.statusCode < 400 && res.body.isNotEmpty) {
+        final data = _parseMap(res.body);
+        return data['token']?.toString();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<Map<String, dynamic>> registerCustomer({
     required String fullName,
     required String phone,
@@ -104,12 +118,14 @@ class AryCustomerApi {
     String location = '',
     required String password,
   }) async {
+    final shieldToken = await _fetchShieldToken();
     final payload = <String, dynamic>{
       'accountType': 'customer',
       'fullName': fullName.trim(),
       'phone': phone.trim(),
       'location': location.trim(),
       'password': password,
+      if (shieldToken != null && shieldToken.isNotEmpty) 'shieldToken': shieldToken,
     };
     if (email.trim().isNotEmpty) payload['email'] = email.trim();
     final res = await _client.post(
@@ -234,6 +250,24 @@ class AryCustomerApi {
   }
 
   // ── Home & Verified Service Providers ──────────────────────────────────────
+  static Future<List<dynamic>> fetchServiceCategories() async {
+    try {
+      final res = await _client.get(Uri.parse('$baseUrl/api/service-categories')).timeout(_reqTimeout);
+      if (res.statusCode < 400) {
+        final data = _parseMap(res.body);
+        final list = (data['items'] as List<dynamic>?) ?? [];
+        if (list.isNotEmpty) {
+          cachedServiceCategories = list;
+          SharedPreferences.getInstance()
+              .then((p) => p.setString('ary_cache_service_categories', jsonEncode(list)))
+              .catchError((_) => false);
+        }
+        return list;
+      }
+    } catch (_) {}
+    return cachedServiceCategories;
+  }
+
   static Future<List<dynamic>> fetchProviders({
     String category = 'all',
     String query = '',
@@ -338,29 +372,6 @@ class AryCustomerApi {
     return list;
   }
 
-  static Future<int> fetchGroceryDeliveryQuote({
-    String? providerId,
-    double? destinationLat,
-    double? destinationLng,
-  }) async {
-    try {
-      final params = <String, String>{};
-      if (providerId != null && providerId.isNotEmpty) params['providerId'] = providerId;
-      if (destinationLat != null && destinationLng != null) {
-        params['destinationLat'] = destinationLat.toString();
-        params['destinationLng'] = destinationLng.toString();
-      }
-      final uri = Uri.parse('$baseUrl/api/grocery/delivery-quote').replace(queryParameters: params.isEmpty ? null : params);
-      final res = await _client.get(uri).timeout(_reqTimeout);
-      if (res.statusCode < 400) {
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        final fee = data['deliveryFee'];
-        if (fee is num && fee > 0) return fee.round();
-      }
-    } catch (_) {}
-    return 200;
-  }
-
   static Future<Map<String, dynamic>> placeGroceryOrder({
     required List<Map<String, dynamic>> items,
     required String deliveryAddress,
@@ -407,197 +418,15 @@ class AryCustomerApi {
     return list;
   }
 
-  // ── Mobility Rides & Parcels ──────────────────────────────────────────────
-  static Future<Map<String, dynamic>> fetchFareEstimate({
-    required double pickupLat,
-    required double pickupLng,
-    required double destinationLat,
-    required double destinationLng,
-    String serviceType = 'ride',
-    String vehicleType = 'tuk',
-    String promoCode = '',
-  }) async {
-    final uri = Uri.parse('$baseUrl/api/mobility/fare-estimate').replace(
-      queryParameters: {
-        'pickupLat': pickupLat.toString(),
-        'pickupLng': pickupLng.toString(),
-        'destinationLat': destinationLat.toString(),
-        'destinationLng': destinationLng.toString(),
-        'serviceType': serviceType == 'parcel_delivery' ? 'parcel_delivery' : 'ride',
-        'vehicleType': vehicleType,
-        if (promoCode.isNotEmpty) 'promoCode': promoCode,
-      },
-    );
-    final res = await _client.get(uri).timeout(_reqTimeout);
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode >= 400) {
-      throw Exception(data['error'] ?? 'Could not calculate fare');
-    }
-    return data;
-  }
-
-  static Future<List<dynamic>> fetchNearbyDrivers(double lat, double lng) async {
-    final uri = Uri.parse('$baseUrl/api/mobility/nearby-drivers').replace(
-      queryParameters: {'lat': lat.toString(), 'lng': lng.toString()},
-    );
-    final res = await _client.get(uri).timeout(_reqTimeout);
-    if (res.statusCode >= 400) return [];
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    return (data['drivers'] as List<dynamic>?) ?? [];
-  }
-
-  static Future<Map<String, dynamic>> bookRide({
-    required String pickupAddress,
-    required String destinationAddress,
-    required double pickupLat,
-    required double pickupLng,
-    required double destinationLat,
-    required double destinationLng,
-    required String vehicleType,
-    String promoCode = '',
-  }) async {
-    final res = await _client.post(
-      Uri.parse('$baseUrl/api/ride-trips'),
-      headers: _headers,
-      body: jsonEncode({
-        'pickupAddress': pickupAddress,
-        'destinationAddress': destinationAddress,
-        'pickupLat': pickupLat,
-        'pickupLng': pickupLng,
-        'destinationLat': destinationLat,
-        'destinationLng': destinationLng,
-        'vehicleType': vehicleType,
-        'passengerCount': 1,
-        if (promoCode.isNotEmpty) 'promoCode': promoCode,
-      }),
-    ).timeout(_reqTimeout);
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode >= 400) {
-      throw Exception(data['error'] ?? 'Could not request ride');
-    }
-    return data;
-  }
-
-  static Future<Map<String, dynamic>> bookParcel({
-    required String pickupAddress,
-    required String destinationAddress,
-    required double pickupLat,
-    required double pickupLng,
-    required double destinationLat,
-    required double destinationLng,
-    required String pickupContact,
-    required String recipientContact,
-    required double weightKg,
-    String vehicleType = 'bike',
-    int itemAmount = 0,
-    String notes = '',
-  }) async {
-    final res = await _client.post(
-      Uri.parse('$baseUrl/api/parcels'),
-      headers: _headers,
-      body: jsonEncode({
-        'pickupAddress': pickupAddress,
-        'destinationAddress': destinationAddress,
-        'pickupLat': pickupLat,
-        'pickupLng': pickupLng,
-        'destinationLat': destinationLat,
-        'destinationLng': destinationLng,
-        'pickupContact': pickupContact.trim(),
-        'recipientContact': recipientContact.trim(),
-        'weightKg': weightKg,
-        'vehicleType': vehicleType,
-        'itemAmount': itemAmount,
-        if (notes.trim().isNotEmpty) 'notes': notes.trim(),
-      }),
-    ).timeout(_reqTimeout);
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    if (res.statusCode >= 400) {
-      throw Exception(data['error'] ?? 'Could not request courier delivery');
-    }
-    return data;
-  }
-
-  static Future<List<dynamic>> fetchMyJobs() async {
-    if (token == null || token!.isEmpty) return [];
-    final res = await _client.get(Uri.parse('$baseUrl/api/my-mobility-jobs'), headers: _headers).timeout(_reqTimeout);
-    if (res.statusCode >= 400) return [];
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    final list = (data['jobs'] as List<dynamic>?) ?? [];
-    cachedMyJobs = list;
-    return list;
-  }
-
   static Future<void> prefetchAll() async {
     await Future.wait([
+      fetchServiceCategories().catchError((_) => cachedServiceCategories),
       fetchProviders().catchError((_) => cachedProviders),
       fetchGroceryProducts().catchError((_) => cachedGroceryProducts),
       if (token != null && token!.isNotEmpty) ...[
         fetchMyBookings().catchError((_) => cachedMyBookings),
-        fetchMyJobs().catchError((_) => cachedMyJobs),
         fetchMyGroceryOrders().catchError((_) => cachedMyGroceryOrders),
       ],
     ]);
-  }
-
-  static Future<void> cancelJob(String jobId, {String reason = ''}) async {
-    final res = await _client.patch(
-      Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/cancel'),
-      headers: _headers,
-      body: jsonEncode({
-        if (reason.trim().isNotEmpty) 'reason': reason.trim(),
-      }),
-    ).timeout(_reqTimeout);
-    if (res.statusCode >= 400) {
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      throw Exception(data['error'] ?? 'Could not cancel ride');
-    }
-  }
-
-  static Future<void> rateTrip(String jobId, int rating, String comment) async {
-    final res = await _client.post(
-      Uri.parse('$baseUrl/api/my-mobility-jobs/$jobId/rate'),
-      headers: _headers,
-      body: jsonEncode({'rating': rating, 'comment': comment}),
-    ).timeout(_reqTimeout);
-    if (res.statusCode >= 400) {
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      throw Exception(data['error'] ?? 'Could not submit rating');
-    }
-  }
-
-  static bool get _socketEnabled =>
-      const bool.fromEnvironment('ARY_ENABLE_SOCKET', defaultValue: false) ||
-      !(baseUrl.contains('vercel.app') || baseUrl.contains('aryservices.adksoftwares.com'));
-
-  static void connectSocket({
-    void Function(dynamic)? onDriverLocation,
-    void Function(dynamic)? onRideMatched,
-    void Function(dynamic)? onStatusUpdated,
-    void Function(dynamic)? onMatchingProgress,
-  }) {
-    if (!_socketEnabled || token == null || token!.isEmpty) return;
-    disconnectSocket();
-    final socket = io.io(
-      baseUrl,
-      io.OptionBuilder()
-          .setTransports(['websocket', 'polling'])
-          .setAuth({'token': token})
-          .enableAutoConnect()
-          .build(),
-    );
-    _socket = socket;
-    if (onDriverLocation != null) socket.on('driver:location_updated', onDriverLocation);
-    if (onRideMatched != null) socket.on('ride:matched', onRideMatched);
-    if (onStatusUpdated != null) socket.on('ride:status_updated', onStatusUpdated);
-    if (onMatchingProgress != null) socket.on('matching:progress', onMatchingProgress);
-  }
-
-  static void subscribeToRide(String jobId) {
-    _socket?.emit('ride:subscribe', {'jobId': jobId});
-  }
-
-  static void disconnectSocket() {
-    _socket?.dispose();
-    _socket = null;
   }
 }

@@ -15,4 +15,11 @@ assert.ok(config.includes('import.meta.env.PROD && parsed.protocol !== \'https:\
 assert.ok(config.includes('network\\s*error'), 'network errors must use the whitespace matcher');
 assert.ok(!config.includes('network\\\\s*error'), 'network error matcher must not be double escaped');
 
+const groceryRoutes = fs.readFileSync('server/src/groceryRoutes.js', 'utf8');
+const vercelConfig = fs.readFileSync('vercel.json', 'utf8');
+
+assert.ok(!groceryRoutes.includes('ary_grocery_pin_fallback_secret'), 'groceryRoutes must not contain hardcoded fallback secret');
+assert.ok(!server.includes('arikarran14@gmail.com'), 'server.js must not contain hardcoded personal email');
+assert.ok(vercelConfig.includes('Content-Security-Policy') && vercelConfig.includes('X-Frame-Options'), 'vercel.json must configure security headers');
+
 console.log('Security regression checks passed.');

@@ -34,6 +34,24 @@ class AryProviderApi {
     'other-services': 'Other Services',
   };
 
+  static Map<String, String> dynamicServiceCategories = Map<String, String>.from(serviceCategories);
+
+  static Future<void> fetchServiceCategories() async {
+    try {
+      final data = await _request('GET', '/api/service-categories');
+      final items = (data['items'] as List<dynamic>?) ?? [];
+      if (items.isNotEmpty) {
+        final next = <String, String>{};
+        for (final item in items) {
+          if (item is Map && item['slug'] != null && item['name'] != null) {
+            next[item['slug'].toString()] = item['name'].toString();
+          }
+        }
+        if (next.isNotEmpty) dynamicServiceCategories = next;
+      }
+    } catch (_) {}
+  }
+
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
         if (token != null && token!.isNotEmpty) 'Authorization': 'Bearer $token',
@@ -139,28 +157,48 @@ class AryProviderApi {
     return data;
   }
 
+  static Future<String?> _fetchShieldToken() async {
+    try {
+      final res = await _client.get(Uri.parse('$baseUrl/api/auth/shield/challenge')).timeout(const Duration(seconds: 6));
+      if (res.statusCode < 400 && res.body.isNotEmpty) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        return data['token']?.toString();
+      }
+    } catch (_) {}
+    return null;
+  }
+
   static Future<Map<String, dynamic>> registerProvider({
     required String fullName,
     required String phone,
     String email = '',
     required String location,
     required String category,
+    String proposedServiceName = '',
+    String proposedServiceDescription = '',
     required String operatingMode,
     required String nicNumber,
     String nsnNumber = '',
     String baseCharge = '',
     required String password,
   }) async {
+    final shieldToken = await _fetchShieldToken();
+    final cleanProposed = proposedServiceName.trim();
     final payload = <String, dynamic>{
       'accountType': 'provider',
       'fullName': fullName.trim(),
       'phone': phone.trim(),
       'location': location.trim(),
       'category': category,
-      'categoryName': serviceCategories[category] ?? 'General Services',
+      'categoryName': category == '__new__'
+          ? cleanProposed
+          : (dynamicServiceCategories[category] ?? serviceCategories[category] ?? 'General Services'),
+      if (cleanProposed.isNotEmpty) 'proposedServiceName': cleanProposed,
+      if (proposedServiceDescription.trim().isNotEmpty) 'proposedServiceDescription': proposedServiceDescription.trim(),
       'operatingMode': operatingMode,
       'nicNumber': nicNumber.trim(),
       'password': password,
+      if (shieldToken != null && shieldToken.isNotEmpty) 'shieldToken': shieldToken,
     };
     if (nsnNumber.trim().isNotEmpty) payload['nsnNumber'] = nsnNumber.trim();
     if (email.trim().isNotEmpty) payload['email'] = email.trim();
@@ -268,9 +306,10 @@ class AryProviderApi {
         'status': status,
       });
 
-  static Future<void> recordMartCashPayment(String id, num amount) =>
+  static Future<void> recordMartCashPayment(String id, num amount, {required String pin}) =>
       _request('POST', '/api/grocery/orders/${Uri.encodeComponent(id)}/cash-payment', body: {
         'amount': amount,
+        'pin': pin.trim(),
       });
 
   static Future<List<dynamic>> fetchMyProducts() async {
@@ -355,12 +394,14 @@ class AryProviderApi {
 
   static Future<void> requestExtraService({
     required String categorySlug,
+    String newCategoryName = '',
     required String serviceName,
     required String description,
     required int baseCharge,
   }) {
     return _request('POST', '/api/providers/services', body: {
       'categorySlug': categorySlug,
+      if (newCategoryName.trim().isNotEmpty) 'newCategoryName': newCategoryName.trim(),
       'serviceName': serviceName.trim(),
       'description': description.trim(),
       'baseCharge': baseCharge,

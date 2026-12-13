@@ -86,8 +86,7 @@ export default function ProviderPortalView({ onNotice }) {
       'booking:reschedule_requested': refresh,
       'booking:reschedule_decided': refresh,
       'grocery:order_created': refresh,
-      'grocery:order_updated': refresh,
-      'driver:job_updated': refresh
+      'grocery:order_updated': refresh
     });
   }, [isProvider, currentUser?.token, fetchBookings]);
 

@@ -18,15 +18,13 @@ export default defineConfig({
         main: resolve(process.cwd(), 'index.html'),
         customer: resolve(process.cwd(), 'customer.html'),
         provider: resolve(process.cwd(), 'provider.html'),
-        driver: resolve(process.cwd(), 'driver.html'),
         admin: resolve(process.cwd(), 'admin.html')
       },
       output: {
         manualChunks: {
           'vendor-react': ['react', 'react-dom', 'react-router-dom'],
           'vendor-icons': ['lucide-react'],
-          'vendor-maps': ['leaflet', 'maplibre-gl'],
-          'vendor-socket': ['socket.io-client']
+          'vendor-maps': ['leaflet']
         }
       }
     }

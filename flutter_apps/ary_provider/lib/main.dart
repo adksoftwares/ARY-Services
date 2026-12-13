@@ -176,11 +176,18 @@ class _ProviderShellState extends State<ProviderShell> with WidgetsBindingObserv
   }
 
   Future<void> _showAuthSheet({bool initialRegister = false}) async {
+    await AryProviderApi.fetchServiceCategories();
+    if (!mounted) return;
     bool isRegister = initialRegister;
     bool submitting = false;
     String? formError;
     String? successMsg;
-    String category = 'electrical-repair';
+    final availableCategories = AryProviderApi.dynamicServiceCategories.isNotEmpty
+        ? AryProviderApi.dynamicServiceCategories
+        : AryProviderApi.serviceCategories;
+    String category = availableCategories.containsKey('electrical-repair')
+        ? 'electrical-repair'
+        : availableCategories.keys.first;
     String operatingMode = 'mobile';
 
     final identCtrl = TextEditingController();
@@ -192,6 +199,8 @@ class _ProviderShellState extends State<ProviderShell> with WidgetsBindingObserv
     final nicCtrl = TextEditingController();
     final nsnCtrl = TextEditingController();
     final chargeCtrl = TextEditingController();
+    final newSvcCtrl = TextEditingController();
+    final newSvcDescCtrl = TextEditingController();
 
     final loggedIn = await showModalBottomSheet<bool>(
       context: context,
@@ -240,13 +249,62 @@ class _ProviderShellState extends State<ProviderShell> with WidgetsBindingObserv
                   DropdownButtonFormField<String>(
                     initialValue: category,
                     decoration: const InputDecoration(labelText: 'Primary Category', border: OutlineInputBorder()),
-                    items: AryProviderApi.serviceCategories.entries
-                        .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-                        .toList(),
+                    items: [
+                      ...availableCategories.entries
+                          .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value))),
+                      const DropdownMenuItem(
+                        value: '__new__',
+                        child: Text('+ Propose New Service / Category', style: TextStyle(fontWeight: FontWeight.w700, color: kEmerald)),
+                      ),
+                    ],
                     onChanged: (v) {
                       if (v != null) setModal(() => category = v);
                     },
                   ),
+                  if (category == '__new__') ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: kEmeraldLight,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFF86EFAC)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'Once ARY Admin approves your application, this new service category will appear in the Customer App.',
+                            style: TextStyle(fontSize: 11.5, color: kEmerald, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: newSvcCtrl,
+                            onChanged: (_) => setModal(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'New Service / Category Name *',
+                              hintText: 'e.g. CCTV Installation, Pest Control',
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: newSvcDescCtrl,
+                            maxLines: 2,
+                            decoration: const InputDecoration(
+                              labelText: 'Short Service Description (Optional)',
+                              hintText: 'Briefly describe what you offer in this category',
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   const Text('Operating Mode', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 6),
@@ -280,7 +338,7 @@ class _ProviderShellState extends State<ProviderShell> with WidgetsBindingObserv
                   controller: passCtrl,
                   obscureText: true,
                   decoration: InputDecoration(
-                    labelText: isRegister ? 'Password (min 6 chars)' : 'Password',
+                    labelText: isRegister ? 'Password (min 8 chars)' : 'Password',
                     border: const OutlineInputBorder(),
                   ),
                 ),
@@ -321,12 +379,21 @@ class _ProviderShellState extends State<ProviderShell> with WidgetsBindingObserv
                           });
                           try {
                             if (isRegister) {
+                              if (category == '__new__' && newSvcCtrl.text.trim().length < 2) {
+                                setModal(() {
+                                  submitting = false;
+                                  formError = 'Please enter a valid new service / category name (at least 2 characters).';
+                                });
+                                return;
+                              }
                               final res = await AryProviderApi.registerProvider(
                                 fullName: nameCtrl.text,
                                 phone: phoneCtrl.text,
                                 email: emailCtrl.text,
                                 location: locationCtrl.text,
                                 category: category,
+                                proposedServiceName: category == '__new__' ? newSvcCtrl.text.trim() : '',
+                                proposedServiceDescription: category == '__new__' ? newSvcDescCtrl.text.trim() : '',
                                 operatingMode: operatingMode,
                                 nicNumber: nicCtrl.text,
                                 nsnNumber: nsnCtrl.text,

@@ -1,7 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
 import '../services/admin_api.dart';
 
 const kAdminSlate = Color(0xFF0F172A);
@@ -37,219 +35,6 @@ Widget adminStatusPill(String status) {
   );
 }
 
-// ── LIVE FLEET DISPATCH MAP TAB ──────────────────────────────────────────────
-class AdminDispatchTab extends StatefulWidget {
-  final bool isActive;
-  const AdminDispatchTab({super.key, this.isActive = false});
-
-  @override
-  State<AdminDispatchTab> createState() => _AdminDispatchTabState();
-}
-
-class _AdminDispatchTabState extends State<AdminDispatchTab> with WidgetsBindingObserver {
-  final MapController _mapCtrl = MapController();
-  bool _loading = AryAdminApi.cachedDispatch.isEmpty;
-  bool _syncing = false;
-  bool _foreground = true;
-  bool _autoPoll = true;
-  Timer? _timer;
-  List<dynamic> _drivers = List<dynamic>.from((AryAdminApi.cachedDispatch['drivers'] as List<dynamic>?) ?? []);
-  List<dynamic> _activeJobs = List<dynamic>.from((AryAdminApi.cachedDispatch['activeJobs'] as List<dynamic>?) ?? []);
-  Map<String, dynamic> _summary = Map<String, dynamic>.from((AryAdminApi.cachedDispatch['summary'] as Map?) ?? {});
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _load(silent: !_loading);
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_autoPoll && _foreground && widget.isActive && mounted) _load(silent: true);
-    });
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    if (_foreground && widget.isActive) _load(silent: true);
-  }
-
-  @override
-  void didUpdateWidget(covariant AdminDispatchTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive) _load(silent: true);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _load({bool silent = false}) async {
-    if (silent && _syncing) return;
-    _syncing = true;
-    if (!silent) {
-      setState(() {
-        _loading = true;
-        _error = null;
-      });
-    }
-    try {
-      final snap = await AryAdminApi.fetchDispatch();
-      if (!mounted) return;
-      setState(() {
-        _drivers = (snap['drivers'] as List<dynamic>?) ?? [];
-        _activeJobs = (snap['activeJobs'] as List<dynamic>?) ?? [];
-        _summary = Map<String, dynamic>.from((snap['summary'] as Map?) ?? {});
-        _error = null;
-      });
-    } catch (e) {
-      if (mounted && !silent) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      _syncing = false;
-      if (mounted && !silent) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final driverMarkers = <Marker>[];
-    LatLng center = const LatLng(6.9271, 79.8612);
-    for (final d in _drivers) {
-      if (d is! Map) continue;
-      final lat = double.tryParse('${d['lat'] ?? ''}');
-      final lng = double.tryParse('${d['lng'] ?? ''}');
-      if (lat == null || lng == null || lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
-      final pos = LatLng(lat, lng);
-      center = pos;
-      driverMarkers.add(
-        Marker(
-          point: pos,
-          width: 44,
-          height: 44,
-          child: Tooltip(
-            message: d['driverName']?.toString() ?? 'Driver',
-            child: Container(
-              decoration: BoxDecoration(
-                color: kAdminEmerald,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2.5),
-                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 6)],
-              ),
-              child: const Icon(Icons.two_wheeler, color: Colors.white, size: 20),
-            ),
-          ),
-        ),
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            children: [
-              Expanded(child: _chipStat('Online Drivers', '${_summary['onlineDrivers'] ?? _drivers.length}', kAdminEmerald)),
-              const SizedBox(width: 8),
-              Expanded(child: _chipStat('Assigned Trips', '${_summary['assignedJobs'] ?? _activeJobs.length}', const Color(0xFF0369A1))),
-              const SizedBox(width: 8),
-              Expanded(child: _chipStat('Unassigned', '${_summary['unassignedJobs'] ?? 0}', kAdminRose)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Live Fleet Radar', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              FilterChip(
-                label: Text(_autoPoll ? 'Auto 10s ON' : 'Paused'),
-                selected: _autoPoll,
-                onSelected: (v) => setState(() => _autoPoll = v),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            height: 240,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(18),
-              child: FlutterMap(
-                mapController: _mapCtrl,
-                options: MapOptions(initialCenter: center, initialZoom: driverMarkers.isEmpty ? 7.5 : 12.0),
-                children: [
-                  TileLayer(
-                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'com.aryservices.admin',
-                  ),
-                  MarkerLayer(markers: driverMarkers),
-                ],
-              ),
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(_error!, style: const TextStyle(color: kAdminRose)),
-          ],
-          const SizedBox(height: 14),
-          Text('Active Trips (${_activeJobs.length})', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          if (_loading && _activeJobs.isEmpty)
-            const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator()))
-          else if (_activeJobs.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
-              child: const Text('No active ride/delivery dispatches right now.', style: TextStyle(color: Colors.black54)),
-            )
-          else
-            ..._activeJobs.map((j) {
-              final m = Map<String, dynamic>.from(j as Map);
-              return Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('${m['serviceType'] ?? 'Trip'} • ${m['customerName'] ?? 'Customer'}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                        adminStatusPill(m['status']?.toString() ?? 'requested'),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text('From: ${m['pickupAddress'] ?? '—'}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-                    Text('To: ${m['dropoffAddress'] ?? '—'}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-                    if (m['driverName'] != null)
-                      Text('Driver: ${m['driverName']}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kAdminEmerald)),
-                  ],
-                ),
-              );
-            }),
-        ],
-      ),
-    );
-  }
-
-  Widget _chipStat(String label, String val, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: const Color(0xFFE2E8F0))),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(val, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
-          Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-}
-
 // ── FINANCE, REMITTANCES & DISPUTES TAB ─────────────────────────────────────
 class AdminFinanceTab extends StatefulWidget {
   final VoidCallback onChanged;
@@ -262,7 +47,7 @@ class AdminFinanceTab extends StatefulWidget {
 
 class _AdminFinanceTabState extends State<AdminFinanceTab> with WidgetsBindingObserver {
   int _section = 0; // 0: Remittances, 1: Cash Ledger, 2: Payouts & Disputes
-  String _partnerFilter = 'all'; // all | provider | driver | due
+  String _partnerFilter = 'all'; // all | provider | due
   bool _loading = true;
   bool _syncing = false;
   bool _foreground = true;
@@ -504,7 +289,6 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> with WidgetsBindingOb
         .map((raw) => Map<String, dynamic>.from(raw))
         .where((p) {
       if (_partnerFilter == 'provider') return p['partnerType'] == 'provider';
-      if (_partnerFilter == 'driver') return p['partnerType'] == 'driver';
       if (_partnerFilter == 'due') {
         final due = (p['outstandingCommissionDue'] as num?)?.toDouble() ?? 0;
         final up = (p['upcomingCommission'] as num?)?.toDouble() ?? 0;
@@ -554,7 +338,6 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> with WidgetsBindingOb
                 ('all', 'ALL PARTNERS'),
                 ('due', 'HAS DUE'),
                 ('provider', 'PROVIDERS'),
-                ('driver', 'DRIVERS'),
               ].map((f) {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -571,11 +354,10 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> with WidgetsBindingOb
           if (partners.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
-              child: Text('No providers or drivers match this filter.', style: TextStyle(color: Colors.black54)),
+              child: Text('No providers match this filter.', style: TextStyle(color: Colors.black54)),
             )
           else
             ...partners.map((p) {
-              final isDriver = p['partnerType'] == 'driver';
               final dueNow = (p['outstandingCommissionDue'] as num?)?.toDouble() ?? 0;
               final upcoming = (p['upcomingCommission'] as num?)?.toDouble() ?? 0;
               final earned = (p['commissionEarnedByAdmin'] as num?)?.toDouble() ?? 0;
@@ -607,11 +389,11 @@ class _AdminFinanceTabState extends State<AdminFinanceTab> with WidgetsBindingOb
                               Text(p['partnerName']?.toString() ?? 'Partner', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
                               const SizedBox(height: 2),
                               Text(
-                                '${isDriver ? 'DRIVER' : 'PROVIDER'} • ${p['primaryServiceLabel'] ?? ''} (${p['defaultRatePercent'] ?? 8}%)',
-                                style: TextStyle(
+                                'PROVIDER • ${p['primaryServiceLabel'] ?? ''} (${p['defaultRatePercent'] ?? 8}%)',
+                                style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  color: isDriver ? const Color(0xFF1D4ED8) : kAdminEmerald,
+                                  color: kAdminEmerald,
                                 ),
                               ),
                               if ((p['partnerPhone']?.toString() ?? '').isNotEmpty || (p['partnerLocation']?.toString() ?? '').isNotEmpty)
@@ -920,7 +702,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                   Expanded(
                     child: TextField(
                       controller: passCtrl,
-                      decoration: const InputDecoration(labelText: 'New Password (min 6 chars)', border: OutlineInputBorder()),
+                      decoration: const InputDecoration(labelText: 'New Password (min 8 chars)', border: OutlineInputBorder()),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -929,7 +711,12 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
                     onPressed: sheetBusy
                         ? null
                         : () async {
-                            if (passCtrl.text.trim().length < 6) return;
+                            if (passCtrl.text.trim().length < 8) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('New password must be at least 8 characters long.')),
+                              );
+                              return;
+                            }
                             final messenger = ScaffoldMessenger.of(context);
                             setSheet(() => sheetBusy = true);
                             try {
@@ -1060,7 +847,7 @@ class _AdminUsersTabState extends State<AdminUsersTab> {
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: ['all', 'customer', 'provider', 'driver', 'admin'].map((r) {
+            children: ['all', 'customer', 'provider', 'admin'].map((r) {
               return Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: ChoiceChip(

@@ -12,7 +12,7 @@ export function summarizeMarketplaceOperations(bookings = [], now = Date.now()) 
   const olderThan30Minutes = pendingAges.filter(age => age >= 30 * 60 * 1000).length;
   const cancellations = valid.filter(item => item?.status === 'cancelled');
   const cancellationsByActor = cancellations.reduce((result, item) => {
-    const actor = ['customer', 'provider', 'driver', 'admin'].includes(item.cancelledBy) ? item.cancelledBy : 'unknown';
+    const actor = ['customer', 'provider', 'admin'].includes(item.cancelledBy) ? item.cancelledBy : 'unknown';
     result[actor] = (result[actor] || 0) + 1;
     return result;
   }, {});

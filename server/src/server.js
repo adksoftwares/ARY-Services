@@ -49,12 +49,17 @@ import { sendOtp, verifyOtp, normalizePhone, setOtpStoragePool } from './otpServ
 import { subscribeToEvents, broadcastEvent } from './eventHub.js';
 import { calculateDistanceKm, estimateEtaMinutes, resolveCoordinatesFromLocation, searchSriLankaLocations, reverseGeocodeLocation } from './geoService.js';
 import { issueSecurityChallenge, verifySecurityChallenge, setSecurityChallengeStoragePool } from './securityShield.js';
-import { registerDriverServiceRoutes, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, computeFoodDeliveryFee, syncDriverApplicationsForUser, removeDriverRecordsForUser, readJobsSnapshot } from './driverServiceRoutes.js';
-import { initRealtimeSocket } from './realtimeEngine.js';
 import { registerGroceryRoutes } from './groceryRoutes.js';
 import { registerRoleAccessRoutes } from './roleAccessRoutes.js';
 import { registerDedicatedAccountRoutes } from './dedicatedAccountRoutes.js';
 import { listNotifications, markNotificationRead, markAllNotificationsRead, persistEventNotifications } from './notificationService.js';
+import {
+  approveServiceCategory,
+  findServiceCategory,
+  readServiceCategories,
+  saveAdminServiceCategories,
+  slugifyCategoryName
+} from './serviceCategoryStore.js';
 
 const PROVIDER_SERVICE_CATEGORIES = new Map([
   ['food-shops', 'Food Shops'],
@@ -70,6 +75,95 @@ const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
 const commissionSettlementDataDir = process.env.DATA_DIR || (process.env.VERCEL ? path.join('/tmp', 'ary_data') : path.join(serverDirectory, '..', 'data'));
 const commissionSettlementFile = path.join(commissionSettlementDataDir, 'commission-settlements.json');
 const emptyCommissionSettlementState = { requests: [] };
+const kycDocumentsFile = path.join(commissionSettlementDataDir, 'kyc-documents.json');
+const KYC_DOCUMENTS_COLLECTION = 'kyc_documents';
+const KYC_MAX_BYTES = 2 * 1024 * 1024; // 2 MB max per decoded KYC file
+
+export function sanitizeUser(user) {
+  if (!user || typeof user !== 'object') return null;
+  const {
+    passwordHash: _passwordHash,
+    nicDocument: _nicDocument,
+    tradeCertificate: _tradeCertificate,
+    bankAccount: _bankAccount,
+    tokenVersion: _tokenVersion,
+    passwordChangedAt: _passwordChangedAt,
+    otpSecret: _otpSecret,
+    ...safe
+  } = user;
+  if (user.roleApplications && typeof user.roleApplications === 'object') {
+    const safeApps = {};
+    for (const [role, appData] of Object.entries(user.roleApplications)) {
+      if (!appData || typeof appData !== 'object') {
+        safeApps[role] = appData;
+        continue;
+      }
+      const details = appData.details && typeof appData.details === 'object'
+        ? (() => {
+            const { nicDocument: _nd, tradeCertificate: _tc, ...restDetails } = appData.details;
+            return restDetails;
+          })()
+        : appData.details;
+      safeApps[role] = { ...appData, details };
+    }
+    safe.roleApplications = safeApps;
+  }
+  return safe;
+}
+
+function validateKycDocument(rawValue, label = 'KYC document') {
+  if (rawValue === undefined || rawValue === null || rawValue === '') return null;
+  if (typeof rawValue !== 'string') {
+    const err = new Error(`${label} must be uploaded as a valid JPEG, PNG, or PDF file.`);
+    err.status = 400;
+    throw err;
+  }
+  const trimmed = rawValue.trim();
+  const match = /^data:(image\/jpeg|image\/png|application\/pdf);base64,([A-Za-z0-9+/=]+)$/.exec(trimmed);
+  if (!match) {
+    const err = new Error(`${label} format is invalid. Only JPEG, PNG, or PDF base64 uploads are allowed.`);
+    err.status = 400;
+    throw err;
+  }
+  const mime = match[1];
+  const buffer = Buffer.from(match[2], 'base64');
+  if (!buffer.length || buffer.length > KYC_MAX_BYTES) {
+    const err = new Error(`${label} must be between 1 byte and 2 MB.`);
+    err.status = 400;
+    throw err;
+  }
+  const isJpeg = mime === 'image/jpeg' && buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const isPng = mime === 'image/png' && buffer.length >= 4 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+  const isPdf = mime === 'application/pdf' && buffer.length >= 4 && buffer.subarray(0, 4).toString('ascii') === '%PDF';
+  if (!isJpeg && !isPng && !isPdf) {
+    const err = new Error(`${label} file contents do not match the declared ${mime} type.`);
+    err.status = 400;
+    throw err;
+  }
+  return trimmed;
+}
+
+async function saveUserKycDocuments(userId, { nicDocument = null, tradeCertificate = null }) {
+  if (!userId || (!nicDocument && !tradeCertificate)) return;
+  await mutatePersistentState(KYC_DOCUMENTS_COLLECTION, kycDocumentsFile, {}, state => {
+    state[userId] = {
+      nicDocument: nicDocument || null,
+      tradeCertificate: tradeCertificate || null,
+      updatedAt: new Date().toISOString()
+    };
+    return state[userId];
+  });
+}
+
+async function readUserKycDocuments(userId) {
+  if (!userId) return { nicDocument: null, tradeCertificate: null };
+  const store = await readPersistentState(KYC_DOCUMENTS_COLLECTION, kycDocumentsFile, {});
+  const entry = store && typeof store === 'object' ? store[userId] : null;
+  return {
+    nicDocument: entry?.nicDocument || null,
+    tradeCertificate: entry?.tradeCertificate || null
+  };
+}
 
 const app = express();
 app.set('trust proxy', 1);
@@ -188,7 +282,13 @@ if (process.env.DATABASE_URL) {
 // Token generation & verification using native Node.js crypto (HS256)
 export function generateToken(payload) {
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
-  const body = Buffer.from(JSON.stringify({ ...payload, exp: payload.exp || Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000 })).toString('base64url');
+  const bodyPayload = {
+    ...payload,
+    tokenVersion: Number.isFinite(Number(payload?.tokenVersion)) ? Number(payload.tokenVersion) : 0,
+    iat: payload?.iat || Date.now(),
+    exp: payload.exp || Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000
+  };
+  const body = Buffer.from(JSON.stringify(bodyPayload)).toString('base64url');
   const signature = crypto.createHmac('sha256', JWT_SECRET).update(`${header}.${body}`).digest('base64url');
   return `${header}.${body}.${signature}`;
 }
@@ -251,6 +351,15 @@ async function requireAuth(req, res, next) {
       return res.status(403).json({ error: 'This account has been deactivated or rejected by the administration.' });
     }
 
+    const expectedTokenVersion = Number(liveUser.tokenVersion ?? 0);
+    const suppliedTokenVersion = Number(decoded.tokenVersion ?? 0);
+    if (suppliedTokenVersion !== expectedTokenVersion) {
+      return res.status(401).json({ error: 'Session revoked after a security update. Please sign in again.' });
+    }
+    if (liveUser.passwordChangedAt && decoded.iat && Number(decoded.iat) < Date.parse(liveUser.passwordChangedAt)) {
+      return res.status(401).json({ error: 'Session expired because your password was changed. Please sign in again.' });
+    }
+
     const availableRoles = [...new Set([...(liveUser.accountType === 'admin' ? [] : ['customer']), ...(Array.isArray(liveUser.roles) ? liveUser.roles : []), liveUser.accountType].filter(Boolean))];
     const activeRole = decoded.accountType || liveUser.accountType;
     if (!availableRoles.includes(activeRole)) {
@@ -265,6 +374,7 @@ async function requireAuth(req, res, next) {
       status: liveUser.status,
       accountType: decoded.accountType || liveUser.accountType,
       roles: [...new Set([...(liveUser.accountType === 'admin' ? [] : ['customer']), ...(Array.isArray(liveUser.roles) ? liveUser.roles : []), liveUser.accountType].filter(Boolean))],
+      tokenVersion: expectedTokenVersion,
       category: liveUser.category || null,
       categoryName: liveUser.categoryName || null,
       providerStatus: liveUser.providerStatus || null,
@@ -336,10 +446,9 @@ app.get('/api/admin/commission-policy', requireAdmin, async (_req, res) => {
 
 
 async function getCommissionDueForPartner(partnerId, accountType) {
-  const [bookings, groceryOrders, driverState] = await Promise.all([
+  const [bookings, groceryOrders] = await Promise.all([
     getBookings(),
-    readPersistentState('grocery_orders', path.join(commissionSettlementDataDir, 'grocery-orders.json'), []),
-    readPersistentState('driver-services', path.join(commissionSettlementDataDir, 'driver-services.json'), { applications: [], jobs: [], presence: {} })
+    readPersistentState('grocery_orders', path.join(commissionSettlementDataDir, 'grocery-orders.json'), [])
   ]);
   const items = [];
   if (accountType === 'provider') {
@@ -352,14 +461,6 @@ async function getCommissionDueForPartner(partnerId, accountType) {
       if (order.providerId !== partnerId || order.paymentStatus !== 'cash_collected') continue;
       const fee = Number(order.platformFeeDue ?? order.platformFee ?? 0);
       if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: order.id, source: 'grocery_order', label: 'Grocery / shop order', amount: fee, collectedAt: order.cashCollectedAt || order.updatedAt || order.createdAt });
-    }
-  } else if (accountType === 'driver') {
-    for (const job of Array.isArray(driverState?.jobs) ? driverState.jobs : []) {
-      const isLinkedGrocery = String(job.orderReference || '').startsWith('gord-');
-      if (job.driverId !== partnerId || job.paymentStatus !== 'cash_collected' || (isLinkedGrocery && !(Number(job.deliveryFee) > 0))) continue;
-      const fee = Number(job.platformFeeDue ?? job.platformFee ?? 0);
-      const label = job.serviceType === 'ride' ? 'Passenger ride' : job.serviceType === 'parcel_delivery' ? 'Parcel delivery' : 'Food delivery';
-      if (Number.isSafeInteger(fee) && fee > 0) items.push({ id: job.id, source: 'driver_job', label, amount: fee, collectedAt: job.cashCollectedAt || job.completedAt || job.createdAt });
     }
   }
   return items;
@@ -377,7 +478,7 @@ function getAryCommissionBankDetails() {
 
 app.get('/api/partner/commission-account', requireAuth, async (req, res) => {
   try {
-    if (!['provider', 'driver'].includes(req.user.accountType)) return res.status(403).json({ error: 'Provider or Driver account required.' });
+    if (req.user.accountType !== 'provider') return res.status(403).json({ error: 'Service Provider account required.' });
     const [items, state] = await Promise.all([
       getCommissionDueForPartner(req.user.id, req.user.accountType),
       readPersistentState('ary_commission_settlements', commissionSettlementFile, emptyCommissionSettlementState)
@@ -398,7 +499,7 @@ app.get('/api/partner/commission-account', requireAuth, async (req, res) => {
 
 app.post('/api/partner/commission-settlements', requireAuth, async (req, res) => {
   try {
-    if (!['provider', 'driver'].includes(req.user.accountType)) return res.status(403).json({ error: 'Provider or Driver account required.' });
+    if (req.user.accountType !== 'provider') return res.status(403).json({ error: 'Service Provider account required.' });
     if (!getAryCommissionBankDetails().instructionsConfigured) return res.status(503).json({ error: 'ARY commission bank details are not configured yet. Contact ARY Admin before making a transfer.' });
     const amount = Number(req.body?.amount);
     const bankReference = String(req.body?.bankReference || '').trim().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80);
@@ -548,12 +649,52 @@ app.patch('/api/notifications/:id/read', requireAuth, async (req, res) => {
   }
 });
 
-registerDriverServiceRoutes(app, { requireAuth, requireAdmin, broadcastEvent: publishEvent, getBookings, updateBooking, getUsers, updateUser, recordAdminAudit });
-registerRoleAccessRoutes(app, { requireAuth, requireAdmin, getUsers, updateUser, generateToken, broadcastEvent: publishEvent, recordAdminAudit, syncDriverApplicationsForUser });
-registerGroceryRoutes(app, { requireAuth, broadcastEvent: publishEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, computeFoodDeliveryFee, isAdminAuthorized: isDesignatedSuperAdmin });
+let activeProvidersCache = null;
+let activeProvidersCacheExpiresAt = 0;
+
+async function activateApprovedProviderCategories(user, adminId = null) {
+  if (!user || user.accountType !== 'provider') return null;
+  let activatedAny = null;
+  if (user.category && user.categoryName) {
+    activatedAny = await approveServiceCategory({
+      slug: user.category,
+      name: user.categoryName,
+      description: user.proposedNewService?.description || `${user.categoryName} professionals near you`,
+      approvedBy: adminId
+    });
+  }
+  if (user.proposedNewService?.name) {
+    activatedAny = await approveServiceCategory({
+      slug: user.proposedNewService.slug || user.proposedNewService.name,
+      name: user.proposedNewService.name,
+      description: user.proposedNewService.description || `${user.proposedNewService.name} services by ${user.fullName}`,
+      approvedBy: adminId
+    });
+  }
+  activeProvidersCache = null;
+  activeProvidersCacheExpiresAt = 0;
+  if (activatedAny) {
+    publishEvent('service_categories:updated', { category: activatedAny, providerId: user.id });
+  }
+  return activatedAny;
+}
+
+registerRoleAccessRoutes(app, {
+  requireAuth,
+  requireAdmin,
+  getUsers,
+  updateUser,
+  generateToken,
+  broadcastEvent: publishEvent,
+  recordAdminAudit,
+  onProviderApproved: activateApprovedProviderCategories
+});
+registerGroceryRoutes(app, { requireAuth, broadcastEvent: publishEvent, isAdminAuthorized: isDesignatedSuperAdmin });
 registerDedicatedAccountRoutes(app, {
   requireAuth,
   requireAdmin,
+  isDesignatedSuperAdmin,
+  sanitizeUser,
   getUsers,
   updateUser,
   getBookings,
@@ -575,7 +716,7 @@ if (!pool) {
 // Real-time Server-Sent Events (SSE) Dispatch Hub
 app.post('/api/events-ticket', requireAuth, (req, res) => {
   if (req.user.accountType === 'admin' && !isDesignatedSuperAdmin(req.user)) return res.status(403).json({ error: 'Super Admin privileges required.' });
-  const ticket = generateToken({ id: req.user.id, accountType: req.user.accountType, purpose: 'sse', exp: Date.now() + 5 * 60 * 1000 });
+  const ticket = generateToken({ id: req.user.id, accountType: req.user.accountType, tokenVersion: Number(req.user.tokenVersion || 0), purpose: 'sse', exp: Date.now() + 5 * 60 * 1000 });
   res.setHeader('Cache-Control', 'no-store');
   return res.json({ ticket, expiresInSeconds: 300 });
 });
@@ -716,7 +857,7 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
     if (existingUser) {
       if (existingUser.status === 'pending') {
         return res.status(403).json({
-          error: existingUser.accountType === 'driver' ? 'Your Driver account is pending Admin approval. You will receive access once approved by the Super Admin.' : 'Your service provider account is pending Admin approval. You will receive access once approved by the Super Admin.',
+          error: 'Your service provider account is pending Admin approval. You will receive access once approved by the Super Admin.',
           accountStatus: 'pending'
         });
       }
@@ -732,7 +873,8 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
         fullName: existingUser.fullName,
         phone: existingUser.phone,
         email: existingUser.email,
-        accountType: existingUser.accountType
+        accountType: existingUser.accountType,
+        tokenVersion: Number(existingUser.tokenVersion || 0)
       });
 
       return res.json({
@@ -749,7 +891,6 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
           accountType: existingUser.accountType,
           roles: [...new Set([...(existingUser.accountType === 'admin' ? [] : ['customer']), ...(Array.isArray(existingUser.roles) ? existingUser.roles : []), existingUser.accountType].filter(Boolean))],
           roleApplications: existingUser.roleApplications || {},
-          driverServices: existingUser.driverServices || [],
           status: existingUser.status,
           category: existingUser.category || null,
           categoryName: existingUser.categoryName || null,
@@ -802,7 +943,8 @@ app.post('/api/auth/otp/verify', authLimiter, async (req, res) => {
       fullName: newCustomer.fullName,
       phone: newCustomer.phone,
       email: newCustomer.email,
-      accountType: newCustomer.accountType
+      accountType: newCustomer.accountType,
+      tokenVersion: 0
     });
 
     return res.json({
@@ -845,31 +987,102 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       operatingMode,
       nicDocument,
       tradeCertificate,
-      driverServices = []
+      shieldToken,
+      registrationToken,
+      otp,
+      proposedServiceName,
+      newServiceName,
+      proposedServiceDescription,
+      newServiceDescription
     } = req.body || {};
+
+    let verifiedByOtpOrRegToken = false;
+    if (shieldToken) {
+      const challengeValid = await verifySecurityChallenge(shieldToken);
+      if (!challengeValid) {
+        return res.status(400).json({ error: 'Security challenge expired or invalid. Please refresh and try again.' });
+      }
+    } else if (registrationToken) {
+      const regDecoded = verifyToken(registrationToken);
+      if (!regDecoded || regDecoded.purpose !== 'customer_registration' || normalizePhone(regDecoded.phone) !== normalizePhone(String(phone || ''))) {
+        return res.status(400).json({ error: 'Invalid or expired registration verification token.' });
+      }
+      verifiedByOtpOrRegToken = true;
+    } else {
+      return res.status(400).json({ error: 'Security verification challenge is required to register an account.' });
+    }
 
     if (String(accountType).toLowerCase() === 'admin') {
       return res.status(403).json({ error: 'Admin accounts can only be provisioned by an existing authorized administrator.' });
     }
-    const role = ['customer', 'provider', 'driver'].includes(accountType) ? accountType : 'customer';
-    const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
-    const cleanProviderCategory = role === 'provider' ? String(category || 'other-services').trim() : null;
-    if (role === 'provider' && !PROVIDER_SERVICE_CATEGORIES.has(cleanProviderCategory)) {
-      return res.status(400).json({ error: 'Choose a supported service category.' });
+    if (!['customer', 'provider'].includes(String(accountType || 'customer').toLowerCase())) {
+      return res.status(400).json({ error: 'Registration supports Customer or Service Provider accounts only.' });
     }
-    const cleanProviderCategoryName = role === 'provider' ? PROVIDER_SERVICE_CATEGORIES.get(cleanProviderCategory) : null;
+    const role = accountType === 'provider' ? 'provider' : 'customer';
+    const cleanFullName = typeof fullName === 'string' ? fullName.trim() : '';
+    const rawProposedName = String(proposedServiceName || newServiceName || '').trim().slice(0, 80);
+    const rawProposedDesc = String(proposedServiceDescription || newServiceDescription || '').trim().slice(0, 400);
+    const requestedCategoryRaw = role === 'provider' ? String(category || 'other-services').trim() : null;
+
+    let cleanProviderCategory = null;
+    let cleanProviderCategoryName = null;
+    let proposedNewService = null;
+
+    if (role === 'provider') {
+      if (requestedCategoryRaw === '__new__') {
+        const proposedSlug = slugifyCategoryName(rawProposedName);
+        if (!rawProposedName || rawProposedName.length < 2 || proposedSlug.length < 2) {
+          return res.status(400).json({ error: 'Enter the new service name (at least 2 letters or numbers).' });
+        }
+        const matchedExisting = await findServiceCategory(rawProposedName);
+        cleanProviderCategory = matchedExisting ? matchedExisting.slug : proposedSlug;
+        cleanProviderCategoryName = matchedExisting ? matchedExisting.name : rawProposedName;
+        proposedNewService = {
+          id: `svc-${crypto.randomUUID().slice(0, 8)}`,
+          slug: cleanProviderCategory,
+          name: cleanProviderCategoryName,
+          description: rawProposedDesc || `${cleanProviderCategoryName} local services`,
+          isNewCategory: !matchedExisting,
+          status: 'pending'
+        };
+      } else {
+        const existingCat = await findServiceCategory(requestedCategoryRaw);
+        if (!existingCat && !PROVIDER_SERVICE_CATEGORIES.has(requestedCategoryRaw)) {
+          return res.status(400).json({ error: 'Choose a supported service category or propose a new service.' });
+        }
+        cleanProviderCategory = existingCat ? existingCat.slug : requestedCategoryRaw;
+        cleanProviderCategoryName = existingCat ? existingCat.name : PROVIDER_SERVICE_CATEGORIES.get(requestedCategoryRaw);
+        if (rawProposedName.length >= 2) {
+          const extraMatched = await findServiceCategory(rawProposedName);
+          const extraSlug = extraMatched ? extraMatched.slug : slugifyCategoryName(rawProposedName);
+          if (extraSlug.length >= 2) {
+            proposedNewService = {
+              id: `svc-${crypto.randomUUID().slice(0, 8)}`,
+              slug: extraSlug,
+              name: extraMatched ? extraMatched.name : rawProposedName,
+              description: rawProposedDesc || `${rawProposedName} local services`,
+              isNewCategory: !extraMatched,
+              status: 'pending'
+            };
+          }
+        }
+      }
+    }
     const cleanEmail = typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
     const cleanPhone = typeof phone === 'string' && phone.trim() ? phone.trim() : (cleanEmail ? cleanEmail.split('@')[0] : '');
     const cleanLocation = typeof location === 'string' ? location.trim() : '';
     const effectivePassword = password ? String(password) : null;
 
-    if (!cleanFullName || (role === 'customer' && !cleanPhone) || !effectivePassword || effectivePassword.length < 6) {
+    if (!cleanFullName || (role === 'customer' && !cleanPhone) || !effectivePassword || effectivePassword.length < 8) {
       return res.status(400).json({
         error: role === 'customer'
-          ? 'Name, mobile number and a password of at least 6 characters are required.'
-          : 'Full name, email/phone and a password of at least 6 characters are required.'
+          ? 'Name, mobile number and a password of at least 8 characters are required.'
+          : 'Full name, email/phone and a password of at least 8 characters are required.'
       });
     }
+
+    const validatedNicDocument = role === 'provider' ? validateKycDocument(nicDocument, 'NIC document') : null;
+    const validatedTradeCertificate = role === 'provider' ? validateKycDocument(tradeCertificate, 'Trade certificate') : null;
 
     // Provider onboarding captures operating model and optional BRN / NSN
     // before the application enters the Admin approval queue.
@@ -877,8 +1090,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     const cleanOperatingMode = role === 'provider' && ['shop', 'online', 'mobile'].includes(operatingMode) ? operatingMode : null;
     const cleanBaseChargeDigits = role === 'provider' ? String(baseCharge || '').replace(/[^0-9]/g, '') : '';
     const cleanBaseChargeAmount = cleanBaseChargeDigits ? Number.parseInt(cleanBaseChargeDigits, 10) : null;
-    if (['provider', 'driver'].includes(role) && !cleanLocation) {
-      return res.status(400).json({ error: 'Provider and Driver registration require a service or operating address.' });
+    if (role === 'provider' && !cleanLocation) {
+      return res.status(400).json({ error: 'Provider registration requires a service or operating address.' });
     }
     if (role === 'provider' && (!cleanOperatingMode || (cleanNsn && cleanNsn.length > 60))) {
       return res.status(400).json({ error: 'Provider registration requires a business/service address and operating mode (NSN/BRN max 60 chars if supplied).' });
@@ -886,13 +1099,13 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     if (role === 'provider' && String(baseCharge || '').trim() && (!Number.isSafeInteger(cleanBaseChargeAmount) || cleanBaseChargeAmount < 1 || cleanBaseChargeAmount > 10000000)) {
       return res.status(400).json({ error: 'Enter a valid starting charge or leave it blank to receive quote requests.' });
     }
-    if (['provider', 'driver'].includes(role) && !String(nicNumber || '').trim()) {
-      return res.status(400).json({ error: 'A National Identity Card number is required for Provider and Driver registration.' });
+    if (role === 'provider' && !String(nicNumber || '').trim()) {
+      return res.status(400).json({ error: 'A National Identity Card number is required for Provider registration.' });
     }
 
     // Sri Lankan NIC format: legacy 9 digits + V/X, or new 12-digit format.
     let cleanNic = null;
-    if (['provider', 'driver'].includes(role) && nicNumber) {
+    if (role === 'provider' && nicNumber) {
       const trimmedNic = String(nicNumber).replace(/[\s-]/g, '').trim().toUpperCase();
       const isLegacyNic = /^\d{9}[VX]$/.test(trimmedNic);
       const isNewNic = /^\d{12}$/.test(trimmedNic);
@@ -927,53 +1140,72 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       }
     }
 
-    const selectedDriverServices = role === 'driver' && Array.isArray(driverServices) ? [...new Set(driverServices.filter(type => ['food_delivery', 'ride', 'parcel_delivery'].includes(type)))] : [];
-    if (role === 'driver' && selectedDriverServices.length === 0) return res.status(400).json({ error: 'Select Passenger Ride, Shop & Grocery Delivery, Parcel Delivery, or any combination.' });
+    let phoneVerifiedByOtp = verifiedByOtpOrRegToken;
+    if (!phoneVerifiedByOtp && otp && cleanPhoneDigits) {
+      const otpCheck = await verifyOtp(cleanPhoneDigits, String(otp).trim());
+      if (!otpCheck?.valid) {
+        return res.status(400).json({ error: otpCheck?.error || 'Invalid OTP code.' });
+      }
+      phoneVerifiedByOtp = true;
+    }
 
-    // Provider and driver accounts require Admin approval before activation
-    const initialStatus = ['provider', 'driver'].includes(role) ? 'pending' : 'active';
+    // Provider accounts require Admin approval before activation
+    const initialStatus = role === 'provider' ? 'pending' : 'active';
 
     const initialRoleApps = {};
+    const initialServiceRequests = [];
     if (role === 'provider') {
+      const requestedAt = new Date().toISOString();
+      const formattedBaseCharge = cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null;
       initialRoleApps.provider = {
         status: 'pending',
-        requestedAt: new Date().toISOString(),
+        requestedAt,
         details: {
           category: cleanProviderCategory,
           categoryName: cleanProviderCategoryName,
+          proposedServiceName: proposedNewService?.name || null,
+          proposedServiceDescription: proposedNewService?.description || null,
+          isNewCategory: Boolean(proposedNewService?.isNewCategory),
           location: cleanLocation,
-          baseCharge: cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null,
+          baseCharge: formattedBaseCharge,
           nicNumber: cleanNic,
           nsnNumber: cleanNsn,
           operatingMode: cleanOperatingMode,
-          nicDocument: nicDocument || null,
-          tradeCertificate: tradeCertificate || null
+          hasNicDocument: Boolean(validatedNicDocument),
+          hasTradeCertificate: Boolean(validatedTradeCertificate)
         }
       };
-    } else if (role === 'driver') {
-      initialRoleApps.driver = {
-        status: 'pending',
-        requestedAt: new Date().toISOString(),
-        details: {
-          driverServices: selectedDriverServices,
-          location: cleanLocation,
-          nicNumber: cleanNic
-        }
-      };
+      if (proposedNewService) {
+        initialServiceRequests.push({
+          id: proposedNewService.id,
+          categorySlug: proposedNewService.slug,
+          categoryName: proposedNewService.name,
+          serviceName: proposedNewService.name,
+          description: proposedNewService.description,
+          baseCharge: cleanBaseChargeAmount || null,
+          isNewCategory: Boolean(proposedNewService.isNewCategory),
+          status: 'pending',
+          requestedAt
+        });
+      }
     }
 
     const newUser = {
       id: 'user-' + Date.now(),
       fullName: cleanFullName,
       phone: cleanPhone,
+      phoneVerified: phoneVerifiedByOtp,
       email: cleanEmail,
       location: cleanLocation || null,
       passwordHash: hashPassword(effectivePassword),
+      tokenVersion: 0,
       accountType: role,
       status: initialStatus,
-      driverServices: selectedDriverServices,
       category: cleanProviderCategory,
       categoryName: cleanProviderCategoryName,
+      proposedNewService,
+      serviceRequests: initialServiceRequests,
+      approvedServices: [],
       baseCharge: role === 'provider' && cleanBaseChargeAmount ? 'LKR ' + cleanBaseChargeAmount.toLocaleString('en-LK') : null,
       rating: null,
       reviewCount: 0,
@@ -981,14 +1213,20 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       nicNumber: cleanNic,
       nsnNumber: cleanNsn,
       operatingMode: cleanOperatingMode,
-      nicDocument: nicDocument || null,
-      tradeCertificate: tradeCertificate || null,
-      kycStatus: ['provider', 'driver'].includes(role) ? (cleanNic ? 'pending' : 'unverified') : 'verified',
+      hasNicDocument: Boolean(validatedNicDocument),
+      hasTradeCertificate: Boolean(validatedTradeCertificate),
+      kycStatus: role === 'provider' ? (cleanNic ? 'pending' : 'unverified') : 'verified',
       roleApplications: initialRoleApps,
       createdAt: new Date().toISOString()
     };
 
     await addUser(newUser);
+    if (validatedNicDocument || validatedTradeCertificate) {
+      await saveUserKycDocuments(newUser.id, {
+        nicDocument: validatedNicDocument,
+        tradeCertificate: validatedTradeCertificate
+      });
+    }
 
     publishEvent('user:registered', {
       user: {
@@ -1015,7 +1253,8 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       fullName: newUser.fullName,
       phone: newUser.phone,
       email: newUser.email,
-      accountType: newUser.accountType
+      accountType: newUser.accountType,
+      tokenVersion: 0
     });
 
     return res.json({
@@ -1023,9 +1262,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
       token,
       message: role === 'provider'
         ? 'Provider application submitted! Admin approval is required before your account becomes active.'
-        : role === 'driver'
-          ? 'Driver account created. Submit your selected driver services for Admin approval before accepting jobs.'
-          : 'Account created successfully.',
+        : 'Account created successfully.',
       user: {
         id: newUser.id,
         fullName: newUser.fullName,
@@ -1037,13 +1274,15 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
         roleApplications: initialRoleApps,
         status: newUser.status,
         category: newUser.category,
-        driverServices: newUser.driverServices || [],
         categoryName: newUser.categoryName,
         baseCharge: newUser.baseCharge,
         token
       }
     });
   } catch (err) {
+    if (err?.status === 400) {
+      return res.status(400).json({ error: err.message });
+    }
     console.error('Registration error:', err);
     res.status(500).json({ error: 'Registration failed. Please try again.' });
   }
@@ -1075,9 +1314,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       if (isValid) {
         if (user.status === 'pending') {
           return res.status(403).json({
-            error: user.accountType === 'driver'
-              ? 'Your Driver account is pending Super Admin approval. Access will be enabled after your driver application is approved.'
-              : 'Your service provider account is pending Super Admin approval. You will receive access once approved.',
+            error: 'Your service provider account is pending Super Admin approval. You will receive access once approved.',
             accountStatus: 'pending'
           });
         }
@@ -1093,7 +1330,8 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
           fullName: user.fullName,
           phone: user.phone,
           email: user.email,
-          accountType: user.accountType
+          accountType: user.accountType,
+          tokenVersion: Number(user.tokenVersion || 0)
         });
 
         return res.json({
@@ -1109,7 +1347,6 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
             accountType: user.accountType,
             roles: [...new Set([...(user.accountType === 'admin' ? [] : ['customer']), ...(Array.isArray(user.roles) ? user.roles : []), user.accountType].filter(Boolean))],
             roleApplications: user.roleApplications || {},
-            driverServices: user.driverServices || [],
             status: user.status,
             category: user.category || null,
             categoryName: user.categoryName || null,
@@ -1129,21 +1366,50 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 
 // Service categories endpoint
 app.get('/api/service-categories', async (_req, res) => {
-  res.json({
-    items: [
-      { id: 1, name: 'Food Shops', slug: 'food-shops', description: 'Fresh groceries, baked goods and snacks', icon: 'UtensilsCrossed', color: 'peach' },
-      { id: 2, name: 'Electrical Repair', slug: 'electrical-repair', description: 'Fast diagnostics for lights, wiring and appliances', icon: 'Zap', color: 'yellow' },
-      { id: 3, name: 'Plumbing', slug: 'plumbing', description: 'Repairs, fittings and leak maintenance', icon: 'Wrench', color: 'blue' },
-      { id: 4, name: 'Other Services', slug: 'other-services', description: 'Carpentry, painting, AC and house help', icon: 'Sparkles', color: 'lilac' },
-      { id: 5, name: 'Grocery Products', slug: 'grocery-products', description: 'Everyday grocery items and household essentials', icon: 'ShoppingBasket', color: 'green' }
-    ],
-    source: 'active'
-  });
+  try {
+    const [categories, users] = await Promise.all([
+      readServiceCategories({ includeInactive: false }),
+      getUsers()
+    ]);
+    const activeProviders = (users || []).filter(u =>
+      (u.accountType === 'provider' || (Array.isArray(u.roles) && u.roles.includes('provider'))) &&
+      (u.accountType === 'provider' ? u.status === 'active' : u.providerStatus === 'active')
+    );
+    const items = categories.map(cat => {
+      const providerCount = activeProviders.filter(p =>
+        p.category === cat.slug ||
+        (Array.isArray(p.approvedServices) && p.approvedServices.some(svc => svc.categorySlug === cat.slug))
+      ).length;
+      return { ...cat, providerCount };
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ items, source: 'active' });
+  } catch (err) {
+    console.error('Fetch service categories error:', err);
+    return res.status(500).json({ error: 'Could not load service categories.' });
+  }
+});
+
+app.get('/api/admin/service-categories', requireAdmin, async (_req, res) => {
+  const items = await readServiceCategories({ includeInactive: true });
+  return res.json({ items });
+});
+
+app.put('/api/admin/service-categories', requireAdmin, async (req, res) => {
+  try {
+    const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+    const saved = await saveAdminServiceCategories(rawItems);
+    activeProvidersCache = null;
+    activeProvidersCacheExpiresAt = 0;
+    publishEvent('service_categories:updated', { count: saved.length });
+    return res.json({ items: saved });
+  } catch (err) {
+    console.error('Save admin service categories error:', err);
+    return res.status(500).json({ error: 'Could not save service categories.' });
+  }
 });
 
 // Public / Customer: Get active verified service providers by category / location with Haversine Distance Sorting & Geofencing
-let activeProvidersCache = null;
-let activeProvidersCacheExpiresAt = 0;
 
 app.get('/api/providers', async (req, res) => {
   try {
@@ -1220,7 +1486,6 @@ app.get('/api/providers', async (req, res) => {
       return {
         id: p.id,
         fullName: p.fullName,
-        phone: p.phone,
         location: p.location || 'Local Area',
         lat: pLat,
         lng: pLng,
@@ -1275,7 +1540,7 @@ app.get('/api/providers', async (req, res) => {
   }
 });
 
-// User: Update active location (Customer / Provider / Driver)
+// User: Update active location (Customer / Provider)
 
 // Geocoding & Sri Lanka Location Search APIs
 app.get('/api/geo/search', async (req, res) => {
@@ -1318,7 +1583,7 @@ app.patch('/api/users/location', requireAuth, async (req, res) => {
       }
       return user;
     });
-    return res.json({ status: 'ok', location: cleanLocation, user: updated });
+    return res.json({ status: 'ok', location: cleanLocation, user: sanitizeUser(updated) });
   } catch (err) {
     console.error('Update user location error:', err);
     return res.status(500).json({ error: 'Could not update user location.' });
@@ -1419,26 +1684,43 @@ app.patch('/api/providers/profile', requireAuth, async (req, res) => {
   }
 });
 
-// Provider requests approval before listing an additional service category.
+// Provider requests approval before listing an additional service or proposing a new category.
 app.post('/api/providers/services', requireAuth, async (req, res) => {
   try {
     if (req.user.accountType !== 'provider' || req.user.status !== 'active') return res.status(403).json({ error: 'An active provider account is required.' });
-    const categorySlug = String(req.body?.categorySlug || '');
-    const serviceName = String(req.body?.serviceName || '').trim().slice(0, 120);
+    const rawSlug = String(req.body?.categorySlug || '').trim();
+    const rawNewCategoryName = String(req.body?.newCategoryName || '').trim().slice(0, 80);
+    const serviceName = String(req.body?.serviceName || rawNewCategoryName || '').trim().slice(0, 120);
     const description = String(req.body?.description || '').trim().slice(0, 1000);
     const amount = Number(req.body?.baseCharge);
-    if (!PROVIDER_SERVICE_CATEGORIES.has(categorySlug) || !serviceName || serviceName.length < 2 || description.length < 10 ||
+
+    let resolvedCategorySlug = '';
+    let resolvedCategoryName = '';
+    let isNewCategory = false;
+    if (rawSlug === '__new__' || (!rawSlug && rawNewCategoryName)) {
+      const targetName = rawNewCategoryName || serviceName;
+      const existing = await findServiceCategory(targetName);
+      resolvedCategorySlug = existing ? existing.slug : slugifyCategoryName(targetName);
+      resolvedCategoryName = existing ? existing.name : targetName;
+      isNewCategory = !existing;
+    } else {
+      const existing = await findServiceCategory(rawSlug);
+      resolvedCategorySlug = existing ? existing.slug : (PROVIDER_SERVICE_CATEGORIES.has(rawSlug) ? rawSlug : '');
+      resolvedCategoryName = existing ? existing.name : (PROVIDER_SERVICE_CATEGORIES.get(rawSlug) || '');
+    }
+
+    if (!resolvedCategorySlug || resolvedCategorySlug.length < 2 || !serviceName || serviceName.length < 2 || description.length < 10 ||
       !Number.isSafeInteger(amount) || amount < 1 || amount > 10000000) {
-      return res.status(400).json({ error: 'Choose a valid category and provide a service name, at least 10 characters of description and a whole-number LKR price.' });
+      return res.status(400).json({ error: 'Choose a valid category (or new service name) and provide a service name, at least 10 characters of description and a whole-number LKR price.' });
     }
     const requestId = crypto.randomUUID();
     const updated = await updateUser(req.user.id, user => {
       user.serviceRequests = Array.isArray(user.serviceRequests) ? user.serviceRequests : [];
-      const duplicate = user.serviceRequests.some(item => item.categorySlug === categorySlug && item.serviceName.toLowerCase() === serviceName.toLowerCase() && ['pending', 'approved'].includes(item.status));
+      const duplicate = user.serviceRequests.some(item => item.categorySlug === resolvedCategorySlug && item.serviceName.toLowerCase() === serviceName.toLowerCase() && ['pending', 'approved'].includes(item.status));
       if (duplicate) return user;
       user.serviceRequests.unshift({
-        id: requestId, categorySlug, categoryName: PROVIDER_SERVICE_CATEGORIES.get(categorySlug),
-        serviceName, description, baseCharge: amount, status: 'pending',
+        id: requestId, categorySlug: resolvedCategorySlug, categoryName: resolvedCategoryName,
+        serviceName, description, baseCharge: amount, isNewCategory, status: 'pending',
         requestedAt: new Date().toISOString()
       });
       return user;
@@ -1534,6 +1816,19 @@ app.patch('/api/admin/provider-service-requests/:userId/:requestId', requireAdmi
     return user;
   });
   const reviewed = updated?.serviceRequests?.find(item => item.id === req.params.requestId);
+  if (decision === 'approved' && reviewed) {
+    const activatedCat = await approveServiceCategory({
+      slug: reviewed.categorySlug,
+      name: reviewed.categoryName || reviewed.serviceName,
+      description: reviewed.description || `${reviewed.serviceName} local services`,
+      approvedBy: req.user.id
+    });
+    activeProvidersCache = null;
+    activeProvidersCacheExpiresAt = 0;
+    if (activatedCat) {
+      publishEvent('service_categories:updated', { category: activatedCat, providerId: target.id });
+    }
+  }
   publishEvent('provider:service_request_reviewed', { providerId: target.id, status: decision, requestId: req.params.requestId });
   return res.json({ request: reviewed, approvedServices: updated?.approvedServices || [] });
 });
@@ -1642,7 +1937,7 @@ app.post('/api/bookings', requireAuth, async (req, res) => {
       providerName: provider.fullName,
       providerPhone: provider.phone,
       categorySlug: resolvedCategorySlug,
-      categoryName: selectedService?.categoryName || (provider.category === resolvedCategorySlug ? provider.categoryName : PROVIDER_SERVICE_CATEGORIES.get(resolvedCategorySlug)) || 'General Services',
+      categoryName: selectedService?.categoryName || (provider.category === resolvedCategorySlug ? provider.categoryName : (await findServiceCategory(resolvedCategorySlug))?.name || PROVIDER_SERVICE_CATEGORIES.get(resolvedCategorySlug)) || 'General Services',
       serviceId: selectedService?.id || null,
       serviceName: selectedService?.serviceName || provider.categoryName || 'General Service',
       serviceAddress: cleanAddress,
@@ -2640,15 +2935,18 @@ app.get('/api/ledger/booking/:bookingId', requireAuth, async (req, res) => {
 // The account directory and application queue deliberately omit document payloads.
 app.get('/api/admin/users/:id/kyc-documents', requireAdmin, async (req, res) => {
   try {
-    const user = (await getUsers()).find(item => item.id === req.params.id && ['provider', 'driver'].includes(item.accountType));
-    if (!user) return res.status(404).json({ error: 'Provider or driver account not found.' });
+    const user = (await getUsers()).find(item => item.id === req.params.id && (item.accountType === 'provider' || item.roleApplications?.provider));
+    if (!user) return res.status(404).json({ error: 'Provider account not found.' });
+    const storedDocs = await readUserKycDocuments(user.id);
+    const nicDoc = storedDocs.nicDocument || user.nicDocument || null;
+    const tradeCert = storedDocs.tradeCertificate || user.tradeCertificate || null;
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     res.setHeader('Pragma', 'no-cache');
-    await recordAdminAudit(req, 'kyc.documents_viewed', 'user', user.id, { accountType: user.accountType, documentTypes: [user.nicDocument ? 'nic' : null, user.tradeCertificate ? 'trade_certificate' : null].filter(Boolean) });
+    await recordAdminAudit(req, 'kyc.documents_viewed', 'user', user.id, { accountType: user.accountType, documentTypes: [nicDoc ? 'nic' : null, tradeCert ? 'trade_certificate' : null].filter(Boolean) });
     return res.json({
       userId: user.id,
-      nicDocument: user.nicDocument || null,
-      tradeCertificate: user.tradeCertificate || null
+      nicDocument: nicDoc,
+      tradeCertificate: tradeCert
     });
   } catch (error) {
     console.error('Fetch KYC documents error:', error);
@@ -2657,6 +2955,7 @@ app.get('/api/admin/users/:id/kyc-documents', requireAdmin, async (req, res) => 
 });
 
 function sanitizeAdminAccount(u) {
+  const safeBase = sanitizeUser(u) || {};
   return {
     id: u.id,
     fullName: u.fullName,
@@ -2665,10 +2964,8 @@ function sanitizeAdminAccount(u) {
     location: u.location || 'Not specified',
     accountType: u.accountType,
     roles: [...new Set([...(Array.isArray(u.roles) ? u.roles : []), u.accountType].filter(Boolean))],
-    roleApplications: u.roleApplications || {},
+    roleApplications: safeBase.roleApplications || {},
     providerStatus: u.providerStatus || (u.accountType === 'provider' ? u.status : null),
-    driverStatus: u.driverStatus || (u.accountType === 'driver' ? u.status : null),
-    driverServices: u.driverServices || [],
     status: u.status || 'active',
     category: u.category || null,
     categoryName: u.categoryName || null,
@@ -2676,7 +2973,9 @@ function sanitizeAdminAccount(u) {
     nicNumber: u.nicNumber || null,
     nsnNumber: u.nsnNumber || null,
     operatingMode: u.operatingMode || null,
-    kycStatus: u.kycStatus || (['provider', 'driver'].includes(u.accountType) ? 'unverified' : 'verified'),
+    hasNicDocument: Boolean(u.hasNicDocument || u.nicDocument),
+    hasTradeCertificate: Boolean(u.hasTradeCertificate || u.tradeCertificate),
+    kycStatus: u.kycStatus || (u.accountType === 'provider' ? 'unverified' : 'verified'),
     createdAt: u.createdAt || new Date().toISOString()
   };
 }
@@ -2698,21 +2997,17 @@ app.get('/api/admin/users', requireAdmin, async (_req, res) => {
   }
 });
 
-// Admin: Single-roundtrip verification queue combining users, driver apps, role apps, and service requests
+// Admin: Single-roundtrip verification queue combining users, role apps, and service requests
 app.get('/api/admin/verification-queue', requireAdmin, async (_req, res) => {
   try {
-    const [users, driverState] = await Promise.all([
-      getUsers(),
-      readPersistentState('driver-services', path.join(commissionSettlementDataDir, 'driver-services.json'), { applications: [], jobs: [], presence: {} })
-    ]);
+    const users = await getUsers();
     const sanitizedUsers = users.map(sanitizeAdminAccount);
-    const driverApps = Array.isArray(driverState?.applications) ? driverState.applications : [];
     const roleApps = [];
     const seen = new Set();
     const serviceRequests = [];
 
     for (const user of users) {
-      if (['provider', 'driver'].includes(user.accountType) && ['pending', 'active', 'rejected'].includes(user.status)) {
+      if (user.accountType === 'provider' && ['pending', 'active', 'rejected'].includes(user.status)) {
         const key = `${user.id}:${user.accountType}`;
         seen.add(key);
         const existingApp = user.roleApplications?.[user.accountType];
@@ -2727,8 +3022,7 @@ app.get('/api/admin/verification-queue', requireAdmin, async (_req, res) => {
             nicNumber: user.nicNumber,
             nsnNumber: user.nsnNumber,
             operatingMode: user.operatingMode,
-            baseCharge: user.baseCharge,
-            driverServices: user.driverServices || []
+            baseCharge: user.baseCharge
           }
         };
         roleApps.push({
@@ -2771,7 +3065,6 @@ app.get('/api/admin/verification-queue', requireAdmin, async (_req, res) => {
 
     res.json({
       users: sanitizedUsers,
-      driverApps,
       roleApps,
       serviceRequests
     });
@@ -2794,30 +3087,40 @@ app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
     const updated = await updateUser(id, u => {
       u.status = status;
       const now = new Date().toISOString();
-      if (status === 'active' && ['provider', 'driver'].includes(u.accountType)) {
+      if (status === 'active' && u.accountType === 'provider') {
         u.kycStatus = 'verified';
-        if (u.accountType === 'provider') u.providerStatus = 'active';
-        if (u.accountType === 'driver') {
-          u.driverStatus = 'active';
-          u.driverApplicationStatus = 'approved';
-          u.driverReviewedAt = now;
-          if (Array.isArray(u.driverServices) && u.driverServices.length) {
-            u.driverApprovedServices = [...u.driverServices];
-          }
-        }
+        u.providerStatus = 'active';
         if (u.roleApplications?.[u.accountType]) {
           u.roleApplications[u.accountType].status = 'approved';
           u.roleApplications[u.accountType].reviewedAt = now;
         }
-        delete u.rejectionReason;
-      } else if (status === 'rejected' && ['provider', 'driver'].includes(u.accountType)) {
-        if (u.accountType === 'provider') u.providerStatus = 'rejected';
-        if (u.accountType === 'driver') {
-          u.driverStatus = 'rejected';
-          u.driverApplicationStatus = 'rejected';
-          u.driverApprovedServices = [];
-          u.driverReviewedAt = now;
+        if (u.proposedNewService?.name) {
+          u.proposedNewService.status = 'approved';
+          u.proposedNewService.approvedAt = now;
+          u.approvedServices = Array.isArray(u.approvedServices) ? u.approvedServices : [];
+          const pSlug = u.proposedNewService.slug || slugifyCategoryName(u.proposedNewService.name);
+          if (!u.approvedServices.some(s => s.categorySlug === pSlug && String(s.serviceName || '').toLowerCase() === u.proposedNewService.name.toLowerCase())) {
+            u.approvedServices.push({
+              id: u.proposedNewService.id || `svc-${Date.now()}`,
+              categorySlug: pSlug,
+              categoryName: u.proposedNewService.name,
+              serviceName: u.proposedNewService.name,
+              description: u.proposedNewService.description || `${u.proposedNewService.name} service by ${u.fullName}`,
+              baseCharge: u.baseCharge || null,
+              approvedAt: now
+            });
+          }
+          if (Array.isArray(u.serviceRequests)) {
+            u.serviceRequests = u.serviceRequests.map(reqItem =>
+              reqItem && reqItem.status === 'pending' && String(reqItem.serviceName || '').toLowerCase() === u.proposedNewService.name.toLowerCase()
+                ? { ...reqItem, status: 'approved', reviewedAt: now, reviewedBy: req.user.id }
+                : reqItem
+            );
+          }
         }
+        delete u.rejectionReason;
+      } else if (status === 'rejected' && u.accountType === 'provider') {
+        u.providerStatus = 'rejected';
         if (u.roleApplications?.[u.accountType]) {
           u.roleApplications[u.accountType].status = 'rejected';
           u.roleApplications[u.accountType].reviewedAt = now;
@@ -2836,10 +3139,8 @@ app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
       return res.status(404).json({ error: 'User not found.' });
     }
 
-    if (updated.accountType === 'driver') {
-      const driverDecision = status === 'active' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending';
-      await syncDriverApplicationsForUser(updated, driverDecision, req.user.id);
-      publishEvent('driver:application_reviewed', { userId: id, status: driverDecision });
+    if (status === 'active' && updated.accountType === 'provider') {
+      await activateApprovedProviderCategories(updated, req.user.id);
     }
 
     await recordAdminAudit(req, 'account.status_changed', 'user', id, { accountType: updated.accountType, to: status });
@@ -2873,20 +3174,15 @@ app.patch('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
   }
 });
 
-// Admin: Purge all non-admin (demo/customer/provider/driver) accounts cleanly
+// Admin: Purge all non-admin (demo/customer/provider) accounts cleanly
 app.post('/api/admin/users/purge-non-admin', requireAdmin, async (req, res) => {
   try {
     const users = await getUsers();
     const adminsOnly = users.filter(u =>
-      u && (u.accountType === 'admin' || u.email === 'arikarran14@gmail.com' || u.id === 'ary-bootstrap-admin')
+      u && (u.accountType === 'admin' || isDesignatedSuperAdmin(u) || u.id === 'ary-bootstrap-admin')
     );
     const removedUsers = users.filter(u => !adminsOnly.includes(u));
     await saveUsers(adminsOnly);
-    for (const removed of removedUsers) {
-      if (removed?.id) {
-        await removeDriverRecordsForUser(removed.id).catch(() => {});
-      }
-    }
     await recordAdminAudit(req, 'account.purge_non_admin', 'system', 'users', { removedCount: removedUsers.length });
     publishEvent('user:status_changed', { purgedCount: removedUsers.length });
     res.json({
@@ -2912,12 +3208,11 @@ app.delete('/api/admin/users/:id', requireAdmin, async (req, res) => {
       return res.status(404).json({ error: 'User not found.' });
     }
 
-    if (target.email === 'arikarran14@gmail.com' || target.id === 'user-admin-arikarran' || target.accountType === 'admin') {
+    if (isDesignatedSuperAdmin(target) || target.accountType === 'admin') {
       return res.status(403).json({ error: 'Super Admin account cannot be deleted.' });
     }
 
     await deleteUser(id);
-    await removeDriverRecordsForUser(id).catch(() => {});
     await recordAdminAudit(req, 'account.deleted', 'user', id, { accountType: target.accountType });
     publishEvent('user:status_changed', { userId: id, status: 'deleted' });
 
@@ -2934,8 +3229,8 @@ app.post('/api/admin/users/:id/reset-password', requireAdmin, async (req, res) =
     const { newPassword, password } = req.body || {};
     const effectiveNewPassword = typeof newPassword === 'string' && newPassword.trim() ? newPassword : password;
 
-    if (!effectiveNewPassword || typeof effectiveNewPassword !== 'string' || effectiveNewPassword.trim().length < 6) {
-      return res.status(400).json({ error: 'New password must be at least 6 characters long.' });
+    if (!effectiveNewPassword || typeof effectiveNewPassword !== 'string' || effectiveNewPassword.trim().length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters long.' });
     }
 
     const trimmedPassword = effectiveNewPassword.trim();
@@ -2948,9 +3243,12 @@ app.post('/api/admin/users/:id/reset-password', requireAdmin, async (req, res) =
       return res.status(404).json({ error: 'User account not found.' });
     }
 
+    const changedAt = new Date().toISOString();
     await updateUser(id, u => {
       u.passwordHash = newPasswordHash;
-      u.updatedAt = new Date().toISOString();
+      u.tokenVersion = Number(u.tokenVersion || 0) + 1;
+      u.passwordChangedAt = changedAt;
+      u.updatedAt = changedAt;
       return u;
     });
 
@@ -2960,6 +3258,10 @@ app.post('/api/admin/users/:id/reset-password', requireAdmin, async (req, res) =
         [newPasswordHash, id]
       ).catch(err => console.warn('Postgres password update warning:', err.message));
     }
+
+    await recordAdminAudit(req, 'account.password_reset', 'user', id, {
+      targetAccountType: target.accountType
+    });
 
     res.json({
       status: 'ok',
@@ -2999,12 +3301,6 @@ app.use((err, _req, res, _next) => {
 const isDirectServerRun = Boolean(process.argv[1] && process.argv[1].includes('server.js'));
 if (isDirectServerRun || (process.env.NODE_ENV !== 'test' && (process.env.PORT || !process.env.VERCEL))) {
   const httpServer = http.createServer(app);
-  initRealtimeSocket(httpServer, {
-    verifyToken,
-    getUsers,
-    isAllowedOrigin,
-    readJobsSnapshot
-  });
   httpServer.listen(port, () => {
     console.log(`ARY Services API listening on port ${port}`);
   });

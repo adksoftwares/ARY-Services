@@ -14,7 +14,6 @@ class AryAdminApi {
   static io.Socket? _socket;
   static final http.Client _client = http.Client();
   static const Duration _reqTimeout = Duration(seconds: 15);
-  static Map<String, dynamic> cachedDispatch = {};
 
   static Map<String, String> get _headers => {
         'Content-Type': 'application/json',
@@ -128,18 +127,15 @@ class AryAdminApi {
     );
 
     const events = [
-      'driver:application_created',
       'user:role_application_created',
       'user:registered',
       'user:status_changed',
-      'driver:location_updated',
-      'job:dispatched',
       'booking:created',
       'booking:cash_collected',
       'grocery:order_updated',
-      'driver:job_updated',
       'dispute:raised',
       'provider:service_request_created',
+      'service_categories:updated',
     ];
     for (final ev in events) {
       _socket!.on(ev, (_) => onRefresh());
@@ -178,17 +174,6 @@ class AryAdminApi {
       _request('DELETE', '/api/admin/users/${Uri.encodeComponent(userId)}');
 
   // ── Applications & Service Requests ────────────────────────────────────────
-  static Future<List<dynamic>> fetchDriverApplications() async {
-    final data = await _request('GET', '/api/admin/driver-applications');
-    return (data['applications'] as List<dynamic>?) ?? [];
-  }
-
-  static Future<void> decideDriverApp(String id, String status, {String reason = ''}) =>
-      _request('PATCH', '/api/admin/driver-applications/${Uri.encodeComponent(id)}', body: {
-        'status': status,
-        if (reason.trim().isNotEmpty) 'reason': reason.trim(),
-      });
-
   static Future<List<dynamic>> fetchRoleApplications() async {
     final data = await _request('GET', '/api/admin/role-applications');
     return (data['applications'] as List<dynamic>?) ?? [];
@@ -209,13 +194,6 @@ class AryAdminApi {
       _request('PATCH', '/api/admin/provider-service-requests/${Uri.encodeComponent(userId)}/${Uri.encodeComponent(requestId)}', body: {
         'status': status,
       });
-
-  // ── Live Dispatch ──────────────────────────────────────────────────────────
-  static Future<Map<String, dynamic>> fetchDispatch() async {
-    final data = await _request('GET', '/api/admin/driver-dispatch');
-    cachedDispatch = data;
-    return data;
-  }
 
   // ── Cash Payments, Commission Settlements, Payouts & Disputes ──────────────
   static Future<Map<String, dynamic>> fetchCashPayments() =>

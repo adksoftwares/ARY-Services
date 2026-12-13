@@ -58,6 +58,7 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
   Timer? _pollTimer;
   String? _error;
   List<dynamic> _providers = [];
+  List<ServiceCategoryItem> _categories = List<ServiceCategoryItem>.from(kServiceCategories);
 
   @override
   void initState() {
@@ -65,19 +66,57 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     _selectedCategory = widget.initialCategory;
     _searchController.text = widget.initialQuery;
+    _applyCachedCategories();
     _applyLocalProvidersFallback();
+    _loadCategories();
     _loadProviders(silent: _providers.isNotEmpty);
     _pollTimer = Timer.periodic(const Duration(seconds: 6), (_) {
       if (mounted && _foreground && widget.isActive) {
+        _loadCategories();
         _loadProviders(silent: true);
       }
     });
+  }
+
+  void _applyCachedCategories() {
+    if (AryCustomerApi.cachedServiceCategories.isEmpty) return;
+    _buildCategoryListFromApi(AryCustomerApi.cachedServiceCategories, setDirectly: true);
+  }
+
+  void _buildCategoryListFromApi(List<dynamic> rawItems, {bool setDirectly = false}) {
+    final bySlug = {for (final item in kServiceCategories) item.slug: item};
+    final built = <ServiceCategoryItem>[
+      bySlug['all']!,
+    ];
+    final seen = <String>{'all'};
+    for (final raw in rawItems) {
+      if (raw is! Map) continue;
+      final slug = (raw['slug'] ?? '').toString().trim();
+      final name = (raw['name'] ?? '').toString().trim();
+      if (slug.isEmpty || name.isEmpty || seen.contains(slug)) continue;
+      seen.add(slug);
+      final known = bySlug[slug];
+      built.add(known ?? ServiceCategoryItem(slug, name, Icons.miscellaneous_services_rounded, const Color(0xFF0F766E)));
+    }
+    if (setDirectly) {
+      _categories = built;
+    } else if (mounted) {
+      setState(() => _categories = built);
+    }
+  }
+
+  Future<void> _loadCategories() async {
+    final items = await AryCustomerApi.fetchServiceCategories();
+    if (items.isNotEmpty) {
+      _buildCategoryListFromApi(items);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     if (_foreground && widget.isActive) {
+      _loadCategories();
       _loadProviders(silent: true);
     }
   }
@@ -89,8 +128,10 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
       _selectedCategory = widget.initialCategory;
       _searchController.text = widget.initialQuery;
       _applyLocalProvidersFallback();
+      _loadCategories();
       _loadProviders(silent: _providers.isNotEmpty);
     } else if (widget.isActive && !oldWidget.isActive) {
+      _loadCategories();
       _loadProviders(silent: true);
     }
   }
@@ -430,10 +471,10 @@ class _ServicesScreenState extends State<ServicesScreen> with WidgetsBindingObse
                   height: 38,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: kServiceCategories.length,
+                    itemCount: _categories.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, idx) {
-                      final cat = kServiceCategories[idx];
+                      final cat = _categories[idx];
                       final active = _selectedCategory == cat.slug;
                       return ChoiceChip(
                         label: Text(cat.label),

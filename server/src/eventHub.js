@@ -5,16 +5,10 @@ const clients = new Set();
 function canReceive(client, eventType, payload = {}) {
   if (client.role === 'admin') return true;
   const booking = payload.booking || {};
-  const job = payload.job || {};
   const userId = client.userId;
   if (eventType.startsWith('booking:')) {
     return userId === (payload.customerId || booking.customerId) ||
       userId === (payload.providerId || booking.providerId);
-  }
-  if (eventType.startsWith('driver:')) {
-    if (client.role === 'driver' && eventType === 'driver:job_created') return true;
-    return (client.role === 'driver' && (userId === payload.driverId || userId === payload.userId || userId === job.driverId)) ||
-      userId === payload.customerId || userId === job.customerId;
   }
   if (eventType.startsWith('grocery:')) {
     const order = payload.order || {};

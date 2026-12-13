@@ -1,6 +1,6 @@
 # ARY Services (v2.0)
 
-A high-performance, mobile-first Sri Lankan service marketplace monorepo featuring four specialized React 18 + Vite applications sharing a unified design system and backend Express API.
+A high-performance, mobile-first Sri Lankan service marketplace monorepo featuring three specialized React 18 + Vite applications sharing a unified design system and backend Express API.
 
 ---
 
@@ -8,12 +8,11 @@ A high-performance, mobile-first Sri Lankan service marketplace monorepo featuri
 
 | Application | Workspace | Path | Target Users |
 | :--- | :--- | :--- | :--- |
-| **Customer App** | `@ary/customer` | `apps/customer` / `src/apps/customer` | Consumers discovering verified trades, booking rides, ordering groceries |
-| **Provider Portal** | `@ary/provider` | `apps/provider` / `src/apps/provider` | Independent service contractors managing jobs, quotes, escrow wallet & reviews |
-| **Driver Network** | `@ary/driver` | `apps/driver` / `src/apps/driver` | Mobility and delivery drivers with one-handed UI, GPS telematics & PIN keypad |
+| **Customer App** | `@ary/customer` | `apps/customer` / `src/apps/customer` | Consumers discovering verified trades, ordering food & fresh groceries |
+| **Provider Portal** | `@ary/provider` | `apps/provider` / `src/apps/provider` | Service providers & shops managing jobs, orders, quotes, wallet & reviews |
 | **Admin Dashboard** | `@ary/admin-dashboard` | `apps/admin-dashboard` / `src/apps/admin` | Super Admins managing users, KYC documents, disputes arbitration & CEFT payouts |
 
-Native Android packages are configured via Capacitor WebView wrappers under `mobile/customer`, `mobile/provider`, and `mobile/driver`.
+Native Android packages are configured via Capacitor WebView wrappers under `mobile/customer`, `mobile/provider`, and `mobile/admin`.
 
 ---
 
@@ -35,13 +34,11 @@ Native Android packages are configured via Capacitor WebView wrappers under `mob
 # Run Development Servers
 npm run dev:customer     # Customer app on Vite
 npm run dev:provider     # Provider workspace
-npm run dev:driver       # Driver operations
 npm run dev:admin        # Admin dashboard
 
 # Build Production Bundles (with manualChunks code-splitting)
 npm run build:customer
 npm run build:provider
-npm run build:driver
 npm run build:admin
 ```
 
@@ -54,7 +51,7 @@ npm run build:mobile
 # Build & sync individual mobile applications
 npm run build:mobile:customer
 npm run build:mobile:provider
-npm run build:mobile:driver
+npm run build:mobile:admin
 ```
 
 ### Automated Quality Gates & Testing

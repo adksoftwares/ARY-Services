@@ -53,26 +53,6 @@ BEGIN
       END IF;
       previous_item := NULL;
     END LOOP;
-  ELSIF NEW.collection = 'driver-services' THEN
-    new_items := CASE WHEN jsonb_typeof(NEW.payload->'jobs') = 'array' THEN NEW.payload->'jobs' ELSE '[]'::jsonb END;
-    IF TG_OP = 'UPDATE' THEN
-      old_items := CASE WHEN jsonb_typeof(OLD.payload->'jobs') = 'array' THEN OLD.payload->'jobs' ELSE '[]'::jsonb END;
-    ELSE
-      old_items := '[]'::jsonb;
-    END IF;
-    FOR item IN SELECT value FROM jsonb_array_elements(new_items) AS rows(value) LOOP
-      SELECT value INTO previous_item
-      FROM jsonb_array_elements(old_items) AS rows(value)
-      WHERE value->>'id' = item->>'id'
-      LIMIT 1;
-      new_method := COALESCE(item->>'paymentMethod', item->>'payment_method');
-      old_method := COALESCE(previous_item->>'paymentMethod', previous_item->>'payment_method');
-      IF (previous_item IS NULL AND (new_method IS NULL OR lower(new_method) NOT IN ('cash', 'cash_on_delivery')))
-        OR (previous_item IS NOT NULL AND new_method IS DISTINCT FROM old_method AND new_method IS NOT NULL AND lower(new_method) NOT IN ('cash', 'cash_on_delivery')) THEN
-        RAISE EXCEPTION 'ARY Services accepts cash payment methods only.' USING ERRCODE = '23514';
-      END IF;
-      previous_item := NULL;
-    END LOOP;
   END IF;
   RETURN NEW;
 END;

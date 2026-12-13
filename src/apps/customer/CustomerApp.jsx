@@ -12,7 +12,6 @@ import {
   Wrench,
   Sparkles,
   Package,
-  Bike,
   Utensils,
   Moon,
   Sun,
@@ -50,7 +49,6 @@ import { LanguageProvider, useT } from '../../utils/i18n';
 
 // Route-level and heavy section code-splitting
 const GroceryMarketplace = lazy(() => import('../../components/customer/GroceryMarketplace'));
-const MobilityServices = lazy(() => import('../../components/customer/MobilityServices'));
 const MyBookingsList = lazy(() => import('../../components/customer/MyBookingsList'));
 const DesignSystemShowcase = lazy(() => import('../../components/design-system-showcase/DesignSystemShowcase'));
 
@@ -133,9 +131,6 @@ function CustomerHeader({ address, launchCity, onOpenLocationModal, onOpenProfil
         <Link to="/" className={`nav-link-btn ${location.pathname === '/' ? 'active' : ''}`}>
           <Home size={15} /> Home
         </Link>
-        <Link to="/rides" className={`nav-link-btn ${location.pathname === '/rides' ? 'active' : ''}`}>
-          <Bike size={15} /> Rides
-        </Link>
         <Link to="/grocery" className={`nav-link-btn ${location.pathname === '/grocery' ? 'active' : ''}`}>
           <ShoppingBag size={15} /> Mart
         </Link>
@@ -192,7 +187,6 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile }) {
   const location = useLocation();
 
   const isHome = location.pathname === '/';
-  const isRides = location.pathname === '/rides';
   const isGrocery = location.pathname === '/grocery';
   const isBookings = location.pathname === '/bookings';
 
@@ -204,13 +198,7 @@ function CustomerMobileBottomNav({ bookingsCount = 0, onOpenProfile }) {
         <span>Home</span>
       </Link>
 
-      {/* 2. Rides (Full-screen PickMe Map & Bottom Sheet) */}
-      <Link to="/rides" className={`mob-nav-item ${isRides ? 'active' : ''}`}>
-        <span className="mob-nav-icon-box"><Bike size={20} /></span>
-        <span>Rides</span>
-      </Link>
-
-      {/* 3. Grocery Mart */}
+      {/* 2. Grocery Mart */}
       <Link to="/grocery" className={`mob-nav-item ${isGrocery ? 'active' : ''}`}>
         <span className="mob-nav-icon-box"><ShoppingBag size={20} /></span>
         <span>Mart</span>
@@ -277,6 +265,7 @@ function CustomerWorkspace() {
   const [coords, setCoords] = useState(currentUser?.coords || null);
   const [locationModalOpen, setLocationModalOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState(null);
+  const [serviceCategories, setServiceCategories] = useState([]);
   const [providers, setProviders] = useState([]);
   const [popularProviders, setPopularProviders] = useState([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
@@ -407,6 +396,17 @@ function CustomerWorkspace() {
 
   useEffect(() => () => { providerRequestRef.current += 1; }, []);
 
+  const fetchServiceCategories = useCallback(async () => {
+    try {
+      const response = await fetch(`${API_BASE}/service-categories`);
+      if (!response.ok) return;
+      const data = await response.json().catch(() => ({}));
+      if (Array.isArray(data?.items)) {
+        setServiceCategories(data.items.filter(item => item && typeof item === 'object' && item.slug));
+      }
+    } catch {}
+  }, []);
+
   const handleAutoDetectLocation = useCallback(async () => {
     try {
       setNotice('📍 Detecting your current location in Sri Lanka...');
@@ -478,13 +478,15 @@ function CustomerWorkspace() {
 
   useEffect(() => {
     fetchProviders();
-  }, [fetchProviders]);
+    fetchServiceCategories();
+  }, [fetchProviders, fetchServiceCategories]);
 
   // Auto-refresh providers list when user returns to tab/app (picks up newly Admin-approved providers immediately)
   useEffect(() => {
     const refreshCatalogOnReturn = () => {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         fetchProviders();
+        fetchServiceCategories();
       }
     };
     window.addEventListener('focus', refreshCatalogOnReturn);
@@ -493,7 +495,7 @@ function CustomerWorkspace() {
       window.removeEventListener('focus', refreshCatalogOnReturn);
       document.removeEventListener('visibilitychange', refreshCatalogOnReturn);
     };
-  }, [fetchProviders]);
+  }, [fetchProviders, fetchServiceCategories]);
 
   useEffect(() => {
     fetchBookings();
@@ -503,7 +505,10 @@ function CustomerWorkspace() {
   useEffect(() => {
     if (!currentUser?.token) return undefined;
     const refresh = () => fetchBookings();
-    const refreshProviders = () => fetchProviders();
+    const refreshProviders = () => {
+      fetchProviders();
+      fetchServiceCategories();
+    };
     return subscribeToAppEvents(currentUser.token, {
       'booking:created': refresh,
       'booking:status_updated': refresh,
@@ -511,12 +516,13 @@ function CustomerWorkspace() {
       'booking:reschedule_requested': refresh,
       'booking:reschedule_decided': refresh,
       'review:submitted': refresh,
+      'service_categories:updated': refreshProviders,
       'user:status_changed': refreshProviders,
       'user:registered': refreshProviders,
       'user:role_application_reviewed': refreshProviders,
       'provider:service_request_reviewed': refreshProviders
     });
-  }, [currentUser?.token, fetchBookings, fetchProviders]);
+  }, [currentUser?.token, fetchBookings, fetchProviders, fetchServiceCategories]);
 
   const handleCategorySelect = (category, searchTerm = '') => {
     setSelectedCategory(category);
@@ -566,21 +572,18 @@ function CustomerWorkspace() {
   };
 
   const activeBookingsCount = bookings.filter(b => !['completed', 'cancelled', 'rejected'].includes(b.status)).length;
-  const isFullScreenRideRoute = location.pathname === '/rides';
 
   return (
-    <div className={`app-shell ary-app-root ary-customer-root ${isFullScreenRideRoute ? 'ary-fullscreen-ride-app' : ''}`}>
+    <div className="app-shell ary-app-root ary-customer-root">
       <OfflineBanner />
-      {!isFullScreenRideRoute && (
-        <CustomerHeader
-          address={address}
-          launchCity={platformConfig?.primaryLaunchCity || platformConfig?.launchCities?.[0] || ''}
-          onOpenLocationModal={() => setLocationModalOpen(true)}
-          onOpenProfile={() => setProfileModalOpen(true)}
-        />
-      )}
+      <CustomerHeader
+        address={address}
+        launchCity={platformConfig?.primaryLaunchCity || platformConfig?.launchCities?.[0] || ''}
+        onOpenLocationModal={() => setLocationModalOpen(true)}
+        onOpenProfile={() => setProfileModalOpen(true)}
+      />
 
-      <main tabIndex={-1} className={isFullScreenRideRoute ? 'ary-fullscreen-ride-main' : ''}>
+      <main tabIndex={-1}>
         <Routes>
           <Route path="/" element={
             <>
@@ -591,7 +594,6 @@ function CustomerWorkspace() {
                 setQuery={setQuery}
                 onNotice={setNotice}
                 onOpenLocationModal={() => setLocationModalOpen(true)}
-                onOpenRides={(qs = '') => navigate(qs ? `/rides?${qs}` : '/rides')}
                 onOpenGrocery={() => navigate('/grocery')}
                 onSearch={() => {
                   setSelectedCategory(null);
@@ -607,6 +609,7 @@ function CustomerWorkspace() {
                   fetchProviders(selectedCategory?.slug, query, newCoords);
                 }}
                 popularProviders={popularProviders.length > 0 ? popularProviders : providers}
+                serviceCategories={serviceCategories}
                 onBookProvider={(provider, service) => {
                   if (!currentUser) {
                     setNotice('Please sign in or create an account to book a service.');
@@ -640,18 +643,6 @@ function CustomerWorkspace() {
                 }}
               />
             </>
-          } />
-
-          <Route path="/rides" element={
-            <Suspense fallback={<SectionFallback />}>
-              <MobilityServices
-                fullScreenRide={true}
-                onBackHome={() => navigate('/')}
-                onNotice={setNotice}
-                initialCoords={coords}
-                initialAddress={address}
-              />
-            </Suspense>
           } />
 
           <Route path="/grocery" element={
@@ -760,11 +751,9 @@ function CustomerWorkspace() {
         </div>
       )}
 
-      {!isFullScreenRideRoute && (
-        <div className="ary-desktop-footer-wrap">
-          <Footer />
-        </div>
-      )}
+      <div className="ary-desktop-footer-wrap">
+        <Footer />
+      </div>
 
       {/* Mobile Bottom Navigation */}
       <CustomerMobileBottomNav

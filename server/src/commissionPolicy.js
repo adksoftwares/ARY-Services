@@ -10,10 +10,7 @@ export const COMMISSION_RATES = Object.freeze({
   home_services: Object.freeze({ label: 'Home Services', standardRate: 10, launchRate: 8 }),
   beauty_personal_care: Object.freeze({ label: 'Beauty & Personal Care', standardRate: 12, launchRate: 10 }),
   grocery: Object.freeze({ label: 'Grocery / Shop Orders', standardRate: 8, launchRate: 5 }),
-  food_delivery: Object.freeze({ label: 'Food Delivery', standardRate: 10, launchRate: 8 }),
-  ride: Object.freeze({ label: 'Ride Service', standardRate: 10, launchRate: 8 }),
-  online_services: Object.freeze({ label: 'Online Services', standardRate: 12, launchRate: 10 }),
-  parcel_delivery: Object.freeze({ label: 'Parcel Delivery', standardRate: 10, launchRate: 8 })
+  online_services: Object.freeze({ label: 'Online Services', standardRate: 12, launchRate: 10 })
 });
 
 function addCalendarMonths(value, months) {
@@ -26,15 +23,10 @@ function addCalendarMonths(value, months) {
   return result;
 }
 
-export function resolveCommissionCategory({ categorySlug = '', serviceType = '', source = '' } = {}) {
+export function resolveCommissionCategory({ categorySlug = '', source = '' } = {}) {
   const slug = String(categorySlug).toLowerCase();
-  const type = String(serviceType).toLowerCase();
   const origin = String(source).toLowerCase();
-  if (origin === 'grocery' || slug.includes('grocery')) return 'grocery';
-  if (type === 'ride' || slug.includes('ride')) return 'ride';
-  if (type === 'parcel_delivery' || slug.includes('parcel')) return 'parcel_delivery';
-  if (type === 'food_delivery' || slug.includes('food') || slug.includes('restaurant') || slug === 'food-shops') return 'food_delivery';
-  if (slug.includes('shop')) return 'grocery';
+  if (origin === 'grocery' || slug.includes('grocery') || slug.includes('food') || slug.includes('restaurant') || slug.includes('shop')) return 'grocery';
   if (slug.includes('beauty') || slug.includes('salon') || slug.includes('spa') || slug.includes('personal-care')) return 'beauty_personal_care';
   if (slug.includes('online') || slug.includes('digital') || slug.includes('web') || slug.includes('virtual')) return 'online_services';
   return 'home_services';

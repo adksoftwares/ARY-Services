@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:latlong2/latlong.dart';
 import 'screens/mart_screen.dart';
-import 'screens/ride_screen.dart';
 import 'screens/services_screen.dart';
 import 'services/ary_api.dart';
 
@@ -42,27 +40,22 @@ class CustomerShell extends StatefulWidget {
 }
 
 class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserver {
-  final GlobalKey<RideScreenState> _rideKey = GlobalKey<RideScreenState>();
   final List<int> _tabHistory = [];
   DateTime? _lastBackAt;
 
   int _tabIndex = 0;
-  String? _destLabel;
-  LatLng? _destCoords;
-  String _rideServiceType = 'ride';
   String _servicesCategory = 'all';
   String _servicesQuery = '';
-  int _activitySection = 0; // 0: Services, 1: Rides, 2: Mart
+  int _activitySection = 0; // 0: Services, 1: Mart
 
   List<dynamic> _featuredProviders = List<dynamic>.from(AryCustomerApi.cachedProviders);
+  List<dynamic> _serviceCategories = List<dynamic>.from(AryCustomerApi.cachedServiceCategories);
   bool _loadingProviders = AryCustomerApi.cachedProviders.isEmpty;
   bool _providersSyncing = false;
   List<dynamic> _myBookings = List<dynamic>.from(AryCustomerApi.cachedMyBookings);
-  List<dynamic> _myMobilityJobs = List<dynamic>.from(AryCustomerApi.cachedMyJobs);
   List<dynamic> _myGroceryOrders = List<dynamic>.from(AryCustomerApi.cachedMyGroceryOrders);
   bool _activityLoading = false;
   bool _activityLoadedOnce = AryCustomerApi.cachedMyBookings.isNotEmpty ||
-      AryCustomerApi.cachedMyJobs.isNotEmpty ||
       AryCustomerApi.cachedMyGroceryOrders.isNotEmpty;
   bool _activitySyncing = false;
   bool _foreground = true;
@@ -82,7 +75,8 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
       if (!mounted || !_foreground) return;
       if (_tabIndex == 0) {
         _loadFeaturedProviders(silent: true);
-      } else if (_tabIndex == 4 && AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty) {
+      }
+      if (AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty) {
         _refreshActivity(silent: true);
       }
     });
@@ -94,7 +88,8 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     if (_foreground && mounted) {
       if (_tabIndex == 0) {
         _loadFeaturedProviders(silent: true);
-      } else if (_tabIndex == 4) {
+      }
+      if (AryCustomerApi.token != null && AryCustomerApi.token!.isNotEmpty) {
         _refreshActivity(silent: _activityLoadedOnce);
       }
     }
@@ -111,14 +106,14 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
   void _switchTab(int nextTab) {
     if (nextTab == _tabIndex) {
       if (nextTab == 0) _loadFeaturedProviders(silent: true);
-      if (nextTab == 4) _refreshActivity(silent: _activityLoadedOnce);
+      if (nextTab == 3) _refreshActivity(silent: _activityLoadedOnce);
       return;
     }
     _tabHistory.add(_tabIndex);
     setState(() => _tabIndex = nextTab);
     if (nextTab == 0) {
       _loadFeaturedProviders(silent: true);
-    } else if (nextTab == 4) {
+    } else if (nextTab == 3) {
       _refreshActivity(silent: _activityLoadedOnce);
     }
   }
@@ -128,8 +123,18 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     _providersSyncing = true;
     if (!silent) setState(() => _loadingProviders = true);
     try {
-      final list = await AryCustomerApi.fetchProviders();
-      if (mounted) setState(() => _featuredProviders = list);
+      final results = await Future.wait<dynamic>([
+        AryCustomerApi.fetchProviders(),
+        AryCustomerApi.fetchServiceCategories().catchError((_) => _serviceCategories),
+      ]);
+      final list = results[0] as List<dynamic>;
+      final cats = results[1] as List<dynamic>;
+      if (mounted) {
+        setState(() {
+          _featuredProviders = list;
+          if (cats.isNotEmpty) _serviceCategories = cats;
+        });
+      }
     } catch (_) {
     } finally {
       _providersSyncing = false;
@@ -145,14 +150,12 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     try {
       final res = await Future.wait([
         AryCustomerApi.fetchMyBookings().catchError((_) => _myBookings),
-        AryCustomerApi.fetchMyJobs().catchError((_) => _myMobilityJobs),
         AryCustomerApi.fetchMyGroceryOrders().catchError((_) => _myGroceryOrders),
       ]);
       if (mounted) {
         setState(() {
           _myBookings = res[0];
-          _myMobilityJobs = res[1];
-          _myGroceryOrders = res[2];
+          _myGroceryOrders = res[1];
           _activityLoadedOnce = true;
         });
       }
@@ -160,16 +163,6 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
       _activitySyncing = false;
       if (mounted && !silent) setState(() => _activityLoading = false);
     }
-  }
-
-  void _openRides({SriLankaPlace? preset, String serviceType = 'ride'}) {
-    if (_tabIndex != 2) _tabHistory.add(_tabIndex);
-    setState(() {
-      _destLabel = preset?.name;
-      _destCoords = preset != null ? LatLng(preset.lat, preset.lng) : null;
-      _rideServiceType = serviceType;
-      _tabIndex = 2;
-    });
   }
 
   void _openServices({String category = 'all', String query = ''}) {
@@ -182,9 +175,6 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
   }
 
   void _handleSystemBack() {
-    if (_tabIndex == 2 && (_rideKey.currentState?.handleBack() ?? false)) {
-      return;
-    }
     if (_tabHistory.isNotEmpty) {
       setState(() => _tabIndex = _tabHistory.removeLast());
       return;
@@ -344,6 +334,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                               if (ctx.mounted) Navigator.pop(ctx);
                               if (mounted) {
                                 setState(() {});
+                                unawaited(_refreshActivity(silent: false));
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text(isRegister ? 'Account created and signed in!' : 'Signed in successfully!')),
                                 );
@@ -391,27 +382,20 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                 _tabHistory.add(_tabIndex);
                 setState(() {
                   _activitySection = 0;
-                  _tabIndex = 4;
+                  _tabIndex = 3;
                 });
                 _refreshActivity(silent: _activityLoadedOnce);
               },
             ),
-            RideScreen(
-              key: _rideKey,
+            MartScreen(
               isActive: _tabIndex == 2,
               onRequireLogin: _showLoginDialog,
-              initialDestinationLabel: _destLabel,
-              initialDestinationCoords: _destCoords,
-              initialServiceType: _rideServiceType,
-            ),
-            MartScreen(
-              isActive: _tabIndex == 3,
-              onRequireLogin: _showLoginDialog,
+              activeOrderBanner: _buildActiveCustomerPinsBanner(compact: true),
               onOrderPlaced: () {
                 _tabHistory.add(_tabIndex);
                 setState(() {
-                  _activitySection = 2;
-                  _tabIndex = 4;
+                  _activitySection = 1;
+                  _tabIndex = 3;
                 });
                 _refreshActivity(silent: _activityLoadedOnce);
               },
@@ -425,7 +409,6 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
           destinations: const [
             NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
             NavigationDestination(icon: Icon(Icons.handyman_outlined), selectedIcon: Icon(Icons.handyman), label: 'Services'),
-            NavigationDestination(icon: Icon(Icons.directions_car_outlined), selectedIcon: Icon(Icons.directions_car), label: 'Rides'),
             NavigationDestination(icon: Icon(Icons.shopping_bag_outlined), selectedIcon: Icon(Icons.shopping_bag), label: 'Mart'),
             NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Activity'),
           ],
@@ -458,7 +441,13 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               onPressed: () async {
                 Navigator.pop(ctx);
                 await AryCustomerApi.clearSession();
-                if (mounted) setState(() {});
+                if (mounted) {
+                  setState(() {
+                    _myBookings = [];
+                    _myGroceryOrders = [];
+                    _activityLoadedOnce = false;
+                  });
+                }
               },
               icon: const Icon(Icons.logout),
               label: const Text('Sign Out'),
@@ -484,7 +473,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                     children: [
                       Text('ARY Services', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Color(0xFF174D3D))),
                       Text(
-                        'Verified Sri Lankan Pros · Rides · Mart',
+                        'Verified Sri Lankan Service Providers & Mart',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600),
@@ -515,34 +504,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               ],
             ),
             const SizedBox(height: 14),
-            // Super-app Ride Where-to Pill
-            InkWell(
-              onTap: () => _openRides(),
-              borderRadius: BorderRadius.circular(99),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(99),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                  boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8)],
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.search, color: Color(0xFF174D3D)),
-                    const SizedBox(width: 10),
-                    const Expanded(child: Text('Where to? Book Tuk, Bike or Car', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700))),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(color: const Color(0xFF15803D), borderRadius: BorderRadius.circular(99)),
-                      child: const Text('🛺 Ride', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            // 4 Core Super-App Tiles
+            // 4 Core Customer <-> Provider Marketplace Tiles
             GridView.count(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -552,12 +514,16 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               childAspectRatio: 0.9,
               children: [
                 _serviceTile('🔧', 'Services', 'Home & Care', () => _openServices(category: 'all')),
-                _serviceTile('🛺', 'Rides', 'Tuk · Bike · Car', () => _openRides()),
-                _serviceTile('📦', 'Courier', 'Parcel Delivery', () => _openRides(serviceType: 'parcel_delivery')),
-                _serviceTile('🛒', 'Mart', 'Food & Grocery', () => _switchTab(3)),
+                _serviceTile('⚡', 'Repairs', 'Electric & Plumb', () => _openServices(category: 'electrical-repair')),
+                _serviceTile('🍲', 'Food', 'Hot Meals', () => _switchTab(2)),
+                _serviceTile('🛒', 'Mart', 'Fresh Grocery', () => _switchTab(2)),
               ],
             ),
             const SizedBox(height: 10),
+            if (_buildActiveCustomerPinsBanner() != null) ...[
+              _buildActiveCustomerPinsBanner()!,
+              const SizedBox(height: 12),
+            ],
             InkWell(
               onTap: () => _openServices(category: 'food-shops'),
               borderRadius: BorderRadius.circular(14),
@@ -624,12 +590,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
               crossAxisSpacing: 8,
               mainAxisSpacing: 8,
               childAspectRatio: 0.88,
-              children: [
-                _categoryTile(Icons.bolt_rounded, 'Electrician', 'Wiring & Fans', const Color(0xFFD97706), () => _openServices(category: 'electrical-repair')),
-                _categoryTile(Icons.water_drop_rounded, 'Plumbing', 'Pipes & Taps', const Color(0xFF0284C7), () => _openServices(category: 'plumbing')),
-                _categoryTile(Icons.cleaning_services_rounded, 'AC & Repair', 'Cleaning & Fix', const Color(0xFF7C3AED), () => _openServices(category: 'other-services')),
-                _categoryTile(Icons.spa_rounded, 'Beauty', 'Salon & Care', const Color(0xFFDB2777), () => _openServices(category: 'beauty-personal-care')),
-              ],
+              children: _buildHomeCategoryTiles(),
             ),
             const SizedBox(height: 18),
             // Verified Providers Near You
@@ -683,23 +644,6 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                   ),
                 );
               }),
-            const SizedBox(height: 18),
-            const Text('Quick Sri Lanka Ride Destinations', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            ...kSriLankaQuickPlaces.take(3).map(
-              (p) => Card(
-                elevation: 0,
-                color: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-                child: ListTile(
-                  leading: const Icon(Icons.place, color: Color(0xFF15803D)),
-                  title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(p.subtitle),
-                  trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-                  onTap: () => _openRides(preset: p),
-                ),
-              ),
-            ),
           ],
         ),
       ),
@@ -728,6 +672,54 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
         ),
       ),
     );
+  }
+
+  List<Widget> _buildHomeCategoryTiles() {
+    const knownMeta = <String, ({IconData icon, String title, String sub, Color tint})>{
+      'electrical-repair': (icon: Icons.bolt_rounded, title: 'Electrician', sub: 'Wiring & Fans', tint: Color(0xFFD97706)),
+      'plumbing': (icon: Icons.water_drop_rounded, title: 'Plumbing', sub: 'Pipes & Taps', tint: Color(0xFF0284C7)),
+      'other-services': (icon: Icons.cleaning_services_rounded, title: 'AC & Repair', sub: 'Cleaning & Fix', tint: Color(0xFF7C3AED)),
+      'beauty-personal-care': (icon: Icons.spa_rounded, title: 'Beauty', sub: 'Salon & Care', tint: Color(0xFFDB2777)),
+      'online-services': (icon: Icons.laptop_mac_rounded, title: 'Online', sub: 'Remote Help', tint: Color(0xFF0D9488)),
+    };
+
+    const customTints = <Color>[
+      Color(0xFF0F766E),
+      Color(0xFF2563EB),
+      Color(0xFF9333EA),
+      Color(0xFFEA580C),
+      Color(0xFF15803D),
+    ];
+
+    final filtered = _serviceCategories.whereType<Map>().where((raw) {
+      final slug = (raw['slug'] ?? '').toString().trim();
+      return slug.isNotEmpty && slug != 'food-shops' && slug != 'grocery-products';
+    }).toList();
+
+    if (filtered.isEmpty) {
+      return [
+        _categoryTile(Icons.bolt_rounded, 'Electrician', 'Wiring & Fans', const Color(0xFFD97706), () => _openServices(category: 'electrical-repair')),
+        _categoryTile(Icons.water_drop_rounded, 'Plumbing', 'Pipes & Taps', const Color(0xFF0284C7), () => _openServices(category: 'plumbing')),
+        _categoryTile(Icons.cleaning_services_rounded, 'AC & Repair', 'Cleaning & Fix', const Color(0xFF7C3AED), () => _openServices(category: 'other-services')),
+        _categoryTile(Icons.spa_rounded, 'Beauty', 'Salon & Care', const Color(0xFFDB2777), () => _openServices(category: 'beauty-personal-care')),
+      ];
+    }
+
+    int customIndex = 0;
+    return filtered.map((raw) {
+      final slug = (raw['slug'] ?? '').toString().trim();
+      final name = (raw['name'] ?? slug).toString().trim();
+      final providerCount = (raw['providerCount'] as num?)?.toInt() ?? 0;
+      final known = knownMeta[slug];
+      if (known != null) {
+        final sub = providerCount > 0 ? '$providerCount verified' : known.sub;
+        return _categoryTile(known.icon, known.title, sub, known.tint, () => _openServices(category: slug));
+      }
+      final tint = customTints[customIndex % customTints.length];
+      customIndex++;
+      final sub = providerCount > 0 ? '$providerCount pro${providerCount == 1 ? '' : 's'}' : 'New Service';
+      return _categoryTile(Icons.home_repair_service_rounded, name, sub, tint, () => _openServices(category: slug));
+    }).toList();
   }
 
   Widget _categoryTile(IconData icon, String title, String sub, Color tint, VoidCallback onTap) {
@@ -764,7 +756,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
         child: ElevatedButton(
           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF174D3D), foregroundColor: Colors.white),
           onPressed: _showLoginDialog,
-          child: const Text('Sign In to View Bookings & Trips'),
+          child: const Text('Sign In to View Bookings & Orders'),
         ),
       );
     }
@@ -782,10 +774,9 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                 SegmentedButton<int>(
                   segments: const [
                     ButtonSegment(value: 0, label: Text('Services')),
-                    ButtonSegment(value: 1, label: Text('Rides')),
-                    ButtonSegment(value: 2, label: Text('Mart')),
+                    ButtonSegment(value: 1, label: Text('Mart')),
                   ],
-                  selected: {_activitySection},
+                  selected: {_activitySection > 1 ? 1 : _activitySection},
                   onSelectionChanged: (sel) => setState(() => _activitySection = sel.first),
                 ),
               ],
@@ -794,9 +785,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
           Expanded(
             child: _activitySection == 0
                 ? _buildServiceBookingsList()
-                : _activitySection == 1
-                    ? _buildRidesHistoryList()
-                    : _buildGroceryOrdersList(),
+                : _buildGroceryOrdersList(),
           ),
         ],
       ),
@@ -884,92 +873,97 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
     );
   }
 
-  Widget _buildRidesHistoryList() {
-    if (_activityLoading && !_activityLoadedOnce) {
-      return const Center(child: CircularProgressIndicator());
+  /// Renders active Customer Order PIN cards for Home and Mart tabs.
+  Widget? _buildActiveCustomerPinsBanner({bool compact = false}) {
+    if (AryCustomerApi.token == null || AryCustomerApi.token!.isEmpty) return null;
+    final entries = <Map<String, String>>[];
+
+    for (final raw in _myGroceryOrders) {
+      if (raw is! Map) continue;
+      final status = (raw['status'] ?? '').toString();
+      final pin = (raw['deliveryPin'] ?? '').toString();
+      if (pin.isEmpty ||
+          const {'delivered', 'cancelled', 'rejected'}.contains(status)) {
+        continue;
+      }
+      final oid = (raw['id'] ?? '').toString();
+      final shortId = oid.isNotEmpty ? oid.split('-').last.toUpperCase() : '';
+      entries.add({
+        'title': '${raw['providerName'] ?? 'Mart Order'}${shortId.isNotEmpty ? ' · #$shortId' : ''}',
+        'meta': '${status.replaceAll('_', ' ').toUpperCase()} · LKR ${raw['total'] ?? ''}',
+        'pinLabel': 'ORDER PIN',
+        'pin': pin,
+        'targetSection': '1',
+      });
     }
-    final items = _myMobilityJobs
-        .where((j) => j is Map && !const {'cancelled', 'failed_attempt', 'returned'}.contains(j['status']))
-        .toList();
-    return RefreshIndicator(
-      onRefresh: () => _refreshActivity(silent: false),
-      child: items.isEmpty
-          ? ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              children: const [
-                SizedBox(height: 120),
-                Center(child: Text('No mobility trips yet.')),
-              ],
-            )
-          : ListView.builder(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(16),
-              itemCount: items.length,
-              itemBuilder: (_, i) {
-                final job = Map<String, dynamic>.from(items[i] as Map);
-                final status = (job['status'] ?? '').toString();
-                final canCancel = const {'requested', 'broadcasted', 'assigned', 'accepted', 'arrived', 'arrived_pickup'}.contains(status);
-                return Card(
-                  color: Colors.white,
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFE2E8F0))),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
+
+    if (entries.isEmpty) return null;
+    final visibleEntries = compact ? entries.take(1).toList() : entries.take(2).toList();
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF064E3B),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (int i = 0; i < visibleEntries.length; i++) ...[
+            if (i > 0) const Divider(color: Colors.white24, height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        visibleEntries[i]['title']!,
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        visibleEntries[i]['meta']!,
+                        style: const TextStyle(color: Color(0xFFA7F3D0), fontSize: 11, fontWeight: FontWeight.w600),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: () {
+                    final target = int.tryParse(visibleEntries[i]['targetSection'] ?? '1') ?? 1;
+                    _tabHistory.add(_tabIndex);
+                    setState(() {
+                      _activitySection = target;
+                      _tabIndex = 3;
+                    });
+                    _refreshActivity(silent: true);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${job['pickupAddress'] ?? ''} → ${job['destinationAddress'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 4),
-                        Text('Status: $status · LKR ${job['cashAmount'] ?? job['estimatedFareLkr'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-                        if (canCancel)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                final ok = await showDialog<bool>(
-                                  context: context,
-                                  builder: (ctx) => AlertDialog(
-                                    title: const Text('Cancel Trip?'),
-                                    content: const Text('Cancel this trip request before pickup?'),
-                                    actions: [
-                                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Keep')),
-                                      FilledButton(
-                                        style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-                                        onPressed: () => Navigator.pop(ctx, true),
-                                        child: const Text('Cancel Trip'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                                if (ok != true) return;
-                                final jid = job['id'].toString();
-                                final prev = List<dynamic>.from(_myMobilityJobs);
-                                setState(() {
-                                  _myMobilityJobs = _myMobilityJobs.where((item) => item is Map && item['id']?.toString() != jid).toList();
-                                });
-                                try {
-                                  await AryCustomerApi.cancelJob(jid, reason: 'Cancelled from Activity tab');
-                                  unawaited(_refreshActivity(silent: true));
-                                  if (mounted) {
-                                    messenger.showSnackBar(const SnackBar(content: Text('Trip cancelled.')));
-                                  }
-                                } catch (e) {
-                                  if (mounted) setState(() => _myMobilityJobs = prev);
-                                  messenger.showSnackBar(
-                                    SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-                                  );
-                                }
-                              },
-                              child: const Text('Cancel Trip', style: TextStyle(color: Colors.red)),
-                            ),
-                          ),
+                        Text(visibleEntries[i]['pinLabel']!, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFF065F46))),
+                        SelectableText(
+                          visibleEntries[i]['pin']!,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1.5, color: Color(0xFF064E3B)),
+                        ),
                       ],
                     ),
                   ),
-                );
-              },
+                ),
+              ],
             ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -998,21 +992,13 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                 final o = Map<String, dynamic>.from(orders[i] as Map);
                 final oidRaw = (o['id'] ?? '').toString();
                 final shortId = oidRaw.isNotEmpty ? oidRaw.split('-').last.toUpperCase() : '';
-                final rawDeliveryStatus = (o['deliveryStatus'] ?? '').toString();
-                final deliveryStatus = rawDeliveryStatus.replaceAll('_', ' ');
                 final deliveryPin = o['deliveryPin']?.toString();
-                final driverName = o['deliveryDriverName']?.toString();
                 final items = (o['items'] as List<dynamic>?) ?? [];
                 final itemSummary = items.whereType<Map>().map((it) => '${it['quantity'] ?? 1}x ${it['name'] ?? 'Item'}').join(', ');
-                final num subtotalVal = (o['subtotal'] as num?) ?? (o['total'] as num?) ?? 0;
-                final num feeVal = (o['deliveryFee'] as num?) ?? 0;
-                final showFinishPin = deliveryPin != null &&
+                final showOrderPin = deliveryPin != null &&
                     deliveryPin.isNotEmpty &&
-                    !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']) &&
-                    rawDeliveryStatus != 'delivered';
-                final canCancelOrder = !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']) &&
-                    !const {'picked_up', 'in_transit', 'delivered'}.contains(rawDeliveryStatus) &&
-                    (driverName == null || driverName.isEmpty);
+                    !const {'delivered', 'cancelled', 'rejected'}.contains(o['status']);
+                final canCancelOrder = o['status'] == 'pending';
                 return Card(
                   color: Colors.white,
                   elevation: 0,
@@ -1039,19 +1025,12 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                           const SizedBox(height: 4),
                           Text(itemSummary, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                         ],
-                        if (feeVal > 0) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            'Items LKR ${subtotalVal.toStringAsFixed(0)} + Rider Fee LKR ${feeVal.toStringAsFixed(0)} = Total LKR ${o['total']}',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF15803D)),
-                          ),
-                        ],
                         const SizedBox(height: 4),
                         Text(
-                          'Status: ${o['status']}${deliveryStatus.isNotEmpty ? ' · $deliveryStatus' : ''}${driverName != null && driverName.isNotEmpty ? ' · Rider: $driverName' : ''} · ${o['deliveryAddress'] ?? ''}',
+                          'Status: ${o['status']} · ${o['deliveryAddress'] ?? ''}',
                           style: const TextStyle(fontSize: 12.5, color: Colors.black54),
                         ),
-                        if (showFinishPin) ...[
+                        if (showOrderPin) ...[
                           const SizedBox(height: 10),
                           Container(
                             width: double.infinity,
@@ -1066,7 +1045,7 @@ class _CustomerShellState extends State<CustomerShell> with WidgetsBindingObserv
                               children: [
                                 const Expanded(
                                   child: Text(
-                                    'FINISH / DELIVERY PIN\nShare with rider when delivered',
+                                    'CUSTOMER ORDER PIN\nShare with provider when receiving order',
                                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF065F46)),
                                   ),
                                 ),

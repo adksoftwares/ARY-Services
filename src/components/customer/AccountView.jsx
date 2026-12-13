@@ -65,7 +65,7 @@ export default function AccountView({ onClose }) {
         <div className="account-tab-content">
           <div className="account-section-card">
             <h4>Customer Account Details</h4>
-            <p className="account-section-sub">Your dedicated ARY Services customer profile for booking local pros, rides and groceries.</p>
+            <p className="account-section-sub">Your dedicated ARY Services customer profile for booking local pros and ordering groceries.</p>
 
             <div className="roles-action-grid">
               <div className="role-status-card active">
@@ -74,7 +74,7 @@ export default function AccountView({ onClose }) {
                   <b>ARY Customer Account</b>
                   <Badge variant="success" dot={false}>Active</Badge>
                 </div>
-                <p>Browse verified service providers, schedule home visits, track riders and order fresh groceries.</p>
+                <p>Browse verified service providers, schedule home visits and order fresh groceries directly from local shops.</p>
               </div>
               <div className="role-status-card">
                 <div className="role-card-header">

@@ -29,11 +29,10 @@ export default function AdminApplications({
 }) {
   const { currentUser } = useAuth();
   const safeAdminUsers = Array.isArray(adminUsers) ? adminUsers.filter(user => user && typeof user === 'object') : [];
-  const [driverApps, setDriverApps] = useState([]);
   const [roleApps, setRoleApps] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'driver' | 'provider' | 'role'
+  const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'provider' | 'role'
   const [statusFilter, setStatusFilter] = useState('pending'); // 'all' | 'pending' | 'approved' | 'rejected'
   const [searchQuery, setSearchQuery] = useState('');
   const [busyId, setBusyId] = useState('');
@@ -47,7 +46,6 @@ export default function AdminApplications({
   const fetchApplications = useCallback(async () => {
     const requestId = ++applicationsRequestRef.current;
     if (!currentUser?.token || currentUser.accountType !== 'admin') {
-      setDriverApps([]);
       setRoleApps([]);
       setLoadError(currentUser?.token ? 'Administrator access is required to review applications.' : 'Sign in with an administrator account to view applications.');
       setLoading(false);
@@ -59,25 +57,15 @@ export default function AdminApplications({
       if (typeof onRefreshUsers === 'function') {
         Promise.resolve(onRefreshUsers()).catch(error => console.warn('Could not refresh account list:', error));
       }
-      const [driverRes, roleRes] = await Promise.all([
-        fetch(`${API_BASE}/admin/driver-applications`, {
-          headers: { Authorization: `Bearer ${currentUser.token}` }
-        }),
-        fetch(`${API_BASE}/admin/role-applications`, {
-          headers: { Authorization: `Bearer ${currentUser.token}` }
-        })
-      ]);
+      const roleRes = await fetch(`${API_BASE}/admin/role-applications`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` }
+      });
 
-      const [driverData, roleData] = await Promise.all([
-        driverRes.json().catch(() => ({})),
-        roleRes.json().catch(() => ({}))
-      ]);
-      if (!driverRes.ok) throw new Error(driverData.error || 'Could not load driver applications.');
+      const roleData = await roleRes.json().catch(() => ({}));
       if (!roleRes.ok) throw new Error(roleData.error || 'Could not load role applications.');
       if (requestId !== applicationsRequestRef.current) return;
-      if (!Array.isArray(driverData.applications) || !Array.isArray(roleData.applications)) throw new Error('The server returned an unexpected applications list. Please refresh.');
-      setDriverApps(driverData.applications.filter(item => item && typeof item === 'object' && item.id !== null && item.id !== undefined));
-      setRoleApps(roleData.applications.filter(item => item && typeof item === 'object' && item.userId !== null && item.userId !== undefined && ['provider', 'driver'].includes(item.role)));
+      if (!Array.isArray(roleData.applications)) throw new Error('The server returned an unexpected applications list. Please refresh.');
+      setRoleApps(roleData.applications.filter(item => item && typeof item === 'object' && item.userId !== null && item.userId !== undefined && item.role === 'provider'));
     } catch (e) {
       if (requestId !== applicationsRequestRef.current) return;
       console.warn('Could not load applications:', e);
@@ -93,27 +81,11 @@ export default function AdminApplications({
     return () => { applicationsRequestRef.current += 1; };
   }, [fetchApplications]);
 
-  // Combine driver applications, role applications, and pending provider accounts
+  // Combine role applications and pending provider accounts
   const unifiedList = React.useMemo(() => {
     const list = [];
 
-    // 1. Driver applications
-    for (const d of driverApps) {
-      list.push({
-        id: `driver-${d.id}`,
-        rawId: d.id,
-        kind: 'driver',
-        applicantName: d.driverName || d.userId,
-        phone: d.phone || 'Not provided',
-        serviceNetwork: d.driverType === 'food_delivery' ? 'Shop & Grocery Delivery Driver' : d.driverType === 'parcel_delivery' ? 'Parcel Courier Driver' : 'Passenger Ride Driver',
-        status: d.status || 'pending',
-        appliedAt: d.createdAt || d.requestedAt || null,
-        details: d,
-        nicNumber: d.nicNumber || 'Not provided'
-      });
-    }
-
-    // 2. Role applications
+    // 1. Role applications
     for (const r of roleApps) {
       const appStatus = r.application?.status || r.status || 'pending';
       list.push({
@@ -124,9 +96,7 @@ export default function AdminApplications({
         applicantName: r.fullName,
         phone: r.phone,
         email: r.email,
-        serviceNetwork: r.role === 'provider'
-          ? `Provider: ${r.application?.details?.categoryName || r.application?.details?.category || 'General Services'}`
-          : 'Driver & Delivery Network',
+        serviceNetwork: `Provider: ${r.application?.details?.categoryName || r.application?.details?.category || 'General Services'}`,
         status: appStatus,
         appliedAt: r.requestedAt || r.application?.requestedAt || r.application?.submittedAt || null,
         details: r.application?.details || {},
@@ -153,6 +123,9 @@ export default function AdminApplications({
             details: {
               location: u.location,
               categoryName: u.categoryName || u.category,
+              proposedServiceName: u.proposedNewService?.name || null,
+              proposedServiceDescription: u.proposedNewService?.description || null,
+              isNewCategory: Boolean(u.proposedNewService?.isNewCategory),
               nsnNumber: u.nsnNumber,
               operatingMode: u.operatingMode,
               nicNumber: u.nicNumber,
@@ -179,7 +152,6 @@ export default function AdminApplications({
 
       const matchType =
         typeFilter === 'all' ||
-        (typeFilter === 'driver' && (item.kind === 'driver' || (item.kind === 'role' && item.role === 'driver'))) ||
         (typeFilter === 'provider' && (item.kind === 'provider' || (item.kind === 'role' && item.role === 'provider'))) ||
         (typeFilter === 'role' && item.kind === 'role');
 
@@ -187,7 +159,7 @@ export default function AdminApplications({
 
       return matchQuery && matchType && matchStatus;
     });
-  }, [driverApps, roleApps, safeAdminUsers, searchQuery, typeFilter, statusFilter]);
+  }, [roleApps, safeAdminUsers, searchQuery, typeFilter, statusFilter]);
 
   // Handle application decision
   async function handleDecide(item, decision, reason = '') {
@@ -196,19 +168,7 @@ export default function AdminApplications({
     const nextUserStatus = normalizedDecision === 'approved' ? 'active' : 'rejected';
     setBusyId(item.id);
     try {
-      if (item.kind === 'driver') {
-        const res = await fetch(`${API_BASE}/admin/driver-applications/${encodeURIComponent(item.rawId)}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${currentUser.token}`
-          },
-          body: JSON.stringify({ status: normalizedDecision, reason })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'Failed to update driver application.');
-        setDriverApps(prev => prev.map(d => (String(d.id) === String(item.rawId) ? { ...d, status: normalizedDecision } : d)));
-      } else if (item.kind === 'role') {
+      if (item.kind === 'role') {
         const res = await fetch(`${API_BASE}/admin/role-applications/${encodeURIComponent(item.rawId)}/${encodeURIComponent(item.role)}`, {
           method: 'PATCH',
           headers: {
@@ -253,7 +213,6 @@ export default function AdminApplications({
 
   const typeOptions = [
     { id: 'all', value: 'all', label: `All Queue (${unifiedList.length})` },
-    { id: 'driver', value: 'driver', label: 'Drivers' },
     { id: 'provider', value: 'provider', label: 'Providers' },
     { id: 'role', value: 'role', label: 'Role Upgrades' }
   ];
@@ -273,7 +232,7 @@ export default function AdminApplications({
               </h3>
             </div>
             <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--color-neutral-600, #475569)' }}>
-              Inspect and verify driver credentials, service contractor applications, and multi-role upgrades.
+              Inspect and verify service provider applications and multi-role upgrades.
             </p>
           </div>
 
@@ -328,7 +287,7 @@ export default function AdminApplications({
           <EmptyState
             icon={ShieldCheck}
             title={searchQuery || statusFilter !== 'pending' || typeFilter !== 'all' ? 'No matching applications' : 'Application queue is clear'}
-            description={searchQuery || statusFilter !== 'pending' || typeFilter !== 'all' ? 'Try changing the search or filters to see other applications.' : 'No pending contractor or driver applications require review.'}
+            description={searchQuery || statusFilter !== 'pending' || typeFilter !== 'all' ? 'Try changing the search or filters to see other applications.' : 'No pending service provider applications require review.'}
           />
         </Card>
       ) : (
@@ -351,13 +310,13 @@ export default function AdminApplications({
                       width: 44,
                       height: 44,
                       borderRadius: 'var(--radius-md, 10px)',
-                      background: item.kind === 'driver' ? '#eff6ff' : 'var(--color-brand-50, #edf7f2)',
-                      color: item.kind === 'driver' ? '#1d4ed8' : 'var(--color-brand-700, #174d3d)',
+                      background: 'var(--color-brand-50, #edf7f2)',
+                      color: 'var(--color-brand-700, #174d3d)',
                       display: 'grid',
                       placeItems: 'center',
                       flexShrink: 0
                     }}>
-                      {item.kind === 'driver' ? <Bike size={22} /> : <BriefcaseBusiness size={22} />}
+                      <BriefcaseBusiness size={22} />
                     </div>
 
                     <div>
@@ -377,6 +336,13 @@ export default function AdminApplications({
                         {item.serviceNetwork}
                       </div>
 
+                      {item.details?.proposedServiceName && (
+                        <div style={{ marginTop: 6, padding: '6px 10px', borderRadius: 8, background: '#f0fdf4', border: '1px solid #bbf7d0', fontSize: '0.78rem', color: '#166534', fontWeight: 700 }}>
+                          New Service Proposed: {item.details.proposedServiceName}
+                          {item.details.isNewCategory ? ' (Will be added to Customer Services on approval)' : ''}
+                        </div>
+                      )}
+
                       <div style={{ display: 'flex', alignItems: 'center', gap: 14, fontSize: '0.78rem', color: 'var(--color-neutral-500, #64748b)', marginTop: 6, flexWrap: 'wrap' }}>
                         <span>Phone: <b>{item.phone}</b></span>
                         <span>NIC: <b>{item.nicNumber}</b></span>
@@ -395,7 +361,7 @@ export default function AdminApplications({
                         id: item.rawId,
                         fullName: item.applicantName,
                         phone: item.phone,
-                        accountType: item.kind === 'driver' ? 'driver' : 'provider',
+                        accountType: 'provider',
                         status: item.status,
                         nicNumber: item.nicNumber || item.details?.nicNumber,
                         nsnNumber: item.details?.nsnNumber,
@@ -443,7 +409,6 @@ export default function AdminApplications({
           // Find matching item
           const accountType = kycUser?.accountType;
           const match = unifiedList.find(i => String(i.rawId) === String(userId) && (
-            accountType === 'driver' ? (i.kind === 'driver' || i.role === 'driver') :
             accountType === 'provider' ? (i.kind === 'provider' || i.role === 'provider') : true
           ));
           if (match) {
@@ -483,8 +448,8 @@ export default function AdminApplications({
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               {[
-                'NIC / Driving License is unreadable',
-                'Driver license not valid for vehicle class',
+                'NIC document is unreadable',
+                'Business or trade certificate unclear',
                 'Trade credentials unverified',
                 'Outside current service coverage area'
               ].map(preset => (

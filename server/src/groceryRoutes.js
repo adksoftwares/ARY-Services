@@ -2,7 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mutatePersistentState, mutatePersistentStates, readPersistentState, getUserById } from './storage.js';
+import { mutatePersistentState, mutatePersistentStates, readPersistentState } from './storage.js';
 import { calculateCommission } from './commissionPolicy.js';
 
 
@@ -13,8 +13,75 @@ const COLLECTION = 'grocery_products';
 const EMPTY_PRODUCTS = [];
 const ordersFile = path.join(baseDataDir, 'grocery-orders.json');
 const EMPTY_ORDERS = [];
-const driverServicesFile = path.join(baseDataDir, 'driver-services.json');
-const EMPTY_DRIVER_STATE = { applications: [], jobs: [], presence: {} };
+
+const makeOrderPin = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+function getOrderPinSecret() {
+  const secret = process.env.OTP_SHIELD_SECRET || process.env.JWT_SECRET;
+  if (!secret || Buffer.byteLength(secret) < 32) {
+    throw new Error('OTP_SHIELD_SECRET or JWT_SECRET (min 32 chars) must be configured for order PIN security.');
+  }
+  return secret;
+}
+function getOrderPinAesKey() {
+  return crypto.createHash('sha256').update(`ary-order-pin:${getOrderPinSecret()}`).digest();
+}
+const hashOrderPin = (pin) => crypto.scryptSync(String(pin), getOrderPinSecret(), 32).toString('hex');
+function encryptOrderPin(pin) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getOrderPinAesKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(String(pin), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+function decryptOrderPin(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const data = Buffer.from(parts[2], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getOrderPinAesKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+export function sanitizeGroceryOrderForCustomer(rawOrder) {
+  if (!rawOrder || typeof rawOrder !== 'object') return rawOrder;
+  const {
+    deliveryPinHash: _hash,
+    deliveryPinEncrypted,
+    deliveryPickupPin: _pickup,
+    deliveryPinAttempts: _attempts,
+    deliveryPin: legacyPlainPin,
+    ...order
+  } = rawOrder;
+  if (['delivered', 'cancelled', 'rejected'].includes(order.status) || order.deliveryStatus === 'delivered') {
+    return order;
+  }
+  const activePin = decryptOrderPin(deliveryPinEncrypted) || legacyPlainPin || null;
+  return activePin ? { ...order, deliveryPin: activePin } : order;
+}
+export function sanitizeGroceryOrderPrivate(rawOrder) {
+  if (!rawOrder || typeof rawOrder !== 'object') return rawOrder;
+  const {
+    deliveryPinHash: _hash,
+    deliveryPinEncrypted: _enc,
+    deliveryPickupPin: _pickup,
+    deliveryPinAttempts: _attempts,
+    deliveryPin: _pin,
+    ...order
+  } = rawOrder;
+  return order;
+}
+const orderPinMatches = (pin, digest) => {
+  if (!/^\d{6}$/.test(String(pin || '')) || !digest) return false;
+  const actual = Buffer.from(hashOrderPin(pin), 'hex');
+  const expected = Buffer.from(digest, 'hex');
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+};
 
 function cleanProduct(body = {}) {
   const source = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -95,7 +162,6 @@ async function mutateProducts(mutator) {
 
 async function cancelOrderAndRestoreStock({ orderId, actorId, canCancel, allowedStatuses }) {
   let cancelledOrder = null;
-  let cancelledDriverJob = null;
   const outcomes = await mutatePersistentStates([
     {
       collection: 'grocery_orders', fallbackFile: ordersFile, fallbackValue: EMPTY_ORDERS,
@@ -106,30 +172,13 @@ async function cancelOrderAndRestoreStock({ orderId, actorId, canCancel, allowed
         if (!allowedStatuses.includes(order.status)) return { conflict: 'This order can no longer be cancelled.' };
         order.status = 'cancelled';
         order.deliveryStatus = 'cancelled';
+        delete order.deliveryPinEncrypted;
+        delete order.deliveryPin;
         order.updatedAt = new Date().toISOString();
         order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
         order.statusHistory.push({ status: 'cancelled', at: order.updatedAt, by: actorId });
         cancelledOrder = order;
         return { order };
-      }
-    },
-    {
-      collection: 'driver-services', fallbackFile: driverServicesFile, fallbackValue: EMPTY_DRIVER_STATE,
-      mutator: state => {
-        if (!cancelledOrder?.deliveryJobId) return true;
-        state.jobs = Array.isArray(state.jobs) ? state.jobs : [];
-        const job = state.jobs.find(item => item.id === cancelledOrder.deliveryJobId);
-        if (!job) return true;
-        if (job.driverId || job.status !== 'requested') {
-          const error = new Error('A delivery driver has already accepted this order. Contact ARY support before cancelling.');
-          error.status = 409;
-          throw error;
-        }
-        job.status = 'cancelled';
-        job.cancelledAt = new Date().toISOString();
-        job.cancellationReason = 'grocery_order_cancelled';
-        cancelledDriverJob = job;
-        return true;
       }
     },
     {
@@ -145,7 +194,7 @@ async function cancelOrderAndRestoreStock({ orderId, actorId, canCancel, allowed
       }
     }
   ]);
-  return { outcome: outcomes[0], order: cancelledOrder, driverJob: cancelledDriverJob };
+  return { outcome: outcomes[0], order: cancelledOrder };
 }
 
 function hasDuplicateSku(products, providerId, sku, exceptId = null) {
@@ -174,25 +223,10 @@ const PRODUCT_CATALOG = [
   { category:'Gas Cylinders', unitGroup:'gas', unit:'kg_cylinder', products:['Litro Gas Cylinder','Laugfs Gas Cylinder'], sizes:[2.3,5,12.5,37.5] }
 ];
 
-export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUsers, createGroceryOrderDeliveryJob, cancelGroceryOrderDeliveryJob, computeFoodDeliveryFee, isAdminAuthorized = () => false }) {
+export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, isAdminAuthorized = () => false }) {
   app.get('/api/grocery/catalog', (_req,res) => res.json({catalog:PRODUCT_CATALOG, units:{weight:['g','kg'],volume:['ml','L'],count:['piece','pack','box','bottle','can','sachet','dozen','egg_tray'],length:['cm','m'],area:['sqft'],gas:['kg_cylinder']}, currency:'LKR'}));
-  app.get('/api/grocery/delivery-quote', async (req, res) => {
-    try {
-      const providerId = typeof req.query.providerId === 'string' ? req.query.providerId.trim() : '';
-      const provider = providerId ? await getUserById(providerId) : null;
-      const shopCoords = provider && Number.isFinite(Number(provider.lat)) && Number.isFinite(Number(provider.lng))
-        ? { lat: Number(provider.lat), lng: Number(provider.lng) }
-        : null;
-      const destLat = Number(req.query.destinationLat);
-      const destLng = Number(req.query.destinationLng);
-      const destCoords = Number.isFinite(destLat) && Number.isFinite(destLng) ? { lat: destLat, lng: destLng } : null;
-      const quote = typeof computeFoodDeliveryFee === 'function'
-        ? computeFoodDeliveryFee(shopCoords, destCoords)
-        : { deliveryFee: Math.max(180, Math.round(Number(process.env.FOOD_DELIVERY_FEE_LKR || 200))), distanceKm: null, method: 'flat' };
-      return res.json({ ...quote, currency: 'LKR' });
-    } catch {
-      return res.json({ deliveryFee: 200, distanceKm: null, method: 'flat', currency: 'LKR' });
-    }
+  app.get('/api/grocery/delivery-quote', (_req, res) => {
+    return res.json({ deliveryFee: 0, distanceKm: null, method: 'direct', currency: 'LKR' });
   });
   app.get('/api/grocery/products', async (req, res) => {
     try {
@@ -352,20 +386,9 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     let order = null;
     try {
       const snapshotProducts = await readPersistentState(COLLECTION, dataFile, EMPTY_PRODUCTS);
-      const firstMatchProduct = Array.isArray(snapshotProducts)
-        ? snapshotProducts.find(item => quantities.has(item.id) && item.isAvailable === true)
-        : null;
-      const shopProvider = firstMatchProduct?.providerId ? await getUserById(firstMatchProduct.providerId) : null;
-      const shopCoords = shopProvider && Number.isFinite(Number(shopProvider.lat)) && Number.isFinite(Number(shopProvider.lng))
-        ? { lat: Number(shopProvider.lat), lng: Number(shopProvider.lng) }
-        : null;
       const destLatNum = Number(req.body?.destinationLat);
       const destLngNum = Number(req.body?.destinationLng);
       const destCoords = Number.isFinite(destLatNum) && Number.isFinite(destLngNum) ? { lat: destLatNum, lng: destLngNum } : null;
-      const deliveryQuote = typeof computeFoodDeliveryFee === 'function'
-        ? computeFoodDeliveryFee(shopCoords, destCoords)
-        : { deliveryFee: Math.max(180, Math.round(Number(process.env.FOOD_DELIVERY_FEE_LKR || 200))), distanceKm: null };
-      const resolvedDeliveryFee = Number(deliveryQuote.deliveryFee || 200);
       const preliminaryTotal = Array.isArray(snapshotProducts)
         ? [...quantities].reduce((sum, [productId, quantity]) => {
             const p = snapshotProducts.find(item => item.id === productId && item.isAvailable === true);
@@ -376,6 +399,9 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       const preCommission = preliminaryTotal > 0
         ? await calculateCommission({ amount: Math.round(preliminaryTotal), source: 'grocery' })
         : { rate: 0, category: 'grocery', fee: 0, providerNet: 0, campaign: null };
+
+      const customerOrderPin = makeOrderPin();
+      const customerOrderPinHash = hashOrderPin(customerOrderPin);
 
       // Reserve stock and persist the order together. A crash cannot leave stock
       // decremented without the corresponding customer order in PostgreSQL.
@@ -400,7 +426,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               lineTotal: Number((product.price * quantity).toFixed(2))
             }));
             const subtotal = Number(items.reduce((sum, item) => sum + item.lineTotal, 0).toFixed(2));
-            const total = Number((subtotal + resolvedDeliveryFee).toFixed(2));
+            const total = subtotal;
             const fee = subtotal > 0 ? Math.round((Math.round(subtotal) * preCommission.rate) / 100) : 0;
             const commission = {
               rate: subtotal > 0 ? preCommission.rate : 0,
@@ -417,7 +443,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
             order = {
               id: 'gord-' + crypto.randomUUID(), customerId: req.user.id, customerName: req.user.fullName,
               customerPhone: phone, providerId: providerIds[0], providerName: selected[0].product.providerName,
-              items, subtotal, deliveryFee: resolvedDeliveryFee, total, currency: 'LKR', deliveryAddress,
+              items, subtotal, deliveryFee: 0, total, currency: 'LKR', deliveryAddress,
               platformFeeRate: Number((commission.rate / 100).toFixed(4)),
               commissionRate: commission.rate, commissionCategory: commission.category,
               platformFee: commission.fee, platformFeeDue: 0, providerPayout: commission.providerNet,
@@ -426,7 +452,10 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
               notes: String(req.body?.notes || '').trim().slice(0, 500),
               paymentMethod: 'cash_on_delivery', paymentStatus: 'unpaid', cashCollectionStatus: 'pending',
               status: 'pending', statusHistory: [{ status: 'pending', at: now, by: req.user.id }],
-              createdAt: now, updatedAt: now, deliveryStatus: 'pending_dispatch',
+              createdAt: now, updatedAt: now, deliveryStatus: 'awaiting_shop',
+              deliveryPinEncrypted: encryptOrderPin(customerOrderPin),
+              deliveryPinHash: customerOrderPinHash,
+              deliveryPinAttempts: 0,
               destinationLat: destCoords?.lat ?? null,
               destinationLng: destCoords?.lng ?? null
             };
@@ -445,46 +474,8 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
           }
         }
       ]);
-      try {
-        const loadedProvider = await getUserById(order.providerId);
-        const provider = loadedProvider && loadedProvider.accountType === 'provider' && loadedProvider.status === 'active'
-          ? loadedProvider
-          : null;
-        const dispatch = await createGroceryOrderDeliveryJob(order, provider);
-        if (dispatch.available) {
-          order = await mutatePersistentState('grocery_orders', ordersFile, EMPTY_ORDERS, stored => {
-            const saved = stored.find(item => item.id === order.id);
-            if (!saved) return order;
-            saved.deliveryJobId = dispatch.job.id;
-            saved.deliveryStatus = 'driver_requested';
-            saved.deliveryPickupPin = dispatch.pickupPin;
-            saved.deliveryPin = dispatch.deliveryPin;
-            saved.updatedAt = new Date().toISOString();
-            return saved;
-          });
-          broadcastEvent('driver:job_created', { job: dispatch.job, customerId: order.customerId, driverId: null });
-        } else {
-          order = await mutatePersistentState('grocery_orders', ordersFile, EMPTY_ORDERS, stored => {
-            const saved = stored.find(item => item.id === order.id);
-            if (!saved) return order;
-            saved.deliveryStatus = dispatch.reason === 'provider_address_missing' ? 'shop_address_required' : 'dispatch_unavailable';
-            saved.updatedAt = new Date().toISOString();
-            return saved;
-          });
-        }
-      } catch (dispatchError) {
-        console.error('Grocery delivery dispatch failed:', dispatchError);
-        order = await mutatePersistentState('grocery_orders', ordersFile, EMPTY_ORDERS, stored => {
-          const saved = stored.find(item => item.id === order.id);
-          if (!saved) return order;
-          saved.deliveryStatus = 'dispatch_unavailable';
-          saved.updatedAt = new Date().toISOString();
-          return saved;
-        });
-      }
       broadcastEvent('grocery:order_created', { orderId: order.id, providerId: order.providerId, customerId: order.customerId });
-      const { deliveryPickupPin: _hiddenPickupPin, ...customerOrder } = order;
-      return res.status(201).json({ order: customerOrder, message: order.deliveryStatus === 'driver_requested' ? 'Order placed and delivery driver requested. Pay cash on delivery.' : 'Order placed. The shop must confirm its pickup address before a driver can be requested. Pay cash on delivery.' });
+      return res.status(201).json({ order: sanitizeGroceryOrderForCustomer(order), message: 'Order placed with the service provider. Share your 6-digit Order PIN when receiving your items.' });
     } catch (error) {
       return res.status(409).json({ error: error.message || 'Could not place grocery order.' });
     }
@@ -495,11 +486,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     return res.json({
       orders: orders
         .filter(order => order.customerId === req.user.id)
-        .map(({ deliveryPickupPin, deliveryPin, ...order }) => (
-          ['delivered', 'cancelled', 'rejected'].includes(order.status) || order.deliveryStatus === 'delivered'
-            ? order
-            : { ...order, ...(deliveryPin ? { deliveryPin } : {}) }
-        )),
+        .map(sanitizeGroceryOrderForCustomer),
     });
   });
   app.get('/api/grocery/orders/provider', requireAuth, async (req, res) => {
@@ -508,23 +495,28 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     return res.json({
       orders: orders
         .filter(order => order.providerId === req.user.id)
-        .map(({ deliveryPickupPin, deliveryPin, ...order }) => (
-          ['delivered', 'cancelled', 'rejected'].includes(order.status) || ['picked_up', 'in_transit', 'delivered'].includes(order.deliveryStatus)
-            ? order
-            : { ...order, ...(deliveryPickupPin ? { deliveryPickupPin } : {}) }
-        )),
+        .map(sanitizeGroceryOrderPrivate),
     });
   });
   app.post('/api/grocery/orders/:id/cash-payment', requireAuth, async (req, res) => {
-    if (!isGroceryProvider(req.user)) return res.status(403).json({ error: 'Only the assigned Grocery Products provider can record pickup cash.' });
+    if (!isGroceryProvider(req.user)) return res.status(403).json({ error: 'Only the assigned Grocery Products provider can complete this order.' });
     const receivedAmount = Number(req.body?.amount);
+    const submittedPin = String(req.body?.pin || '').trim();
     const result = await mutatePersistentState('grocery_orders', ordersFile, EMPTY_ORDERS, stored => {
       const order = stored.find(item => item.id === req.params.id && item.providerId === req.user.id);
       if (!order) return { missing: true };
-      if (order.deliveryJobId) return { conflict: 'This order has a driver assigned. The driver must confirm cash at delivery.' };
-      if (order.status !== 'ready_for_pickup') return { conflict: 'The order must be ready for customer pickup before cash can be recorded.' };
-      if (!Number.isFinite(receivedAmount) || receivedAmount <= 0 || Number(receivedAmount.toFixed(2)) !== Number(Number(order.total).toFixed(2))) return { invalidAmount: true, expected: Number(order.total) };
+      if (order.status !== 'ready_for_pickup') return { conflict: 'The order must be marked ready before completing.' };
       if (order.paymentStatus === 'cash_collected') return { order, alreadyCollected: true };
+      if (order.deliveryPinHash) {
+        if ((order.deliveryPinAttempts || 0) >= 5) {
+          return { locked: true };
+        }
+        if (!orderPinMatches(submittedPin, order.deliveryPinHash)) {
+          order.deliveryPinAttempts = (order.deliveryPinAttempts || 0) + 1;
+          return { invalidPin: true };
+        }
+      }
+      if (!Number.isFinite(receivedAmount) || receivedAmount <= 0 || Number(receivedAmount.toFixed(2)) !== Number(Number(order.total).toFixed(2))) return { invalidAmount: true, expected: Number(order.total) };
       const now = new Date().toISOString();
       const collectedGross = Number(receivedAmount.toFixed(2));
       const hasPresetCommission = Number.isFinite(Number(order.platformFee)) && Number(order.platformFee) > 0;
@@ -542,23 +534,29 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       order.cashCollectedAt = now;
       order.cashCollectedBy = req.user.id;
       order.status = 'delivered';
-      order.deliveryStatus = 'customer_pickup';
+      order.deliveryStatus = 'delivered';
+      order.deliveryPinAttempts = 0;
+      delete order.deliveryPinEncrypted;
+      delete order.deliveryPin;
       order.updatedAt = now;
       order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
-      order.statusHistory.push({ status: 'delivered', deliveryStatus: 'customer_pickup', paymentStatus: 'cash_collected', at: now, by: req.user.id });
+      order.statusHistory.push({ status: 'delivered', deliveryStatus: 'delivered', paymentStatus: 'cash_collected', at: now, by: req.user.id });
       return { order };
     });
     if (result.missing) return res.status(404).json({ error: 'Order not found.' });
     if (result.conflict) return res.status(409).json({ error: result.conflict });
+    if (result.locked) return res.status(429).json({ error: 'Customer Order PIN attempts exceeded. Contact ARY support.' });
+    if (result.invalidPin) return res.status(400).json({ error: 'Incorrect 6-digit Customer Order PIN.' });
     if (result.invalidAmount) return res.status(400).json({ error: `Cash received must exactly match the order total of LKR ${Number(result.expected || 0).toLocaleString('en-LK')}.` });
-    broadcastEvent('grocery:order_updated', { orderId: result.order.id, providerId: result.order.providerId, customerId: result.order.customerId, status: result.order.status, paymentStatus: result.order.paymentStatus });
-    return res.json({ order: result.order, message: result.alreadyCollected ? 'Cash was already recorded for this order.' : 'Customer pickup and cash payment recorded.' });
+    const safeOrder = sanitizeGroceryOrderPrivate(result.order);
+    broadcastEvent('grocery:order_updated', { orderId: safeOrder.id, providerId: safeOrder.providerId, customerId: safeOrder.customerId, status: safeOrder.status, paymentStatus: safeOrder.paymentStatus });
+    return res.json({ order: safeOrder, message: result.alreadyCollected ? 'Cash was already recorded for this order.' : 'Customer PIN verified, cash collected, and order marked delivered.' });
   });
 
   app.get('/api/grocery/orders/admin', requireAuth, async (req, res) => {
     if (req.user?.accountType !== 'admin' || !isAdminAuthorized(req.user)) return res.status(403).json({ error: 'Super Admin access required.' });
     const orders = await readPersistentState('grocery_orders', ordersFile, EMPTY_ORDERS);
-    return res.json({ orders: orders.map(({ deliveryPickupPin, deliveryPin, ...order }) => order) });
+    return res.json({ orders: orders.map(sanitizeGroceryOrderPrivate) });
   });
   app.patch('/api/grocery/orders/:id/cancel', requireAuth, async (req, res) => {
     if (req.user?.accountType !== 'customer') return res.status(403).json({ error: 'Customer account required.' });
@@ -575,8 +573,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     }
     if (result.outcome?.missing) return res.status(404).json({ error: 'Order not found.' });
     if (result.outcome?.conflict) return res.status(409).json({ error: result.outcome.conflict });
-    const order = result.order;
-    if (result.driverJob) broadcastEvent('driver:job_updated', { customerId: order.customerId, driverId: null, job: { id: result.driverJob.id, status: 'cancelled', serviceType: 'food_delivery', customerId: order.customerId } });
+    const order = sanitizeGroceryOrderPrivate(result.order);
     broadcastEvent('grocery:order_updated', { orderId: order.id, providerId: order.providerId, customerId: order.customerId, status: order.status });
     return res.json({ order, message: 'Grocery order cancelled and stock restored.' });
   });
@@ -601,8 +598,7 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
       }
       if (result.outcome?.missing) return res.status(404).json({ error: 'Order not found.' });
       if (result.outcome?.conflict) return res.status(409).json({ error: result.outcome.conflict });
-      const order = result.order;
-      if (result.driverJob) broadcastEvent('driver:job_updated', { customerId: order.customerId, driverId: null, job: { id: result.driverJob.id, status: 'cancelled', serviceType: 'food_delivery', customerId: order.customerId } });
+      const order = sanitizeGroceryOrderPrivate(result.order);
       broadcastEvent('grocery:order_updated', { orderId: order.id, providerId: order.providerId, customerId: order.customerId, status: order.status });
       return res.json({ order });
     }
@@ -617,9 +613,9 @@ export function registerGroceryRoutes(app, { requireAuth, broadcastEvent, getUse
     if (result.missing) return res.status(404).json({ error: 'Order not found.' });
     if (result.invalid) return res.status(409).json({ error: 'That order status transition is not allowed.' });
     if (next === 'cancelled') await mutateProducts(products => { for (const line of result.order.items) { const product = products.find(item => item.id === line.productId); if (product) { product.stock += line.quantity; product.updatedAt = new Date().toISOString(); } } return true; });
-    broadcastEvent('grocery:order_updated', { orderId: result.order.id, providerId: result.order.providerId, customerId: result.order.customerId, status: result.order.status });
-    if (next === 'ready_for_pickup' && result.order.deliveryJobId) broadcastEvent('driver:job_created', { customerId: result.order.customerId, driverId: null, job: { id: result.order.deliveryJobId, serviceType: 'food_delivery', orderReference: result.order.id, customerId: result.order.customerId } });
-    return res.json({ order: result.order });
+    const safeOrder = sanitizeGroceryOrderPrivate(result.order);
+    broadcastEvent('grocery:order_updated', { orderId: safeOrder.id, providerId: safeOrder.providerId, customerId: safeOrder.customerId, status: safeOrder.status });
+    return res.json({ order: safeOrder });
   });
 
 

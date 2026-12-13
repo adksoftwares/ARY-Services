@@ -205,7 +205,7 @@ export default function AdminPayouts({
       <Card style={{ padding: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Provider & Driver Commission Transfers</h3>
+            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>Provider Commission Transfers</h3>
             <p style={{ margin: '4px 0 0', fontSize: '0.8rem', color: 'var(--color-neutral-500, #64748b)' }}>Match each submitted reference against ARY's bank statement before verifying payment.</p>
           </div>
           <Button size="sm" variant="outline" onClick={loadCommissionRequests} loading={commissionRequestsLoading}><RefreshCw size={14} /> Refresh requests</Button>
@@ -239,7 +239,7 @@ export default function AdminPayouts({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
           <div>
             <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--color-neutral-900, #0f172a)' }}>ARY Commission Policy</h3>
-            <p style={{ margin: '4px 0 0', color: 'var(--color-neutral-500, #64748b)', fontSize: '0.8rem' }}>Commission is paid by the provider or driver. Customers pay no separate ARY platform fee.</p>
+            <p style={{ margin: '4px 0 0', color: 'var(--color-neutral-500, #64748b)', fontSize: '0.8rem' }}>Commission is paid by the service provider. Customers pay no separate ARY platform fee.</p>
           </div>
           <Badge variant={commissionPolicy?.campaign?.active ? 'success' : 'info'} dot={false}>
             {commissionPolicy?.campaign?.pendingStart ? 'Launch offer starts with first priced transaction' : commissionPolicy?.campaign?.active ? '3-month launch offer active' : 'Standard rates active'}

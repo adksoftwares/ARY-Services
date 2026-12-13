@@ -230,9 +230,7 @@ export default function GroceryMarketplace() {
         throw new Error('The server did not confirm an order reference. Check My Orders before trying again.');
       }
 
-      setMessage(d.order.deliveryStatus === 'driver_requested'
-        ? 'Order placed. A delivery driver has been requested; check My Orders for the latest status and any handoff details.'
-        : 'Order placed. Check My Orders for the latest status. Payment is cash on delivery.');
+      setMessage('Order placed! Check My Orders for status updates and your 6-digit Customer Order PIN.');
       setCart({});
       setNotes('');
       setDeliveryCoords(null);
@@ -363,12 +361,12 @@ export default function GroceryMarketplace() {
                       </Badge>
                     </div>
 
-                    {o.deliveryPickupPin && o.deliveryPin && (
+                    {o.deliveryPin && !['delivered', 'completed', 'cancelled'].includes(o.status) && (
                       <div className="order-pins-box">
                         <ShieldCheck size={16} />
                         <div>
-                          <span>Delivery Release PIN: <b>{o.deliveryPin}</b></span>
-                          <small>Share with the driver only upon inspecting your packages.</small>
+                          <span>Customer Order PIN: <b>{o.deliveryPin}</b></span>
+                          <small>Share this 6-digit PIN with the provider when receiving your order and paying cash.</small>
                         </div>
                       </div>
                     )}
@@ -630,7 +628,7 @@ export default function GroceryMarketplace() {
             <ShieldCheck size={18} />
             <div>
               <b>Cash on Delivery (COD)</b>
-              <p>Pay the full order total in cash when your items arrive. The driver records cash received after verifying the delivery PIN. No card or online payments.</p>
+              <p>Pay the full order total in cash when receiving your items. The provider completes the order after verifying your 6-digit Customer Order PIN. No card or online payments.</p>
             </div>
           </div>
         </form>

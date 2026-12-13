@@ -5,12 +5,14 @@ import '../services/ary_api.dart';
 class MartScreen extends StatefulWidget {
   final VoidCallback onRequireLogin;
   final VoidCallback? onOrderPlaced;
+  final Widget? activeOrderBanner;
   final bool isActive;
 
   const MartScreen({
     super.key,
     required this.onRequireLogin,
     this.onOrderPlaced,
+    this.activeOrderBanner,
     this.isActive = false,
   });
 
@@ -106,18 +108,14 @@ class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
     String? formError;
 
     double subtotal = 0;
-    String? shopProviderId;
     final itemsPayload = <Map<String, dynamic>>[];
     for (final entry in _cart.entries) {
       final prod = _products.cast<Map?>().firstWhere((p) => p?['id']?.toString() == entry.key, orElse: () => null);
       if (prod != null) {
-        shopProviderId ??= prod['providerId']?.toString();
         subtotal += ((prod['price'] as num?)?.toDouble() ?? 0) * entry.value;
         itemsPayload.add({'productId': entry.key, 'quantity': entry.value});
       }
     }
-    int deliveryFee = 200;
-    bool quoteRequested = false;
 
     await showModalBottomSheet(
       context: context,
@@ -125,15 +123,7 @@ class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
-          if (!quoteRequested) {
-            quoteRequested = true;
-            AryCustomerApi.fetchGroceryDeliveryQuote(providerId: shopProviderId).then((fee) {
-              if (ctx.mounted && fee != deliveryFee) {
-                setSheetState(() => deliveryFee = fee);
-              }
-            }).catchError((_) {});
-          }
-          final grandTotal = subtotal + deliveryFee;
+          final grandTotal = subtotal;
           return Padding(
             padding: EdgeInsets.fromLTRB(18, 18, 18, MediaQuery.of(ctx).viewInsets.bottom + 24),
             child: Column(
@@ -149,31 +139,11 @@ class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
-                  child: Column(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Shop Items Subtotal', style: TextStyle(fontSize: 13, color: Colors.black54)),
-                          Text('LKR ${subtotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Rider Delivery Fee', style: TextStyle(fontSize: 13, color: Colors.black54)),
-                          Text('LKR $deliveryFee', style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF0F766E))),
-                        ],
-                      ),
-                      const Divider(height: 14),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text('Total Payable on Delivery', style: TextStyle(fontWeight: FontWeight.w800)),
-                          Text('LKR ${grandTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF15803D))),
-                        ],
-                      ),
+                      const Text('Total Payable (Cash on Delivery)', style: TextStyle(fontWeight: FontWeight.w800)),
+                      Text('LKR ${grandTotal.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Color(0xFF15803D))),
                     ],
                   ),
                 ),
@@ -272,6 +242,10 @@ class _MartScreenState extends State<MartScreen> with WidgetsBindingObserver {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                   ),
                 ),
+                if (widget.activeOrderBanner != null) ...[
+                  const SizedBox(height: 10),
+                  widget.activeOrderBanner!,
+                ],
               ],
             ),
           ),
