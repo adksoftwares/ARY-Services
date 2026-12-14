@@ -3,7 +3,15 @@
   "services": {
     "app": {
       "root": ".",
-      "framework": "vite"
+      "framework": "vite",
+      "rewrites": [
+        { "source": "/customer", "destination": "/customer.html" },
+        { "source": "/customer/(.*)", "destination": "/customer.html" },
+        { "source": "/provider", "destination": "/provider.html" },
+        { "source": "/provider/(.*)", "destination": "/provider.html" },
+        { "source": "/admin", "destination": "/admin.html" },
+        { "source": "/admin/(.*)", "destination": "/admin.html" }
+      ]
     },
     "server": {
       "root": "server",
